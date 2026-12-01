@@ -79,7 +79,7 @@ jobs:
             dist/WireGuardPlus-Windows-x64-Portable.zip
 
       - name: Upload Windows Workflow Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wireguard-plus-windows-x64
           path: |

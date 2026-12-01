@@ -74,7 +74,7 @@ jobs:
       - name: Static APK, ELF ABI & 16 KB alignment audit
         run: python3 scripts/audit-android-apk.py dist/WireGuardPlus-*.apk
       - name: Upload release APKs & build metadata
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-release-apks
           path: |
@@ -137,7 +137,7 @@ jobs:
             ./gradlew connectedDebugAndroidTest -PemulatorTestBuild=true --no-daemon || (adb logcat -d -t 2000 > "logcat-api-${{ matrix.api-level }}.txt" || true; exit 1)
       - name: Upload emulator failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: emulator-diagnostics-api-${{ matrix.api-level }}
           if-no-files-found: ignore
