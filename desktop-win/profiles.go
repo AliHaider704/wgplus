@@ -20,7 +20,7 @@ import (
 )
 
 func isLikelyWarpProfile(p config.ServerProfile) bool {
-	if p.IsWarp {
+	if p.IsWarp || strings.TrimSpace(p.MasqueKey) != "" || extractAwgReserved(p.AwgParams) != "" {
 		return true
 	}
 	lowName := strings.ToLower(strings.TrimSpace(p.Name))
@@ -38,6 +38,8 @@ func isLikelyWarpProfile(p config.ServerProfile) bool {
 	return strings.HasPrefix(host, "162.159.192.") ||
 		strings.HasPrefix(host, "162.159.193.") ||
 		strings.HasPrefix(host, "162.159.195.") ||
+		strings.HasPrefix(host, "162.159.198.") ||
+		strings.HasPrefix(host, "162.159.199.") ||
 		strings.HasPrefix(host, "162.159.204.")
 }
 
@@ -128,6 +130,11 @@ func (a *App) SaveProfile(p config.ServerProfile) (config.ServerProfile, error) 
 			if p.IsWarp || prev.IsWarp {
 				if prevRes := extractAwgReserved(prev.AwgParams); prevRes != "" && extractAwgReserved(p.AwgParams) == "" {
 					p.AwgParams = appendAwgReservedToken(p.AwgParams, prevRes)
+				}
+				if strings.TrimSpace(p.MasqueKey) == "" && strings.TrimSpace(prev.MasqueKey) != "" {
+					p.MasqueKey = prev.MasqueKey
+					p.MasquePeerPub = prev.MasquePeerPub
+					p.MasqueIP = prev.MasqueIP
 				}
 			}
 			a.state.Profiles[i] = p
@@ -354,7 +361,7 @@ type QuickConnectWarpResult struct {
 
 func findReusableWarpProfile(profiles []config.ServerProfile) (config.ServerProfile, bool) {
 	for _, p := range profiles {
-		if p.IsWarp &&
+		if isLikelyWarpProfile(p) &&
 			strings.TrimSpace(p.PrivateKey) != "" &&
 			strings.TrimSpace(p.PeerPublicKey) != "" &&
 			strings.TrimSpace(p.Endpoint) != "" {
@@ -390,7 +397,7 @@ func selectQuickWarpTargetClients(list []config.TelegramClientEntry) []config.Te
 }
 
 func (a *App) GenerateWarpProfile() (config.ServerProfile, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 
 	prof, err := warp.GenerateProfile(ctx)
@@ -418,9 +425,17 @@ func (a *App) QuickConnectWarp(forceNew bool) (QuickConnectWarpResult, error) {
 		var err error
 		prof, err = a.GenerateWarpProfile()
 		if err != nil {
-			return QuickConnectWarpResult{}, err
+			a.mu.Lock()
+			if fallback, ok := findReusableWarpProfile(a.state.Profiles); ok {
+				prof = fallback
+			}
+			a.mu.Unlock()
+			if prof.ID == "" {
+				return QuickConnectWarpResult{}, err
+			}
+		} else {
+			createdNew = true
 		}
-		createdNew = true
 	}
 
 	if err := a.Connect(prof.ID); err != nil {

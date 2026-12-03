@@ -152,7 +152,13 @@ func TestVoipTunTcpForwarderLoopback(t *testing.T) {
 	}
 	cliStack := stack.New(cliOpts)
 	defer cliStack.Close()
-	cliEp := channel.New(256, voipTunMTU, "")
+	cliSack := tcpip.TCPSACKEnabled(true)
+	_ = cliStack.SetTransportProtocolOption(tcp.ProtocolNumber, &cliSack)
+	cliModRx := tcpip.TCPModerateReceiveBufferOption(true)
+	_ = cliStack.SetTransportProtocolOption(tcp.ProtocolNumber, &cliModRx)
+	cliRxBuf := tcpip.TCPReceiveBufferSizeRangeOption{Min: 4096, Default: 524288, Max: 4194304}
+	_ = cliStack.SetTransportProtocolOption(tcp.ProtocolNumber, &cliRxBuf)
+	cliEp := channel.New(2048, voipTunMTU, "")
 	if tcpipErr := cliStack.CreateNIC(1, cliEp); tcpipErr != nil {
 		t.Fatalf("cliStack CreateNIC: %v", tcpipErr)
 	}
@@ -166,12 +172,12 @@ func TestVoipTunTcpForwarderLoopback(t *testing.T) {
 		dialer:  redirectDialer{targetAddr: echoAddr},
 		ctx:     ctx,
 		cancel:  cancel,
-		writeCh: make(chan voipTunWriteItem, 128),
+		writeCh: make(chan voipTunWriteItem, 4096),
 		statEnt: trackClientConnStart(voipTunClientLabel),
 		nat:     make(map[voipTunNatKey]*voipTunNatEntry),
 	}
 	defer trackClientConnEnd(sess.statEnt)
-	sess.initTcpForwarder()
+	sess.initTcpForwarder(voipTunMTU)
 	if sess.tcpEp == nil {
 		t.Fatal("initTcpForwarder failed to initialize gVisor TCP endpoint")
 	}
@@ -227,7 +233,7 @@ func TestVoipTunTcpForwarderLoopback(t *testing.T) {
 		t.Fatalf("DialContextTCP over VoipTun forwarder failed: %v", err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(6 * time.Second))
 
 	msg := []byte("tgcalls-tcp-reflector-ok")
 	if _, err := conn.Write(msg); err != nil {
@@ -239,6 +245,24 @@ func TestVoipTunTcpForwarderLoopback(t *testing.T) {
 	}
 	if !bytes.Equal(got, msg) {
 		t.Fatalf("unexpected TCP payload: got %q want %q", got, msg)
+	}
+
+	// Verify sustained 256KB bidirectional upload stream over 10.254.254.2 <-> 10.254.254.1/30 gateway.
+	large := bytes.Repeat([]byte("WGP256K!"), 32768)
+	writeErrCh := make(chan error, 1)
+	go func() {
+		_, wErr := conn.Write(large)
+		writeErrCh <- wErr
+	}()
+	gotLarge := make([]byte, len(large))
+	if nRead, err := io.ReadFull(conn, gotLarge); err != nil {
+		t.Fatalf("sustained 256KB io.ReadFull failed (read %d/%d): %v", nRead, len(gotLarge), err)
+	}
+	if wErr := <-writeErrCh; wErr != nil {
+		t.Fatalf("sustained 256KB conn.Write failed: %v", wErr)
+	}
+	if !bytes.Equal(gotLarge, large) {
+		t.Fatal("sustained 256KB payload mismatch")
 	}
 }
 

@@ -67,8 +67,27 @@ final class WgConfigCodec {
         cfg.i4 = cleanSingleLine(obj.optString("i4", ""));
         cfg.i5 = cleanSingleLine(obj.optString("i5", ""));
         cfg.reserved = cleanSingleLine(obj.optString("reserved", ""));
-        cfg.isWarp = obj.optBoolean("isWarp", false);
+        String rawMasqueKey = obj.optString("masqueKey", "");
+        cfg.masqueKey = cleanSingleLine(decryptKeystore ? WgKeystoreCrypto.decrypt(rawMasqueKey) : rawMasqueKey);
+        cfg.masquePeerPub = cleanSingleLine(obj.optString("masquePeerPub", ""));
+        cfg.masqueIp = cleanSingleLine(obj.optString("masqueIp", ""));
+        cfg.isWarp = obj.optBoolean("isWarp", false) || inferIsWarp(cfg.endpoint, cfg.reserved, cfg.masqueKey);
+        String tm = cleanSingleLine(obj.optString("transportMode", "auto"));
+        cfg.transportMode = tm.isEmpty() ? "auto" : tm;
+        String sm = cleanSingleLine(obj.optString("stripingMode", "auto"));
+        cfg.stripingMode = sm.isEmpty() ? "auto" : sm;
         return cfg;
+    }
+
+    static boolean inferIsWarp(String endpoint, String reserved, String masqueKey) {
+        if ((reserved != null && !reserved.trim().isEmpty())
+                || (masqueKey != null && !masqueKey.trim().isEmpty())) {
+            return true;
+        }
+        String lowEp = endpoint == null ? "" : endpoint.trim().toLowerCase(Locale.ROOT);
+        return lowEp.contains("cloudflareclient.com")
+                || lowEp.startsWith("162.159.19")
+                || lowEp.startsWith("162.159.204.");
     }
 
     static JSONObject configToJsonObject(WireGuardManager.TunnelConfig cfg, boolean encryptKeystore) throws Exception {
@@ -103,6 +122,14 @@ final class WgConfigCodec {
         obj.put("i5", WireGuardManager.safeTrim(cfg.i5));
         obj.put("reserved", WireGuardManager.safeTrim(cfg.reserved));
         obj.put("isWarp", cfg.isWarp);
+        String mKey = WireGuardManager.safeTrim(cfg.masqueKey);
+        obj.put("masqueKey", encryptKeystore ? WgKeystoreCrypto.encrypt(mKey) : mKey);
+        obj.put("masquePeerPub", WireGuardManager.safeTrim(cfg.masquePeerPub));
+        obj.put("masqueIp", WireGuardManager.safeTrim(cfg.masqueIp));
+        String tm = WireGuardManager.safeTrim(cfg.transportMode);
+        obj.put("transportMode", tm.isEmpty() ? "auto" : tm);
+        String sm = WireGuardManager.safeTrim(cfg.stripingMode);
+        obj.put("stripingMode", sm.isEmpty() ? "auto" : sm);
         return obj;
     }
 
@@ -427,6 +454,7 @@ final class WgConfigCodec {
                 cfg.name = deriveProfileName(cfg.endpoint, false, 1);
             }
         }
+        cfg.isWarp = cfg.isWarp || inferIsWarp(cfg.endpoint, cfg.reserved, cfg.masqueKey);
         return cfg;
     }
 
@@ -502,6 +530,13 @@ final class WgConfigCodec {
         cfg.i1 = WireGuardManager.safeTrim(obj.optString("i1", ""));
         cfg.reserved = WireGuardManager.safeTrim(obj.optString("reserved", ""));
         cfg.isWarp = true;
+        cfg.masqueKey = WireGuardManager.safeTrim(obj.optString("masqueKey", ""));
+        cfg.masquePeerPub = WireGuardManager.safeTrim(obj.optString("masquePeerPub", ""));
+        cfg.masqueIp = WireGuardManager.safeTrim(obj.optString("masqueIp", ""));
+        String tm = WireGuardManager.safeTrim(obj.optString("transportMode", "auto"));
+        cfg.transportMode = tm.isEmpty() ? "auto" : tm;
+        String sm = WireGuardManager.safeTrim(obj.optString("stripingMode", "auto"));
+        cfg.stripingMode = sm.isEmpty() ? "auto" : sm;
         cfg.enabled = true;
         cfg.routeCalls = true;
         if (!cfg.hasPeerConfigured()) {

@@ -117,6 +117,18 @@ func GetVoipLowTrafficCloseCount() int64 {
 	return int64(voipLowTrafficCloses.Load())
 }
 
+func hasActiveVoipRelays() bool {
+	voipRelaysMu.Lock()
+	n := len(voipRelays)
+	voipRelaysMu.Unlock()
+	return n > 0
+}
+
+// HasActiveVoipStreams reports whether any UDP associations or VoIP call relays are currently active.
+func HasActiveVoipStreams() bool {
+	return activeUdpAssocs.Load() > 0 || hasActiveVoipRelays()
+}
+
 // StartVoipEndpointRelay binds a local 127.0.0.1 UDP (and best-effort TCP) relay
 // socket that forwards packets for targetHost:targetPort directly through the active
 // WireGuard tunnel netstack. Returns the bound local loopback port, or 0 on failure.

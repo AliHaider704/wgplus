@@ -33,7 +33,7 @@ import (
 )
 
 const (
-	mobileTunQueueDepth  = 2048
+	mobileTunQueueDepth  = 4096
 	mobileTunBatchSize   = 32
 	desktopTunQueueDepth = 4096
 	desktopTunBatchSize  = 32
@@ -61,8 +61,8 @@ func mobileNetstackProfile() netstackProfile {
 	return netstackProfile{
 		queueDepth: mobileTunQueueDepth,
 		batchSize:  mobileTunBatchSize,
-		txDefault:  262144,
-		txMax:      1048576,
+		txDefault:  524288,
+		txMax:      2097152,
 		rxDefault:  1048576,
 		rxMax:      8388608,
 		blockIPv6:  blockIPv6Flag.Load(),
@@ -73,7 +73,7 @@ func desktopNetstackProfile() netstackProfile {
 	return netstackProfile{
 		queueDepth: desktopTunQueueDepth,
 		batchSize:  desktopTunBatchSize,
-		txDefault:  262144,
+		txDefault:  524288,
 		txMax:      1048576,
 		rxDefault:  1048576,
 		rxMax:      16777216,
@@ -110,9 +110,9 @@ type fastNetTun struct {
 	dnsServers     []netip.Addr
 	dnsMu          sync.Mutex
 	dnsCache       map[string]tunnelDnsEntry
-	mtuProbeMu     sync.Mutex
-	mtuProbeCb     func(seq uint16, totalLen int)
-	hasV4, hasV6   bool
+	mtuProbeMu   sync.Mutex
+	mtuProbeCb   func(seq uint16, totalLen int)
+	hasV4, hasV6 bool
 }
 
 type fastNet fastNetTun
@@ -169,8 +169,7 @@ func createFastNetTUNWithProfile(localAddresses, dnsServers []netip.Addr, mtu in
 	noDelayOpt := tcpip.TCPDelayEnabled(false)
 	_ = dev.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &noDelayOpt)
 
-	// 3. Use NewReno with batchSize=32 & txMax=1MB (avoids CUBIC cwnd collapse to ~1.2 Mbps on upload)
-	// while keeping rxMax=16MB/8MB for full download throughput.
+	// 3. Use NewReno (avoids gVisor cubic.go:226 division by srtt==0 producing +Inf -> math.MinInt64 negative SndCwnd)
 	ccOpt := tcpip.CongestionControlOption("reno")
 	_ = dev.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &ccOpt)
 
@@ -285,36 +284,71 @@ func (tun *fastNetTun) Read(buf [][]byte, sizes []int, offset int) (int, error) 
 	return count, nil
 }
 
+func (tun *fastNetTun) checkMtuProbeReply(packet []byte) bool {
+	if (packet[0]>>4) == 4 && len(packet) >= 28 && packet[9] == 1 {
+		ihl := int(packet[0]&0x0f) * 4
+		if ihl >= 20 && len(packet) >= ihl+8 && packet[ihl] == 0 && binary.BigEndian.Uint16(packet[ihl+4:ihl+6]) == 0x5747 {
+			seq := binary.BigEndian.Uint16(packet[ihl+6 : ihl+8])
+			tun.mtuProbeMu.Lock()
+			cb := tun.mtuProbeCb
+			tun.mtuProbeMu.Unlock()
+			if cb != nil {
+				cb(seq, len(packet))
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// injectInboundView injects a pooled gVisor View directly into the userspace stack,
+// taking ownership of v so caller must not release it afterwards.
+func (tun *fastNetTun) injectInboundView(v *buffer.View) error {
+	if v == nil {
+		return nil
+	}
+	if tun == nil || tun.closed.Load() {
+		v.Release()
+		return os.ErrClosed
+	}
+	packet := v.AsSlice()
+	if len(packet) == 0 {
+		v.Release()
+		return nil
+	}
+	if tun.checkMtuProbeReply(packet) {
+		v.Release()
+		return nil
+	}
+	ipVer := packet[0] >> 4
+	if ipVer != 4 && ipVer != 6 {
+		v.Release()
+		return syscall.EAFNOSUPPORT
+	}
+	pkb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithView(v)})
+	if ipVer == 4 {
+		tun.ep.InjectInbound(header.IPv4ProtocolNumber, pkb)
+	} else {
+		tun.ep.InjectInbound(header.IPv6ProtocolNumber, pkb)
+	}
+	pkb.DecRef()
+	return nil
+}
+
 func (tun *fastNetTun) Write(buf [][]byte, offset int) (int, error) {
 	for _, b := range buf {
 		packet := b[offset:]
 		if len(packet) == 0 {
 			continue
 		}
-		if (packet[0]>>4) == 4 && len(packet) >= 28 && packet[9] == 1 {
-			ihl := int(packet[0]&0x0f) * 4
-			if ihl >= 20 && len(packet) >= ihl+8 && packet[ihl] == 0 && binary.BigEndian.Uint16(packet[ihl+4:ihl+6]) == 0x5747 {
-				seq := binary.BigEndian.Uint16(packet[ihl+6 : ihl+8])
-				tun.mtuProbeMu.Lock()
-				cb := tun.mtuProbeCb
-				tun.mtuProbeMu.Unlock()
-				if cb != nil {
-					cb(seq, len(packet))
-					continue
-				}
-			}
+		if tun.checkMtuProbeReply(packet) {
+			continue
 		}
-		pkb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(packet)})
-		switch packet[0] >> 4 {
-		case 4:
-			tun.ep.InjectInbound(header.IPv4ProtocolNumber, pkb)
-		case 6:
-			tun.ep.InjectInbound(header.IPv6ProtocolNumber, pkb)
-		default:
-			pkb.DecRef()
-			return 0, syscall.EAFNOSUPPORT
+		v := buffer.NewView(len(packet))
+		_, _ = v.Write(packet)
+		if err := tun.injectInboundView(v); err != nil {
+			return 0, err
 		}
-		pkb.DecRef()
 	}
 	return len(buf), nil
 }
@@ -364,15 +398,7 @@ func (ft *fastNetTun) SetDynamicMTU(newMtu int) bool {
 	if ft == nil || ft.closed.Load() {
 		return false
 	}
-	floorMtu := minMTU
-	if hostOuterVpn.Load() || (hostLinkMTU.Load() > 0 && hostLinkMTU.Load() <= 1360) || (newMtu >= nestedMinMTU && newMtu < minMTU) {
-		floorMtu = nestedMinMTU
-	}
-	if newMtu < floorMtu {
-		newMtu = floorMtu
-	} else if newMtu > maxMTU {
-		newMtu = maxMTU
-	}
+	newMtu = clampStepDownMTU(newMtu)
 	prev := int(ft.mtu.Swap(int32(newMtu)))
 	if prev == newMtu {
 		return false

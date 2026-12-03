@@ -56,6 +56,8 @@ type BridgeStats struct {
 	SocksAuthRejectCount int64               `json:"socksAuthRejectCount"`
 	ResolvedEndpoint     string              `json:"resolvedEndpoint"`
 	ActiveMtu            int                 `json:"activeMtu"`
+	ActiveTransport      string              `json:"activeTransport"`
+	ActiveChannels       int                 `json:"activeChannels"`
 	Clients              []ClientTrafficStat `json:"clients"`
 }
 
@@ -114,14 +116,15 @@ type App struct {
 	rxHistory  []uint64
 	txHistory  []uint64
 
-	windowVisible  atomic.Bool
-	quitting       atomic.Bool
-	startHidden    bool
-	pendingConf    string
-	manualStop     atomic.Bool
-	networkOffline atomic.Bool
-	recoveryGen    atomic.Uint64
-	telemetry      telemetryManager
+	windowVisible       atomic.Bool
+	quitting            atomic.Bool
+	startHidden         bool
+	pendingConf         string
+	manualStop          atomic.Bool
+	networkOffline      atomic.Bool
+	lastVoipTunMutateAt atomic.Int64
+	recoveryGen         atomic.Uint64
+	telemetry           telemetryManager
 }
 
 // NewApp initializes the DPAPI vault and Windows Process Guard prior to Wails startup.
@@ -462,13 +465,41 @@ func (a *App) runVersionHygiene() {
 	if a.store == nil {
 		return
 	}
-	verPath := filepath.Join(a.store.DataDir(), "last_running_version")
-	prevRaw, _ := os.ReadFile(verPath)
+	fp := AppVersion
+	if exePath, err := os.Executable(); err == nil {
+		if fi, sErr := os.Stat(exePath); sErr == nil {
+			fp = fmt.Sprintf("%s|%d|%d", AppVersion, fi.Size(), fi.ModTime().Unix())
+		}
+	}
+	fpPath := filepath.Join(a.store.DataDir(), "last_running_version")
+	prevRaw, _ := os.ReadFile(fpPath)
 	prev := strings.TrimSpace(string(prevRaw))
-	if prev != AppVersion {
+	if prev != fp {
 		wgbridge.ResetSocksAuthRejectCount()
-		_ = os.WriteFile(verPath, []byte(AppVersion), 0o600)
-		wgbridge.RecordDiag("HYGIENE", "VERSION_UPGRADE", fmt.Sprintf("%s->%s", prev, AppVersion))
+		wgbridge.ClearDnsCache()
+		wgbridge.ResetActiveProxyConnections("win_version_hygiene")
+		cleanTransientFilesInDir(a.store.DataDir())
+		_ = os.WriteFile(fpPath, []byte(fp), 0o600)
+		wgbridge.RecordDiag("HYGIENE", "VERSION_UPGRADE", fmt.Sprintf("%s->%s", prev, fp))
+	}
+}
+
+func cleanTransientFilesInDir(dir string) {
+	if strings.TrimSpace(dir) == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		name := strings.ToLower(ent.Name())
+		if strings.HasSuffix(name, ".tmp") || strings.HasSuffix(name, ".old") || strings.HasPrefix(name, "update-") {
+			_ = os.Remove(filepath.Join(dir, ent.Name()))
+		}
 	}
 }
 
@@ -534,7 +565,9 @@ func (a *App) telemetryLoop(ctx context.Context) {
 				lastVoipTunRetry = time.Now()
 				go func(dataDir string) {
 					if dllPath, dllErr := voiptun.EnsureWintunDLLForApp(dataDir); dllErr == nil {
+						a.lastVoipTunMutateAt.Store(time.Now().UnixNano())
 						if wgbridge.StartWindowsVoipTun(filepath.Dir(dllPath)) == nil {
+							a.lastVoipTunMutateAt.Store(time.Now().UnixNano())
 							a.emitStateChanged()
 						}
 					}
@@ -715,6 +748,9 @@ func (a *App) handleWakeRecovery() {
 }
 
 func (a *App) handleNetworkSwitch() {
+	if lastMut := a.lastVoipTunMutateAt.Load(); lastMut > 0 && time.Since(time.Unix(0, lastMut)) < 3*time.Second {
+		return
+	}
 	if !syswin.HasOutboundIPv4() {
 		a.networkOffline.Store(true)
 		return
@@ -990,6 +1026,44 @@ func (a *App) CopyProxyLink() (string, error) {
 	return uri, nil
 }
 
+func buildEffectiveAwgParams(prof config.ServerProfile, settings config.AppSettings) string {
+	base := strings.TrimSpace(prof.AwgParams)
+	trans := strings.ToLower(strings.TrimSpace(settings.CloudflareTransport))
+	if trans != "masque" && trans != "warp" {
+		trans = "auto"
+	}
+	stripe := strings.ToLower(strings.TrimSpace(settings.CloudflareStriping))
+	if stripe != "single" {
+		stripe = "auto"
+	}
+	hasMasqueCreds := strings.TrimSpace(prof.MasqueKey) != "" && strings.TrimSpace(prof.MasquePeerPub) != ""
+	if !isLikelyWarpProfile(prof) && !hasMasqueCreds {
+		return base
+	}
+	var b strings.Builder
+	if base != "" {
+		b.WriteString(base)
+	}
+	appendTok := func(k, v string) {
+		if b.Len() > 0 {
+			b.WriteByte(';')
+		}
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(v)
+	}
+	appendTok("Transport", trans)
+	appendTok("Striping", stripe)
+	if hasMasqueCreds {
+		appendTok("MasqueKey", strings.TrimSpace(prof.MasqueKey))
+		appendTok("MasquePeerPub", strings.TrimSpace(prof.MasquePeerPub))
+		if mip := strings.TrimSpace(prof.MasqueIP); mip != "" {
+			appendTok("MasqueIP", mip)
+		}
+	}
+	return b.String()
+}
+
 func (a *App) Connect(profileID string) error {
 	a.connectMu.Lock()
 	defer a.connectMu.Unlock()
@@ -1013,8 +1087,9 @@ func (a *App) Connect(profileID string) error {
 		return errors.New("no server profile selected or configured")
 	}
 	wasConnected := a.connected
-	useDoH := a.state.Settings.UseDoH && prof.UseDoH
-	ks := a.state.Settings.KillSwitch
+	settingsSnap := a.state.Settings
+	useDoH := settingsSnap.UseDoH && prof.UseDoH
+	ks := settingsSnap.KillSwitch
 	a.connecting = true
 	a.lastError = ""
 	a.mu.Unlock()
@@ -1028,6 +1103,7 @@ func (a *App) Connect(profileID string) error {
 	linkMtu, outerVpn := syswin.DetectOutboundLinkMTU()
 	wgbridge.SetHostLinkMTU(linkMtu, outerVpn)
 	a.applyCoreSettings()
+	effectiveAwg := buildEffectiveAwgParams(*prof, settingsSnap)
 	port, err := wgbridge.StartTunnelAdvanced(
 		prof.PrivateKey,
 		prof.PresharedKey,
@@ -1037,7 +1113,7 @@ func (a *App) Connect(profileID string) error {
 		prof.Endpoint,
 		prof.KeepAlive,
 		prof.MTU,
-		prof.AwgParams,
+		effectiveAwg,
 		useDoH,
 	)
 	wgbridge.SetTunnelStartupPending(false)
@@ -1070,9 +1146,14 @@ func (a *App) Connect(profileID string) error {
 
 	if dllPath, dllErr := voiptun.EnsureWintunDLLForApp(a.store.DataDir()); dllErr != nil {
 		wgbridge.RecordDiag("VOIP_TUN", "DLL_ERR", dllErr.Error())
-	} else if vtErr := wgbridge.StartWindowsVoipTun(filepath.Dir(dllPath)); vtErr != nil {
-		// Non-fatal fallback: keep SOCKS5 tunnel active if user launched without Administrator privileges.
-		_ = vtErr
+	} else {
+		a.lastVoipTunMutateAt.Store(time.Now().UnixNano())
+		if vtErr := wgbridge.StartWindowsVoipTun(filepath.Dir(dllPath)); vtErr != nil {
+			// Non-fatal fallback: keep SOCKS5 tunnel active if user launched without Administrator privileges.
+			_ = vtErr
+		} else {
+			a.lastVoipTunMutateAt.Store(time.Now().UnixNano())
+		}
 	}
 
 	a.syncMonitoredPorts()
@@ -1132,6 +1213,7 @@ func (a *App) Disconnect() error {
 	defer a.connectMu.Unlock()
 	a.manualStop.Store(true)
 
+	a.lastVoipTunMutateAt.Store(time.Now().UnixNano())
 	wgbridge.StopWindowsVoipTun()
 	wgbridge.StopTunnel()
 	a.mu.Lock()
@@ -1229,11 +1311,14 @@ func (a *App) OpenOfficialChannel() (bool, error) {
 			return true, nil
 		}
 	}
-	// Fallback to Windows tg:// protocol handler only if registered (never opens browser)
+	// Fallback to Windows tg:// protocol handler, then https://t.me/wgplus_official if tg:// is unavailable.
 	if clients.HasTgProtocolHandler() {
 		if err := clients.OpenTgURI(channelURI); err == nil {
 			return true, nil
 		}
+	}
+	if err := clients.OpenWebURL("https://t.me/wgplus_official"); err == nil {
+		return true, nil
 	}
 	return false, nil
 }
@@ -1467,6 +1552,12 @@ func (a *App) UpdateSettings(s config.AppSettings) (config.AppSettings, error) {
 	if s.ProcessGuardMode != "log_only" {
 		s.ProcessGuardMode = "strict"
 	}
+	if s.CloudflareTransport != "masque" && s.CloudflareTransport != "warp" {
+		s.CloudflareTransport = "auto"
+	}
+	if s.CloudflareStriping != "single" {
+		s.CloudflareStriping = "auto"
+	}
 	if strings.TrimSpace(s.SocksUser) == "" {
 		s.SocksUser = prev.SocksUser
 	}
@@ -1523,6 +1614,26 @@ func (a *App) UpdateSettings(s config.AppSettings) (config.AppSettings, error) {
 	a.syncMonitoredPorts()
 	a.refreshTray()
 	a.emitStateChanged()
+
+	if isConn && (s.CloudflareTransport != prev.CloudflareTransport || s.CloudflareStriping != prev.CloudflareStriping) {
+		a.mu.Lock()
+		reconnID := a.activeID
+		isCfProf := false
+		for _, p := range a.state.Profiles {
+			if p.ID == reconnID {
+				isCfProf = isLikelyWarpProfile(p)
+				break
+			}
+		}
+		a.mu.Unlock()
+		if isCfProf && reconnID != "" {
+			go func(id string) {
+				wgbridge.ClearDnsCache()
+				wgbridge.ResetActiveProxyConnections("win_cf_mode_switch")
+				_ = a.Connect(id)
+			}(reconnID)
+		}
+	}
 	return s, nil
 }
 

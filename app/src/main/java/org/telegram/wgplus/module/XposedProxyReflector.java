@@ -1,9 +1,14 @@
 package org.telegram.wgplus.module;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Looper;
 import android.os.SystemClock;
 
+import java.io.File;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.List;
 
 import de.robv.android.xposed.XposedHelpers;
@@ -13,13 +18,108 @@ import de.robv.android.xposed.XposedHelpers;
  */
 final class XposedProxyReflector {
 
+    private static volatile int sCachedDiskMaxAccounts = 4;
+    private static volatile long sCachedDiskAccountMask = 0x0FL;
+    private static volatile int sCachedSelectedAccount = 0;
+    private static volatile Class<?> sCmCachedClass;
+    private static volatile Field sCmInstanceArrayField;
+    private static volatile boolean sCmInstanceArraySearched;
+
     private XposedProxyReflector() {
+    }
+
+    static void setDiskAccountSlotsForTest(int maxAccounts, long mask, int selectedAccount) {
+        sCachedDiskMaxAccounts = Math.max(4, Math.min(32, maxAccounts));
+        sCachedDiskAccountMask = mask;
+        sCachedSelectedAccount = Math.max(0, Math.min(31, selectedAccount));
+    }
+
+    static void refreshDiskAccountSlots(Context context) {
+        if (context == null || Looper.myLooper() == Looper.getMainLooper()) {
+            return;
+        }
+        try {
+            Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+            int maxAcc = 4;
+            long mask = 0x0FL;
+            int sel = 0;
+            try {
+                SharedPreferences ucSp = appCtx.getSharedPreferences("userconfing", Context.MODE_PRIVATE);
+                sel = ucSp.getInt("selectedAccount", 0);
+                if (sel >= 0 && sel < 32) {
+                    mask |= (1L << sel);
+                    if (sel + 1 > maxAcc) {
+                        maxAcc = sel + 1;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                File prefsDir = new File(appCtx.getApplicationInfo().dataDir, "shared_prefs");
+                if (prefsDir.isDirectory()) {
+                    for (int acc = 1; acc < 32; acc++) {
+                        File mcFile = new File(prefsDir, "mainconfig" + acc + ".xml");
+                        File ucFile = new File(prefsDir, "userconfing" + acc + ".xml");
+                        if (mcFile.exists() || ucFile.exists()) {
+                            mask |= (1L << acc);
+                            if (acc + 1 > maxAcc) {
+                                maxAcc = acc + 1;
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            sCachedSelectedAccount = sel;
+            sCachedDiskAccountMask = mask;
+            sCachedDiskMaxAccounts = maxAcc;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static Object[] getConnectionsManagerInstances(ClassLoader classLoader) {
+        if (classLoader == null) {
+            return null;
+        }
+        try {
+            Class<?> cmClass = XposedHelpers.findClassIfExists("org.telegram.tgnet.ConnectionsManager", classLoader);
+            if (cmClass == null) {
+                return null;
+            }
+            if (sCmCachedClass != cmClass) {
+                sCmCachedClass = cmClass;
+                sCmInstanceArrayField = null;
+                sCmInstanceArraySearched = false;
+            }
+            if (!sCmInstanceArraySearched) {
+                Field found = null;
+                for (Field f : cmClass.getDeclaredFields()) {
+                    if (Modifier.isStatic(f.getModifiers())
+                            && f.getType().isArray()
+                            && f.getType().getComponentType() == cmClass) {
+                        f.setAccessible(true);
+                        found = f;
+                        break;
+                    }
+                }
+                sCmInstanceArrayField = found;
+                sCmInstanceArraySearched = true;
+            }
+            Field arrField = sCmInstanceArrayField;
+            if (arrField != null) {
+                return (Object[]) arrField.get(null);
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     static int resolveMaxAccountCount(ClassLoader classLoader) {
         int maxAcc = 4;
         try {
-            Class<?> uc = XposedHelpers.findClassIfExists("org.telegram.messenger.UserConfig", classLoader);
+            Class<?> uc = classLoader != null
+                    ? XposedHelpers.findClassIfExists("org.telegram.messenger.UserConfig", classLoader)
+                    : null;
             if (uc != null) {
                 // Forked clients (e.g. Plus Messenger) commonly run 10+ accounts (acc8, acc9).
                 maxAcc = 16;
@@ -37,6 +137,16 @@ final class XposedProxyReflector {
                     }
                 } catch (Throwable ignored) {
                 }
+            } else {
+                maxAcc = Math.max(4, sCachedDiskMaxAccounts);
+                int sel = sCachedSelectedAccount;
+                if (sel >= maxAcc && sel < 32) {
+                    maxAcc = sel + 1;
+                }
+                Object[] cmArr = getConnectionsManagerInstances(classLoader);
+                if (cmArr != null && cmArr.length > maxAcc) {
+                    maxAcc = Math.min(32, cmArr.length);
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -48,9 +158,13 @@ final class XposedProxyReflector {
             return true;
         }
         if (userConfigCls == null) {
-            // In R8-shrunk builds (e.g. Telegram 13.3.1), UserConfig is obfuscated;
-            // include slots 1..3 cleanly since ConnectionsManager.native_setProxySettings ignores unused slots.
-            return acc < 4;
+            if (acc < 4
+                    || acc == sCachedSelectedAccount
+                    || (acc >= 0 && acc < 64 && ((sCachedDiskAccountMask & (1L << acc)) != 0L))) {
+                return true;
+            }
+            Object[] cmArr = getConnectionsManagerInstances(WireGuardManager.sDiagnosticHostClassLoader);
+            return cmArr != null && acc < cmArr.length && cmArr[acc] != null;
         }
         try {
             Object ucInst = XposedHelpers.callStaticMethod(userConfigCls, "getInstance", acc);
@@ -516,6 +630,76 @@ final class XposedProxyReflector {
                 } catch (Throwable ignored) {
                 }
             }, 2800L, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static void wakeAccountOnSwitch(final ClassLoader classLoader, final int acc, int localPort, String socksUser, String socksPass) {
+        if (classLoader == null || acc < 0 || acc >= 32 || localPort <= 0 || localPort == 9) {
+            return;
+        }
+        sCachedSelectedAccount = acc;
+        sCachedDiskAccountMask |= (1L << acc);
+        if (acc + 1 > sCachedDiskMaxAccounts) {
+            sCachedDiskMaxAccounts = acc + 1;
+        }
+        try {
+            Class<?> cmCls = XposedHelpers.findClassIfExists("org.telegram.tgnet.ConnectionsManager", classLoader);
+            if (cmCls == null) {
+                return;
+            }
+            String safeUser = socksUser != null ? socksUser : "";
+            String safePass = socksPass != null ? socksPass : "";
+            Object inst = null;
+            try {
+                inst = XposedHelpers.callStaticMethod(cmCls, "getInstance", new Class<?>[]{int.class}, acc);
+            } catch (Throwable ignored) {
+            }
+            try {
+                XposedHelpers.callStaticMethod(
+                        cmCls,
+                        "native_setProxySettings",
+                        new Class<?>[]{int.class, String.class, int.class, String.class, String.class, String.class},
+                        acc,
+                        "127.0.0.1",
+                        localPort,
+                        safeUser,
+                        safePass,
+                        ""
+                );
+            } catch (Throwable ignored) {
+            }
+            wakeSingleAccountSilently(cmCls, inst, acc);
+            WireGuardManager.getGuardianExecutor().schedule(() -> {
+                try {
+                    Context ctx = WireGuardManager.getSocksPrefsContext();
+                    if (!WgHealthAndContinuity.hasActiveOsNetwork(ctx)) {
+                        return;
+                    }
+                    Object curInst = XposedHelpers.callStaticMethod(cmCls, "getInstance", new Class<?>[]{int.class}, acc);
+                    int state = -1;
+                    if (curInst != null) {
+                        state = (Integer) XposedHelpers.callMethod(curInst, "getConnectionState");
+                    }
+                    if (state == 3) {
+                        return;
+                    }
+                    try {
+                        XposedHelpers.callStaticMethod(
+                                cmCls,
+                                "native_setNetworkAvailable",
+                                new Class<?>[]{int.class, boolean.class, int.class, boolean.class},
+                                acc,
+                                false,
+                                0,
+                                false
+                        );
+                    } catch (Throwable ignored) {
+                    }
+                    wakeSingleAccountSilently(cmCls, curInst, acc);
+                } catch (Throwable ignored) {
+                }
+            }, 1800L, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (Throwable ignored) {
         }
     }

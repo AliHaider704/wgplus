@@ -56,12 +56,14 @@ func TestMonitorSelectsFastestHealthyBackupOnStall(t *testing.T) {
 	}, time.Second)
 
 	ctx := context.Background()
-	// First stall increments counter to 1
-	m.Step(ctx)
-	if switchedTo != "" {
-		t.Fatalf("did not expect failover after single stall, switched to %q", switchedTo)
+	// First 4 stalls (<= 20s) must not prematurely switch backup server while upload/MTU recovery runs.
+	for i := 0; i < 4; i++ {
+		m.Step(ctx)
+		if switchedTo != "" {
+			t.Fatalf("did not expect failover at stall #%d, switched to %q", i+1, switchedTo)
+		}
 	}
-	// Second consecutive stall triggers parallel probe and picks srv3 (35ms < 180ms)
+	// Fifth consecutive stall triggers parallel probe and picks srv3 (35ms < 180ms)
 	m.Step(ctx)
 	if switchedTo != "srv3" {
 		t.Fatalf("expected failover to fastest healthy backup srv3, got %q", switchedTo)
@@ -120,12 +122,12 @@ func TestMonitorDetectsTxWithoutRxStallQuickly(t *testing.T) {
 		},
 	}, time.Second)
 
-	// Step 1 establishes baseline (rx=5000), Steps 2 & 3 detect 2 consecutive TX-without-RX stalls.
-	m.Step(context.Background())
-	m.Step(context.Background())
-	m.Step(context.Background())
+	// Step 1 establishes baseline (rx=5000); Steps 2..6 (sustained stalls) trigger failover to b.
+	for i := 0; i < 6; i++ {
+		m.Step(context.Background())
+	}
 	if switchedTo != "b" {
-		t.Fatalf("expected fast TX-without-RX stall failover to b, got %q", switchedTo)
+		t.Fatalf("expected sustained TX-without-RX stall failover to b, got %q", switchedTo)
 	}
 }
 
@@ -148,10 +150,16 @@ func TestMonitorStallRecoveryResetsCounterWhenForceRebindSucceeds(t *testing.T) 
 		SwitchToProfile: func(_ string) error { switched.Store(true); return nil },
 	}, time.Second)
 
+	// Single/double 5s ticks do not trigger ForceRebind prematurely.
 	m.Step(context.Background())
 	m.Step(context.Background())
-	if rebindCalls.Load() != 2 {
-		t.Fatalf("expected 2 ForceRebind recovery attempts, got %d", rebindCalls.Load())
+	if rebindCalls.Load() != 0 {
+		t.Fatalf("did not expect ForceRebind before 3 sustained stalls, got %d", rebindCalls.Load())
+	}
+	// Third sustained stall triggers ForceRebind and resets counter.
+	m.Step(context.Background())
+	if rebindCalls.Load() != 1 {
+		t.Fatalf("expected 1 ForceRebind recovery attempt on 3rd stall, got %d", rebindCalls.Load())
 	}
 	if switched.Load() {
 		t.Fatalf("expected ForceRebind recovery to prevent unnecessary backup switchover")

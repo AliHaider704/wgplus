@@ -68,6 +68,9 @@ func GetSocksAuthRejectCount() int64 {
 // ResetSocksAuthRejectCount resets the SOCKS5 auth rejection counter (e.g., after credential sync).
 func ResetSocksAuthRejectCount() {
 	socksAuthRejectCount.Store(0)
+	socksEofAborts.Store(0)
+	socksMissingMethodCount.Store(0)
+	socksBadPasswordCount.Store(0)
 }
 
 func awaitHandshakeReadyOrFail(ctx context.Context, dialer udpDialer, maxWait time.Duration) bool {
@@ -76,12 +79,22 @@ func awaitHandshakeReadyOrFail(ctx context.Context, dialer udpDialer, maxWait ti
 	}
 	mu.Lock()
 	dev := activeDev
+	masqueSess := activeMasque
 	pubHex := activePeerPubHex
 	resolvedEp := activeResolvedEp
 	isUp := running
 	mu.Unlock()
 
-	if !isUp || dev == nil || pubHex == "" {
+	if !isUp || (dev == nil && masqueSess == nil) {
+		return false
+	}
+	if dev == nil && masqueSess != nil {
+		if !masqueSess.closed.Load() && masqueSess.connected.Load() {
+			return true
+		}
+		return false
+	}
+	if pubHex == "" {
 		return false
 	}
 	_, _, hsSec := readDeviceCounters(dev)
@@ -205,6 +218,7 @@ func readSocks5HandshakeAndReqWithLabel(client net.Conn) (cmd byte, host string,
 		}
 		if !hasUserPass {
 			_, _ = client.Write([]byte{0x05, 0xFF})
+			socksMissingMethodCount.Add(1)
 			recordSocksAuthReject("client omitted user/pass method 0x02")
 			return 0, "", 0, "", false
 		}
@@ -213,30 +227,33 @@ func readSocks5HandshakeAndReqWithLabel(client net.Conn) (cmd byte, host string,
 		}
 		// RFC 1929 subnegotiation: VER(1) | ULEN(1) | UNAME | PLEN(1) | PASSWD
 		var subHdr [2]byte
-		if _, err := io.ReadFull(client, subHdr[:]); err != nil || subHdr[0] != 0x01 {
+		if _, err := io.ReadFull(client, subHdr[:]); err != nil {
+			// Premature client close (EOF/reset) is not an authentication mismatch; do not trigger desync recovery.
+			socksEofAborts.Add(1)
+			return 0, "", 0, "", false
+		}
+		if subHdr[0] != 0x01 {
 			_, _ = client.Write([]byte{0x01, 0x01})
+			socksBadPasswordCount.Add(1)
 			recordSocksAuthReject("invalid rfc1929 subnegotiation header")
 			return 0, "", 0, "", false
 		}
 		uBuf := make([]byte, int(subHdr[1]))
 		if len(uBuf) > 0 {
 			if _, err := io.ReadFull(client, uBuf); err != nil {
-				_, _ = client.Write([]byte{0x01, 0x01})
-				recordSocksAuthReject("truncated rfc1929 username")
+				socksEofAborts.Add(1)
 				return 0, "", 0, "", false
 			}
 		}
 		var pLen [1]byte
 		if _, err := io.ReadFull(client, pLen[:]); err != nil {
-			_, _ = client.Write([]byte{0x01, 0x01})
-			recordSocksAuthReject("missing rfc1929 password length")
+			socksEofAborts.Add(1)
 			return 0, "", 0, "", false
 		}
 		pBuf := make([]byte, int(pLen[0]))
 		if len(pBuf) > 0 {
 			if _, err := io.ReadFull(client, pBuf); err != nil {
-				_, _ = client.Write([]byte{0x01, 0x01})
-				recordSocksAuthReject("truncated rfc1929 password")
+				socksEofAborts.Add(1)
 				return 0, "", 0, "", false
 			}
 		}
@@ -253,6 +270,7 @@ func readSocks5HandshakeAndReqWithLabel(client net.Conn) (cmd byte, host string,
 		pOk := verifySocksPassBytes(pBuf)
 		if (uOk & pOk) != 1 {
 			_, _ = client.Write([]byte{0x01, 0x01})
+			socksBadPasswordCount.Add(1)
 			recordSocksAuthReject("username/password mismatch")
 			return 0, "", 0, "", false
 		}
@@ -326,12 +344,20 @@ func copyWithPooledBufTracked(dst io.Writer, src io.Reader, statEnt *clientStatE
 	defer pool.Put(bufPtr)
 	buf := *bufPtr
 
+	// Cap single TX writes into gVisor at 32KB so 512KB desktop MTProto chunks do not burst
+	// 300+ unpaced UDP datagrams into Winsock/Wi-Fi rings simultaneously.
+	const maxTxChunk = 32768
+
 	for {
 		nr, rErr := src.Read(buf)
 		if nr > 0 {
 			written := 0
 			for written < nr {
-				nw, wErr := dst.Write(buf[written:nr])
+				end := nr
+				if isTx && end-written > maxTxChunk {
+					end = written + maxTxChunk
+				}
+				nw, wErr := dst.Write(buf[written:end])
 				if nw > 0 {
 					written += nw
 					if statEnt != nil {
@@ -376,11 +402,27 @@ func handleTcpConnectTracked(ctx context.Context, client net.Conn, dialer udpDia
 		return
 	}
 
+	selectedDialer, releaseStripe := selectTcpDialerForSocks(dialer)
+	if releaseStripe != nil {
+		defer releaseStripe()
+	}
+
 	targetAddr := net.JoinHostPort(host, strconv.Itoa(int(dstPort)))
 
-	dialCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	remote, err := dialer.DialContext(dialCtx, "tcp", targetAddr)
+	dialTimeout := 12 * time.Second
+	usingAuxStripe := selectedDialer != dialer
+	if usingAuxStripe {
+		dialTimeout = 3500 * time.Millisecond
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
+	remote, err := selectedDialer.DialContext(dialCtx, "tcp", targetAddr)
 	cancel()
+	if err != nil && usingAuxStripe && ctx.Err() == nil {
+		markStripedDialerFailed(selectedDialer)
+		fbCtx, fbCancel := context.WithTimeout(ctx, 10*time.Second)
+		remote, err = dialer.DialContext(fbCtx, "tcp", targetAddr)
+		fbCancel()
+	}
 	if err != nil {
 		var repCode byte = 0x04
 		errStr := strings.ToLower(err.Error())

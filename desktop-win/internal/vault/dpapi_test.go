@@ -25,12 +25,16 @@ func TestDPAPIProtectAndStoreRoundTrip(t *testing.T) {
 	}
 
 	secretPriv := "uK8mQ1zR9xP3vL7nB5dF2hJ6kM4pS8tV0wY3cE7gI1o="
+	secretMasque := "MASQUE_EC_PRIV_SECRET_XYZ_12345="
 	state.Profiles = []config.ServerProfile{
 		{
 			ID:            "p1",
 			Name:          "Test Server",
 			PrivateKey:    secretPriv,
 			PresharedKey:  "abc123psk=",
+			MasqueKey:     secretMasque,
+			MasquePeerPub: "masquePeerPub=",
+			MasqueIP:      "172.16.0.2/32",
 			ClientIP:      "10.0.0.2/32",
 			PeerPublicKey: "peerpub=",
 			Endpoint:      "1.2.3.4:51820",
@@ -44,7 +48,7 @@ func TestDPAPIProtectAndStoreRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile state.json failed: %v", err)
 	}
-	if strings.Contains(string(rawDisk), secretPriv) || strings.Contains(string(rawDisk), "abc123psk=") {
+	if strings.Contains(string(rawDisk), secretPriv) || strings.Contains(string(rawDisk), "abc123psk=") || strings.Contains(string(rawDisk), secretMasque) {
 		t.Fatalf("plaintext secret leaked to state.json on disk!")
 	}
 	if !strings.Contains(string(rawDisk), dpapiPrefix) {
@@ -55,7 +59,7 @@ func TestDPAPIProtectAndStoreRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload failed: %v", err)
 	}
-	if len(reloaded.Profiles) != 1 || reloaded.Profiles[0].PrivateKey != secretPriv || reloaded.Profiles[0].PresharedKey != "abc123psk=" {
+	if len(reloaded.Profiles) != 1 || reloaded.Profiles[0].PrivateKey != secretPriv || reloaded.Profiles[0].PresharedKey != "abc123psk=" || reloaded.Profiles[0].MasqueKey != secretMasque {
 		t.Fatalf("DPAPI decrypt mismatch: %+v", reloaded.Profiles)
 	}
 	if reloaded.Settings.SocksPass != state.Settings.SocksPass {

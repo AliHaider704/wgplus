@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	diagMaxEntries = 256
+	diagMaxEntries = 512
 	backupFormatV1 = "wgplus-backup-v1"
 )
 
@@ -140,12 +140,11 @@ func GetUdpTelemetryJSON() string {
 func BuildEngineDiagnosticsBundleJSON() string {
 	mu.Lock()
 	dev := activeDev
-	isUp := running && muxListener != nil && dev != nil
+	masque := activeMasque
+	isUp := running && muxListener != nil && (dev != nil || masque != nil)
 	ks := muxKillSwitch
 	sPort := muxPort
 	hPort := httpProxyPort
-	baseRx := baseRxBytes
-	baseTx := baseTxBytes
 	epPort := 0
 	if _, portStr, err := net.SplitHostPort(strings.TrimSpace(activeResolvedEp)); err == nil {
 		if p, pErr := strconv.Atoi(portStr); pErr == nil && p > 0 {
@@ -154,6 +153,11 @@ func BuildEngineDiagnosticsBundleJSON() string {
 	}
 	mtu := activeMtu
 	keepAlive := activeKeepAlive
+	activeTrans := activeTransport
+	sMode := activeStripingMode
+	targetCh := activeTargetChannels
+	chCount := len(activeWorkers)
+	workersCopy := append([]*stripedWorker(nil), activeWorkers...)
 	var uptimeSec int64
 	if isUp && !activeStartTime.IsZero() {
 		uptimeSec = int64(time.Since(activeStartTime).Seconds())
@@ -163,14 +167,70 @@ func BuildEngineDiagnosticsBundleJSON() string {
 	}
 	mu.Unlock()
 
+	nowUnix := time.Now().Unix()
+	workersSnap := make([]map[string]any, 0, len(workersCopy))
+	for idx, w := range workersCopy {
+		if w == nil {
+			continue
+		}
+		wTransport := "warp-awg"
+		if w.masque != nil {
+			wTransport = "masque-h3"
+		}
+		wEpPort := 0
+		if _, portStr, err := net.SplitHostPort(strings.TrimSpace(w.endpoint)); err == nil {
+			if p, pErr := strconv.Atoi(portStr); pErr == nil && p > 0 {
+				wEpPort = p
+			}
+		}
+		var wRx, wTx uint64
+		var wHs int64
+		if w.dev != nil {
+			wRx, wTx, wHs = readDeviceCounters(w.dev)
+		} else if w.masque != nil {
+			wRx, wTx, wHs = w.masque.stats()
+		}
+		wHsAge := int64(-1)
+		if wHs > 0 {
+			wHsAge = nowUnix - wHs
+			if wHsAge < 0 {
+				wHsAge = 0
+			}
+		}
+		wMtu := mtu
+		if w.tun != nil {
+			if m, mErr := w.tun.MTU(); mErr == nil && m > 0 {
+				wMtu = m
+			}
+		}
+		cdRem := w.cooldownUntil.Load() - nowUnix
+		if cdRem < 0 {
+			cdRem = 0
+		}
+		workersSnap = append(workersSnap, map[string]any{
+			"idx":            idx,
+			"role":           w.role,
+			"transport":      wTransport,
+			"epPort":         wEpPort,
+			"mtu":            wMtu,
+			"hsAgeSec":       wHsAge,
+			"rxBytes":        wRx,
+			"txBytes":        wTx,
+			"inFlightTcp":    w.inFlightTcp.Load(),
+			"dialFails":      w.dialFails.Load(),
+			"cooldownRemSec": cdRem,
+			"healthy":        isStripedWorkerHealthy(w, nowUnix),
+		})
+	}
+
 	var rxBytes, txBytes uint64
 	var hsAge int64 = -1
-	if isUp && dev != nil {
-		rawRx, rawTx, hs := readDeviceCounters(dev)
-		rxBytes = baseRx + rawRx
-		txBytes = baseTx + rawTx
+	if isUp {
+		totalRx, totalTx, hs := readActiveTotalsForSession(dev, masque)
+		rxBytes = totalRx
+		txBytes = totalTx
 		if hs > 0 {
-			hsAge = time.Now().Unix() - hs
+			hsAge = nowUnix - hs
 			if hsAge < 0 {
 				hsAge = 0
 			}
@@ -192,8 +252,8 @@ func BuildEngineDiagnosticsBundleJSON() string {
 
 	diagMu.Lock()
 	startIdx := 0
-	if len(diagEntries) > 80 {
-		startIdx = len(diagEntries) - 80
+	if len(diagEntries) > 120 {
+		startIdx = len(diagEntries) - 120
 	}
 	ringCopy := make([]diagEntry, 0, len(diagEntries)-startIdx)
 	for _, entry := range diagEntries[startIdx:] {
@@ -206,24 +266,51 @@ func BuildEngineDiagnosticsBundleJSON() string {
 	}
 	diagMu.Unlock()
 
+	arb := getArbiterDecisionSnapshot()
+	var verifySummary map[string]any
+	if lv := getLastVerifySnapshot(); lv != nil {
+		verifySummary = map[string]any{
+			"ok":          lv.Ok,
+			"exitOk":      lv.ExitIP != "",
+			"country":     lv.Country,
+			"exitRttMs":   lv.ExitRttMs,
+			"exitError":   sanitizeDiagMessage(lv.ExitError),
+			"udpOk":       lv.UdpOk,
+			"udpRttMs":    lv.UdpRttMs,
+			"udpError":    sanitizeDiagMessage(lv.UdpError),
+			"dcLatencies": lv.DcLatencies,
+		}
+	}
+
 	bundle := map[string]any{
 		"detailed": map[string]any{
-			"running":              isUp,
-			"killSwitch":           ks,
-			"socksPort":            sPort,
-			"httpPort":             hPort,
-			"rxBytes":              rxBytes,
-			"txBytes":              txBytes,
-			"rxBps":                currentRxBps.Load(),
-			"txBps":                currentTxBps.Load(),
-			"hsAgeSec":             hsAge,
-			"handshakeHealthy":     IsHandshakeHealthy(),
-			"socksAuthRejectCount": GetSocksAuthRejectCount(),
-			"activeMtu":            mtu,
-			"activeKeepAlive":      keepAlive,
-			"uptimeSec":            uptimeSec,
-			"endpointPort":         epPort,
-			"clients":              clients,
+			"running":                  isUp,
+			"killSwitch":               ks,
+			"socksPort":                sPort,
+			"httpPort":                 hPort,
+			"rxBytes":                  rxBytes,
+			"txBytes":                  txBytes,
+			"rxBps":                    currentRxBps.Load(),
+			"txBps":                    currentTxBps.Load(),
+			"hsAgeSec":                 hsAge,
+			"handshakeHealthy":         IsHandshakeHealthy(),
+			"socksAuthRejectCount":     GetSocksAuthRejectCount(),
+			"socksEofAborts":           socksEofAborts.Load(),
+			"socksMissingMethod":       socksMissingMethodCount.Load(),
+			"socksBadPassword":         socksBadPasswordCount.Load(),
+			"activeMtu":                mtu,
+			"activeKeepAlive":          keepAlive,
+			"activeTransport":          activeTrans,
+			"stripingMode":             sMode,
+			"activeChannels":           chCount,
+			"targetChannels":           targetCh,
+			"stripingLockedByConflict": externalConflictLock.Load(),
+			"backgroundPowerMode":      backgroundPowerMode.Load(),
+			"hostLinkMtu":              hostLinkMTU.Load(),
+			"hostOuterVpn":             hostOuterVpn.Load(),
+			"uptimeSec":                uptimeSec,
+			"endpointPort":             epPort,
+			"clients":                  clients,
 		},
 		"udpTelemetry": map[string]any{
 			"activeTcpConns":       activeTcpConns.Load(),
@@ -240,8 +327,23 @@ func BuildEngineDiagnosticsBundleJSON() string {
 			"recoveryEpoch":        GetRecoveryEpoch(),
 			"voipLowTrafficCloses": GetVoipLowTrafficCloseCount(),
 		},
+		"workers": workersSnap,
+		"arbiter": map[string]any{
+			"mode":             arb.Mode,
+			"chosen":           arb.Chosen,
+			"warpRttMs":        arb.WarpRttMs,
+			"masqueRttMs":      arb.MasqueRttMs,
+			"reason":           arb.Reason,
+			"evictedAux":       evictedAuxCount.Load(),
+			"autoFailovers":    autoFailoverCount.Load(),
+			"masqueQuicErrors": masqueQuicErrCount.Load(),
+			"mtuStepDowns":     mtuStepDownCount.Load(),
+		},
 		"voipRelays": getVoipRelaysDiagSnapshot(),
 		"ringBuffer": ringCopy,
+	}
+	if verifySummary != nil {
+		bundle["lastVerify"] = verifySummary
 	}
 	raw, err := json.Marshal(bundle)
 	if err != nil {

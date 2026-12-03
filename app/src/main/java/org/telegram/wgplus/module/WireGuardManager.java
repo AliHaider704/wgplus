@@ -310,6 +310,11 @@ public final class WireGuardManager {
         public String i5 = "";
         public String reserved = "";
         public boolean isWarp = false;
+        public String masqueKey = "";
+        public String masquePeerPub = "";
+        public String masqueIp = "";
+        public String transportMode = "auto";
+        public String stripingMode = "auto";
 
         public TunnelConfig copy() {
             TunnelConfig c = new TunnelConfig();
@@ -343,6 +348,11 @@ public final class WireGuardManager {
             c.i5 = this.i5;
             c.reserved = this.reserved;
             c.isWarp = this.isWarp;
+            c.masqueKey = this.masqueKey;
+            c.masquePeerPub = this.masquePeerPub;
+            c.masqueIp = this.masqueIp;
+            c.transportMode = this.transportMode;
+            c.stripingMode = this.stripingMode;
             return c;
         }
 
@@ -398,12 +408,33 @@ public final class WireGuardManager {
             return sb.toString();
         }
 
+        public boolean isCloudflareProfile() {
+            return isWarp
+                    || !safeTrim(masqueKey).isEmpty()
+                    || WgConfigCodec.inferIsWarp(endpoint, reserved, masqueKey);
+        }
+
         public String toEffectiveAwgParamsString() {
             String explicit = toAwgParamsString();
-            if (!explicit.isEmpty()) {
+            if (!isCloudflareProfile()) {
                 return explicit;
             }
-            return "";
+            String mk = safeTrim(masqueKey);
+            String mp = safeTrim(masquePeerPub);
+            String mi = safeTrim(masqueIp);
+            String tm = safeTrim(transportMode).toLowerCase(Locale.ROOT);
+            String sm = safeTrim(stripingMode).toLowerCase(Locale.ROOT);
+            StringBuilder sb = new StringBuilder(explicit);
+            sb.append("Transport=").append(tm.isEmpty() ? "auto" : tm).append('\n');
+            sb.append("Striping=").append(sm.isEmpty() ? "auto" : sm).append('\n');
+            if (!mk.isEmpty() && !mp.isEmpty()) {
+                sb.append("MasqueKey=").append(mk).append('\n');
+                sb.append("MasquePeerPub=").append(mp).append('\n');
+                if (!mi.isEmpty()) {
+                    sb.append("MasqueIP=").append(mi).append('\n');
+                }
+            }
+            return sb.toString();
         }
 
         public String summaryLabel() {
@@ -1010,32 +1041,49 @@ public final class WireGuardManager {
             }
 
             if (target == null) {
-                String rawJson = Wgbridge.generateWarpConfigJSON();
-                String[] epV4 = new String[1];
-                target = parseWarpGeneratedJson(rawJson, epV4);
-                boolean reuseSingleEmptySlot = (profiles.size() == 1 && !profiles.get(0).hasPeerConfigured());
-                if (reuseSingleEmptySlot) {
-                    target.id = profiles.get(0).id;
-                }
-                target.name = WgConfigCodec.uniqueProfileName(
-                        safeTrim(target.name).isEmpty() ? "Cloudflare WARP (AWG 1.5)" : target.name,
-                        profiles,
-                        target.id
-                );
-                if (reuseSingleEmptySlot) {
-                    profiles.set(0, target.copy());
-                } else {
-                    profiles.add(target.copy());
-                }
-                if (epV4[0] != null && !epV4[0].isEmpty()) {
-                    WgHealthAndContinuity.persistEndpointDnsHint(context, "engage.cloudflareclient.com", epV4[0]);
-                    try {
-                        Wgbridge.registerEndpointIpHint("engage.cloudflareclient.com", epV4[0]);
-                    } catch (Throwable ignored) {
+                try {
+                    String rawJson = Wgbridge.generateWarpConfigJSON();
+                    String[] epV4 = new String[1];
+                    target = parseWarpGeneratedJson(rawJson, epV4);
+                    boolean reuseSingleEmptySlot = (profiles.size() == 1 && !profiles.get(0).hasPeerConfigured());
+                    if (reuseSingleEmptySlot) {
+                        target.id = profiles.get(0).id;
+                    }
+                    target.name = WgConfigCodec.uniqueProfileName(
+                            safeTrim(target.name).isEmpty() ? "Cloudflare Smart (MASQUE + WARP)" : target.name,
+                            profiles,
+                            target.id
+                    );
+                    if (reuseSingleEmptySlot) {
+                        profiles.set(0, target.copy());
+                    } else {
+                        profiles.add(target.copy());
+                    }
+                    if (epV4[0] != null && !epV4[0].isEmpty()) {
+                        WgHealthAndContinuity.persistEndpointDnsHint(context, "engage.cloudflareclient.com", epV4[0]);
+                        try {
+                            Wgbridge.registerEndpointIpHint("engage.cloudflareclient.com", epV4[0]);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    persistProfilesLocked(prefs, profiles, target.id, true, true);
+                    createdNew = true;
+                } catch (Exception genErr) {
+                    if (forceNewProfile) {
+                        for (TunnelConfig p : profiles) {
+                            if ((p.isWarp || !safeTrim(p.reserved).isEmpty()) && p.hasPeerConfigured()) {
+                                target = p.copy();
+                                target.enabled = true;
+                                target.routeCalls = true;
+                                persistProfilesLocked(prefs, profiles, target.id, true, true);
+                                break;
+                            }
+                        }
+                    }
+                    if (target == null) {
+                        throw genErr;
                     }
                 }
-                persistProfilesLocked(prefs, profiles, target.id, true, true);
-                createdNew = true;
             } else {
                 target.enabled = true;
                 target.routeCalls = true;
@@ -1113,15 +1161,19 @@ public final class WireGuardManager {
                 || hubBefore.port > 0
                 || Wgbridge.isRunning();
         ModuleHygieneManager.trimInMemoryCaches();
-        WgHealthAndContinuity.acquireForcedContinuityLocks(context);
+        WgHealthAndContinuity.syncContinuityPowerLocks(context, 10_000L);
         WgHealthAndContinuity.registerScreenPreWarmReceiverIfNeeded(context, moduleApkPath, telegramClassLoader);
         WgHealthAndContinuity.syncHostLinkMtuSensor(context);
+        WgHealthAndContinuity.markKnownOuterVpn(context);
         WgSyncAndCreds.syncDeterministicSocksCredentialsForProfile(context, cfg);
 
         // Reuse an already-running WireGuard tunnel hosted by another local Telegram client or module app
-        // so multiple open Telegram clients share ONE WireGuard session with zero PrivateKey collisions.
-        String profileSig = safeTrim(cfg.endpoint) + "|" + safeTrim(cfg.publicKey);
-        int sharedPort = WgSharedHubAndVoip.queryLiveSharedTunnelPort(context, profileSig);
+        // so multiple open Telegram clients share ONE WireGuard session with zero PrivateKey collisions,
+        // unless this process itself is restarting its own tunnel (e.g., Transport/Striping mode change).
+        String profileSig = safeTrim(cfg.endpoint) + "|" + safeTrim(cfg.publicKey)
+                + "|" + safeTrim(cfg.transportMode).toLowerCase(Locale.ROOT)
+                + "|" + safeTrim(cfg.stripingMode).toLowerCase(Locale.ROOT);
+        int sharedPort = Wgbridge.isRunning() ? 0 : WgSharedHubAndVoip.queryLiveSharedTunnelPort(context, profileSig);
         if (sharedPort > 0) {
             try {
                 Wgbridge.setKillSwitchArmed(false);
@@ -1149,13 +1201,17 @@ public final class WireGuardManager {
                 scheduleSyncPushToProvider(context);
             }
             sWatchdogRawEndpoint = cfg.endpoint;
+            WgHealthAndContinuity.registerNetworkWatchdog(context, moduleApkPath, telegramClassLoader);
+            WgHealthAndContinuity.startFailoverMonitor(context, moduleApkPath, telegramClassLoader);
             if (telegramClassLoader != null) {
                 postBindTelegramProxy(context, telegramClassLoader, true, sharedPort, isRouteCallsEnabled(context), true);
-                WgHealthAndContinuity.registerNetworkWatchdog(context, moduleApkPath, telegramClassLoader);
-                WgHealthAndContinuity.startFailoverMonitor(context, moduleApkPath, telegramClassLoader);
                 maybeForceReconnectTelegramOnRebind(telegramClassLoader, hadExistingSession || sNetworkLostAtElapsedMs > 0L);
             }
             return sharedPort;
+        }
+
+        if (!Wgbridge.isRunning()) {
+            WgSharedHubAndVoip.yieldAnyExistingSharedOwner(context);
         }
 
         WgHealthAndContinuity.syncEndpointDnsHintsToNative(context, cfg.endpoint);
@@ -1249,10 +1305,14 @@ public final class WireGuardManager {
 
         sConnectedProfileId = cfg.id;
         sTunnelStartedAtMs = SystemClock.elapsedRealtime();
+        try {
+            Wgbridge.setBackgroundPowerMode(!sAppInForeground);
+        } catch (Throwable ignored) {
+        }
         int liveMtu = 1280;
         try {
             int polled = (int) Wgbridge.getActiveMTU();
-            if (polled >= 1200) {
+            if (polled >= 1100) {
                 liveMtu = polled;
             }
         } catch (Throwable ignored) {
@@ -1275,9 +1335,9 @@ public final class WireGuardManager {
         sWatchdogRawEndpoint = cfg.endpoint;
         WgDiagnosticsLog.record("TUNNEL", "STARTED", "port=" + localPort + " mtu=" + mtu + " cellular=" + onCellular);
 
+        WgHealthAndContinuity.registerNetworkWatchdog(context, moduleApkPath, telegramClassLoader);
         if (telegramClassLoader != null) {
             postBindTelegramProxy(context, telegramClassLoader, true, localPort, isRouteCallsEnabled(context), true);
-            WgHealthAndContinuity.registerNetworkWatchdog(context, moduleApkPath, telegramClassLoader);
             maybeForceReconnectTelegramOnRebind(telegramClassLoader, hadExistingSession || sNetworkLostAtElapsedMs > 0L);
         }
         syncForegroundKeepaliveService(context, true);
@@ -1306,7 +1366,7 @@ public final class WireGuardManager {
         if (sSharedHub.isOwner) {
             try {
                 int polled = (int) Wgbridge.getActiveMTU();
-                if (polled >= 1200) {
+                if (polled >= 1100) {
                     sActiveTunnelMtu = polled;
                     return polled;
                 }
@@ -1506,10 +1566,13 @@ public final class WireGuardManager {
     public static void onModuleVersionUpgraded(Context ctx, ClassLoader telegramClassLoader) { WgProxyBinder.onModuleVersionUpgraded(ctx, telegramClassLoader); }
     public static Object buildTelegramProxySettingsObject(ClassLoader cl, int port, String user, String pass) { return WgProxyBinder.buildTelegramProxySettingsObject(cl, port, user, pass); }
     static Object buildTelegramProxySettingsObjectInternal(ClassLoader cl, String address, int port, String user, String pass) { return WgProxyBinder.buildTelegramProxySettingsObjectInternal(cl, address, port, user, pass); }
+    public static int getFastCachedProxyPortForHook(Context context) { return WgProxyBinder.getFastCachedProxyPortForHook(context); }
+    public static String getFastCachedSocksPassForHook(Context context) { return WgProxyBinder.getFastCachedSocksPassForHook(context); }
     public static int getCachedSharedOrFallbackPort(Context context) { return WgProxyBinder.getCachedSharedOrFallbackPort(context); }
     public static void preArmKillSwitchSync(Context context, ClassLoader telegramClassLoader) { WgProxyBinder.preArmKillSwitchSync(context, telegramClassLoader); }
     public static void reapplyProxyToAccountIfActive(Context context, ClassLoader telegramClassLoader, int accountIdx) { WgProxyBinder.reapplyProxyToAccountIfActive(context, telegramClassLoader, accountIdx, false); }
     public static void reapplyProxyToAccountIfActive(Context context, ClassLoader telegramClassLoader, int accountIdx, boolean force) { WgProxyBinder.reapplyProxyToAccountIfActive(context, telegramClassLoader, accountIdx, force); }
+    public static void refreshHostTelegramConnections(Context context, ClassLoader telegramClassLoader, String reason) { WgProxyBinder.refreshHostTelegramConnections(context, telegramClassLoader, reason); }
     public static int enforceKillSwitchIfDisconnected(Context context, String moduleApkPath, ClassLoader telegramClassLoader) { return WgProxyBinder.enforceKillSwitchIfDisconnected(context, moduleApkPath, telegramClassLoader); }
     public static boolean isKillSwitchGuardActiveNow(Context context, String moduleApkPath) { return WgProxyBinder.isKillSwitchGuardActiveNow(context, moduleApkPath); }
     public static boolean shouldRouteCallsNow(Context context, String moduleApkPath) { return WgProxyBinder.shouldRouteCallsNow(context, moduleApkPath); }

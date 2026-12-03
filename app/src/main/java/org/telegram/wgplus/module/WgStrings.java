@@ -12,7 +12,7 @@ public final class WgStrings {
 
     public static final String LANG_AR = "ar";
     public static final String LANG_EN = "en";
-    public static final String VERSION_LABEL = "2.0.3";
+    public static final String VERSION_LABEL = "2.1.1";
 
     private static final Map<String, String> AR_COUNTRIES = new HashMap<>();
 
@@ -295,8 +295,8 @@ public final class WgStrings {
 
     public static String statusEmptyHint(boolean ar) {
         return ar
-                ? ("اضغط " + ltr("WARP") + " للاتصال الفوري، أو استورد ملفًا أو رمزًا مربعًا.")
-                : "Tap Free WARP for instant setup, or import a config or QR.";
+                ? ("اضغط " + ltr("Cloudflare") + " للاتصال الفوري، أو استورد ملفًا أو رمزًا مربعًا.")
+                : "Tap Smart Cloudflare for instant setup, or import a config or QR.";
     }
 
     public static String sharedTunnelActiveSubline(boolean ar, int port) {
@@ -338,8 +338,8 @@ public final class WgStrings {
 
     public static String recoverWarpBtn(boolean ar) {
         return ar
-                ? ("التبديل إلى " + ltr("WARP") + " المجاني")
-                : "Switch to Free WARP";
+                ? ("التبديل إلى " + ltr("Cloudflare") + " الذكي")
+                : "Switch to Smart Cloudflare";
     }
 
     public static String toastAwgRecovered(boolean ar, int port) {
@@ -739,29 +739,29 @@ public final class WgStrings {
 
     public static String quickWarpBtn(boolean ar, boolean busy) {
         if (busy) {
-            return ar ? ("جارٍ تجهيز نفق " + ltr("WARP") + " والاتصال...") : "Setting up Free WARP...";
+            return ar ? ("جارٍ تجهيز اتصال " + ltr("Cloudflare") + " الذكي...") : "Connecting Smart Cloudflare...";
         }
-        return ar ? ("اتصال فوري: " + ltr("WARP") + " مجاني (" + ltr("AWG 1.5") + ")") : "1-Tap Free WARP (AWG 1.5)";
+        return ar ? ("اتصال ذكي فوري: " + ltr("Cloudflare")) : "1-Tap Smart Cloudflare";
     }
 
     public static String newWarpChipBtn(boolean ar) {
-        return ar ? ("+ " + ltr("WARP") + " مجاني") : "+ Free WARP";
+        return ar ? ("+ " + ltr("Cloudflare") + " ذكي") : "+ Smart Cloudflare";
     }
 
     public static String statusGeneratingWarp(boolean ar) {
-        return ar ? ("جارٍ تسجيل نفق " + ltr("Cloudflare WARP (AWG 1.5)") + " وتشغيله...") : "Provisioning Free Cloudflare WARP (AWG 1.5)...";
+        return ar ? ("جارٍ تسجيل وتفعيل نفق " + ltr("Cloudflare") + " الذكي...") : "Provisioning Smart Cloudflare (MASQUE + WARP)...";
     }
 
     public static String toastQuickWarpConnected(boolean ar, boolean createdNew, int port) {
         String addr = ltr("127.0.0.1:" + port);
         if (createdNew) {
             return ar
-                    ? ("تم إنشاء وتشغيل نفق " + ltr("WARP (AWG 1.5)") + " على " + addr)
-                    : ("Created and connected Free WARP (AWG 1.5) on " + addr);
+                    ? ("تم إنشاء وتشغيل نفق " + ltr("Cloudflare") + " الذكي على " + addr)
+                    : ("Created and connected Smart Cloudflare on " + addr);
         }
         return ar
-                ? ("تم الاتصال بنفق " + ltr("WARP (AWG 1.5)") + " على " + addr)
-                : ("Connected Free WARP (AWG 1.5) on " + addr);
+                ? ("تم الاتصال بنفق " + ltr("Cloudflare") + " الذكي على " + addr)
+                : ("Connected Smart Cloudflare on " + addr);
     }
 
     public static String awgPresetQuic15Btn(boolean ar) {

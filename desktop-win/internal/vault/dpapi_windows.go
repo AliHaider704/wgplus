@@ -209,6 +209,12 @@ func (s *Store) Load() (config.PersistedState, error) {
 	if st.Settings.ProcessGuardMode != "log_only" {
 		st.Settings.ProcessGuardMode = "strict"
 	}
+	if st.Settings.CloudflareTransport != "masque" && st.Settings.CloudflareTransport != "warp" {
+		st.Settings.CloudflareTransport = "auto"
+	}
+	if st.Settings.CloudflareStriping != "single" {
+		st.Settings.CloudflareStriping = "auto"
+	}
 
 	if st.Settings.SocksPass != "" {
 		dec, dErr := UnprotectDPAPI(st.Settings.SocksPass)
@@ -238,6 +244,13 @@ func (s *Store) Load() (config.PersistedState, error) {
 				return st, fmt.Errorf("failed decrypting profile %q PresharedKey: %w", st.Profiles[i].Name, dErr)
 			}
 			st.Profiles[i].PresharedKey = dec
+		}
+		if st.Profiles[i].MasqueKey != "" {
+			dec, dErr := UnprotectDPAPI(st.Profiles[i].MasqueKey)
+			if dErr != nil {
+				return st, fmt.Errorf("failed decrypting profile %q MasqueKey: %w", st.Profiles[i].Name, dErr)
+			}
+			st.Profiles[i].MasqueKey = dec
 		}
 	}
 	return st, nil
@@ -277,6 +290,13 @@ func (s *Store) saveLocked(st config.PersistedState) error {
 				return err
 			}
 			sealed.Profiles[i].PresharedKey = enc
+		}
+		if sealed.Profiles[i].MasqueKey != "" {
+			enc, err := ProtectDPAPI(sealed.Profiles[i].MasqueKey)
+			if err != nil {
+				return err
+			}
+			sealed.Profiles[i].MasqueKey = enc
 		}
 	}
 

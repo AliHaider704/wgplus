@@ -202,6 +202,7 @@ public final class WireGuardDialog {
         final Handler mainHandler = new Handler(Looper.getMainLooper());
         final DialogSessionState state = new DialogSessionState();
         state.draft = WireGuardManager.loadConfig(activityContext);
+        state.networkOptionsExpanded = state.draft.isCloudflareProfile() || WgSpeedBooster.hasAnyExternalConflictFlag();
         state.configExpanded = false;
         state.advancedExpanded = state.draft.hasAwgConfigured();
 
@@ -370,6 +371,11 @@ public final class WireGuardDialog {
                 0,
                 1f
         ));
+
+        LinearLayout conflictBanner = WgSpeedBooster.createConflictBannerIfNeeded(ctx, isAr, theme);
+        if (conflictBanner != null) {
+            body.addView(conflictBanner, createCardMarginParams(ctx, 10));
+        }
 
         // 2A. Focal Point Card: Status, Live UAPI Traffic, Connect/Disconnect & Route Verification
         final LinearLayout statusCard = new LinearLayout(ctx);
@@ -544,6 +550,15 @@ public final class WireGuardDialog {
         final Switch smartKeepaliveToggle = new Switch(ctx);
         smartKeepaliveToggle.setChecked(WireGuardManager.isSmartKeepaliveEnabled(ctx));
 
+        // Pre-create editor inputs (including AmneziaWG fields) so captureDraftInputs works from any action
+        final WgDialogWidgets.EditorForm editorForm = new WgDialogWidgets.EditorForm(ctx, state, isAr, theme);
+        final Runnable captureDraftInputs = () -> state.draft = editorForm.captureInto(
+                state.draft,
+                autoStartSwitch.isChecked(),
+                routeCallsSwitch.isChecked()
+        );
+
+        final Runnable[] reconnectLiveRef = new Runnable[1];
         if (state.networkOptionsExpanded) {
             LinearLayout nbBox = new LinearLayout(ctx);
             nbBox.setOrientation(LinearLayout.VERTICAL);
@@ -556,6 +571,99 @@ public final class WireGuardDialog {
             nbBox.addView(createSwitchRow(ctx, WgStrings.encryptedDohLabel(isAr), dohToggle, isAr, theme));
             nbBox.addView(createDivider(ctx, theme));
             nbBox.addView(createSwitchRow(ctx, WgStrings.smartKeepaliveLabel(isAr), smartKeepaliveToggle, isAr, theme));
+            WgSpeedBooster.appendSpeedAndCloudflareControls(
+                    ctx,
+                    nbBox,
+                    state.draft,
+                    isAr,
+                    theme,
+                    new WgSpeedBooster.DraftControlBridge() {
+                        @Override
+                        public WireGuardManager.TunnelConfig captureFreshDraft() {
+                            captureDraftInputs.run();
+                            return state.draft;
+                        }
+
+                        @Override
+                        public void applyDraftChange(WireGuardManager.TunnelConfig updated, boolean reconnectIfRunning) {
+                            if (updated != null) {
+                                state.draft = updated;
+                            }
+                            WireGuardManager.saveConfig(ctx, state.draft);
+                            if (reconnectIfRunning
+                                    && !state.connecting
+                                    && state.draft.hasPeerConfigured()
+                                    && WireGuardManager.isTunnelRunning(ctx, moduleApkPath)
+                                    && reconnectLiveRef[0] != null) {
+                                WireGuardManager.selectProfile(ctx, state.draft.id);
+                                reconnectLiveRef[0].run();
+                            } else {
+                                rebuildUi.run();
+                            }
+                        }
+
+                        @Override
+                        public void applyDraftOptionInPlace(
+                                WireGuardManager.TunnelConfig updated,
+                                boolean reconnectIfRunning,
+                                final Runnable onReconnectedMain
+                        ) {
+                            if (updated != null) {
+                                state.draft = updated;
+                            }
+                            WireGuardManager.saveConfig(ctx, state.draft);
+                            if (reconnectIfRunning
+                                    && !state.connecting
+                                    && state.draft.hasPeerConfigured()
+                                    && WireGuardManager.isTunnelRunning(ctx, moduleApkPath)
+                                    && state.draft.id != null) {
+                                WireGuardManager.selectProfile(ctx, state.draft.id);
+                                state.connecting = true;
+                                state.switchingTargetName = state.draft.name != null ? state.draft.name : "";
+                                if (latestStatsRefreshRef[0] != null) {
+                                    latestStatsRefreshRef[0].run();
+                                }
+                                new Thread(() -> {
+                                    try {
+                                        final int newPort = WireGuardManager.startAndBind(ctx, moduleApkPath, telegramClassLoader);
+                                        ModuleHygieneManager.cleanCachesImmediateForTransition(ctx, "tunnel_mode_switch");
+                                        if ("org.telegram.wgplus.module".equals(ctx.getPackageName())) {
+                                            KeepaliveStatusProvider.requestRemoteHygieneLocal(ctx, "tunnel_mode_switch");
+                                        }
+                                        mainHandler.post(() -> {
+                                            state.connecting = false;
+                                            state.switchingTargetName = "";
+                                            if (latestStatsRefreshRef[0] != null) {
+                                                latestStatsRefreshRef[0].run();
+                                            }
+                                            Toast.makeText(
+                                                    ctx,
+                                                    WgStrings.toastSwitchedProfile(isAr, state.draft.name != null ? state.draft.name : "", newPort),
+                                                    Toast.LENGTH_SHORT
+                                            ).show();
+                                            if (onReconnectedMain != null) {
+                                                onReconnectedMain.run();
+                                            }
+                                        });
+                                    } catch (final Throwable err) {
+                                        mainHandler.post(() -> {
+                                            state.connecting = false;
+                                            state.switchingTargetName = "";
+                                            state.verifyState = VerifyUiState.ERROR;
+                                            state.lastVerifyError = err;
+                                            if (latestStatsRefreshRef[0] != null) {
+                                                latestStatsRefreshRef[0].run();
+                                            }
+                                            if (onReconnectedMain != null) {
+                                                onReconnectedMain.run();
+                                            }
+                                        });
+                                    }
+                                }, "wg-plus-chip-apply").start();
+                            }
+                        }
+                    }
+            );
             Button cleanCacheDlgBtn = createSecondaryButton(ctx, WgStrings.cleanCacheBtn(isAr, false), theme);
             cleanCacheDlgBtn.setContentDescription("wgplus_dlg_btn_clean_cache");
             cleanCacheDlgBtn.setOnClickListener(v -> {
@@ -581,14 +689,6 @@ public final class WireGuardDialog {
             nbBox.addView(cleanCacheDlgBtn, ccDlgLp);
             optionsCard.addView(nbBox, nbBoxLp);
         }
-
-        // Pre-create editor inputs (including AmneziaWG fields) so captureDraftInputs works from any action
-        final WgDialogWidgets.EditorForm editorForm = new WgDialogWidgets.EditorForm(ctx, state, isAr, theme);
-        final Runnable captureDraftInputs = () -> state.draft = editorForm.captureInto(
-                state.draft,
-                autoStartSwitch.isChecked(),
-                routeCallsSwitch.isChecked()
-        );
 
         // 2C. Saved Profiles, Multi-Server Ping, QR Image Import & Backup Card
         final List<WireGuardManager.TunnelConfig> allProfiles = WireGuardManager.loadProfiles(ctx);
@@ -992,6 +1092,7 @@ public final class WireGuardDialog {
                 }
             }, "wg-plus-connect").start();
         };
+        reconnectLiveRef[0] = connectOrSwitchSelectedProfile;
 
         // Populate interactive vertical profile rows
         boolean compactRowActions = shouldUseSplitColumns(ctx);

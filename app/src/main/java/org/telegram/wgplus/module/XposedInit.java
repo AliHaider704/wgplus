@@ -30,6 +30,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -174,6 +175,8 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                 // Fast lifecycle registration on main thread; zero heavy I/O or ZIP scanning here
                                 registerSmartKeepaliveLifecycle(hostAppCtx, lpparam.classLoader);
                                 registerHostMemoryCallbacks(hostAppCtx);
+                                WgSpeedBooster.setAppContext(hostAppCtx);
+                                WgSpeedHooks.installHooks(lpparam.classLoader, null);
                                 // Fail-closed synchronous Kill Switch pre-arm before ConnectionsManager dials out
                                 WireGuardManager.preArmKillSwitchSync(hostAppCtx, lpparam.classLoader);
 
@@ -188,6 +191,7 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                         }, "wgplus-heartbeat").start();
 
                                         WireGuardManager.syncPullSharedStateFromProvider(hostAppCtx, true);
+                                        WgSpeedBooster.refreshHostPrefConflict(hostAppCtx);
                                         NativeBridgeLoader.ensureLoaded(hostAppCtx, MODULE_PATH);
                                         ModuleHygieneManager.runStartupVersionHygieneIfNeeded(hostAppCtx, MODULE_PATH, lpparam.classLoader);
 
@@ -311,10 +315,12 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
 
             @Override
             public void onActivityResumed(Activity activity) {
+                WgSpeedBooster.onActivityResumed(activity);
             }
 
             @Override
             public void onActivityPaused(Activity activity) {
+                WgSpeedBooster.onActivityPaused();
             }
 
             @Override
@@ -353,34 +359,11 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
             if (cmClass == null) {
                 return;
             }
-            XposedHelpers.findAndHookMethod(
-                    cmClass,
-                    "setAppPaused",
-                    boolean.class,
-                    boolean.class,
-                    new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            try {
-                                if (param.args == null || param.args.length < 2) {
-                                    return;
-                                }
-                                boolean pausing = Boolean.TRUE.equals(param.args[0]);
-                                boolean byScreenState = Boolean.TRUE.equals(param.args[1]);
-                                // Screen-state calls can also trigger native_pauseNetwork in Telegram when appResumeCount == 0
-                                if (!pausing && !byScreenState) {
-                                    return;
-                                }
-                                Context ctx = getOrResolveAppContext(lpparam.classLoader);
-                                if (WireGuardManager.shouldForceTelegramAlwaysAwake(ctx, MODULE_PATH)) {
-                                    param.args[0] = false;
-                                    param.args[1] = false;
-                                }
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                    }
-            );
+            final Field lastPauseTimeField = XposedHelpers.findFieldIfExists(cmClass, "lastPauseTime");
+            if (lastPauseTimeField != null) {
+                lastPauseTimeField.setAccessible(true);
+            }
+            // Allow Java setAppPaused(true, ...) to idle UI/timers cleanly while keeping C++ libtgnet sockets awake 24/7.
             XposedHelpers.findAndHookMethod(
                     cmClass,
                     "native_pauseNetwork",
@@ -391,6 +374,23 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                             try {
                                 Context ctx = getOrResolveAppContext(lpparam.classLoader);
                                 if (WireGuardManager.shouldForceTelegramAlwaysAwake(ctx, MODULE_PATH)) {
+                                    if (lastPauseTimeField != null
+                                            && param.args != null
+                                            && param.args.length > 0
+                                            && param.args[0] instanceof Integer) {
+                                        try {
+                                            Object inst = XposedHelpers.callStaticMethod(
+                                                    cmClass,
+                                                    "getInstance",
+                                                    new Class<?>[]{int.class},
+                                                    (Integer) param.args[0]
+                                            );
+                                            if (inst != null) {
+                                                lastPauseTimeField.setLong(inst, 0L);
+                                            }
+                                        } catch (Throwable ignored) {
+                                        }
+                                    }
                                     param.setResult(null);
                                 }
                             } catch (Throwable ignored) {
@@ -442,12 +442,10 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                             String passArg = param.args[4] instanceof String ? (String) param.args[4] : "";
                             boolean isLoopback = "127.0.0.1".equals(addr);
                             if (ks || (enabled && isLoopback)) {
-                                int effPort = NativeBridgeLoader.isLoaded()
-                                        ? WireGuardManager.getEffectiveProxyPort(ctx, MODULE_PATH)
-                                        : WireGuardManager.getCachedSharedOrFallbackPort(ctx);
+                                int effPort = WireGuardManager.getFastCachedProxyPortForHook(ctx);
                                 int wantPort = effPort > 0 ? effPort : 9;
                                 String wantUser = WireGuardManager.getClientSocksUser(ctx);
-                                String wantPass = WireGuardManager.getActiveSocksPass(ctx);
+                                String wantPass = WireGuardManager.getFastCachedSocksPassForHook(ctx);
                                 if (!enabled || !isLoopback || portArg != wantPort
                                         || !wantUser.equals(userArg) || !wantPass.equals(passArg)) {
                                     param.args[0] = true;
@@ -476,12 +474,10 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                             }
                             boolean isLoopback = "127.0.0.1".equals(addr);
                             if (ks || isLoopback || (enabled && settingsObj != null && addr.isEmpty() && portArg <= 0)) {
-                                int effPort = NativeBridgeLoader.isLoaded()
-                                        ? WireGuardManager.getEffectiveProxyPort(ctx, MODULE_PATH)
-                                        : WireGuardManager.getCachedSharedOrFallbackPort(ctx);
+                                int effPort = WireGuardManager.getFastCachedProxyPortForHook(ctx);
                                 int wantPort = effPort > 0 ? effPort : 9;
                                 String wantUser = WireGuardManager.getClientSocksUser(ctx);
-                                String wantPass = WireGuardManager.getActiveSocksPass(ctx);
+                                String wantPass = WireGuardManager.getFastCachedSocksPassForHook(ctx);
                                 if (!enabled || !isLoopback || portArg != wantPort
                                         || !wantUser.equals(userArg) || !wantPass.equals(passArg)) {
                                     Object rebuilt = WireGuardManager.buildTelegramProxySettingsObject(
@@ -516,12 +512,10 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                         String passArg = param.args[4] instanceof String ? (String) param.args[4] : "";
                         boolean isLoopback = "127.0.0.1".equals(addr);
                         if (ks || isLoopback) {
-                            int effPort = NativeBridgeLoader.isLoaded()
-                                    ? WireGuardManager.getEffectiveProxyPort(ctx, MODULE_PATH)
-                                    : WireGuardManager.getCachedSharedOrFallbackPort(ctx);
+                            int effPort = WireGuardManager.getFastCachedProxyPortForHook(ctx);
                             int wantPort = effPort > 0 ? effPort : 9;
                             String wantUser = WireGuardManager.getClientSocksUser(ctx);
-                            String wantPass = WireGuardManager.getActiveSocksPass(ctx);
+                            String wantPass = WireGuardManager.getFastCachedSocksPassForHook(ctx);
                             if (!isLoopback || portArg != wantPort
                                     || !wantUser.equals(userArg) || !wantPass.equals(passArg)) {
                                 param.args[1] = "127.0.0.1";
@@ -548,15 +542,13 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                         String addr = (String) param.args[1];
                         int portArg = (Integer) param.args[2];
                         boolean isLoopback = "127.0.0.1".equals(addr) || "localhost".equalsIgnoreCase(addr);
-                        int effPort = NativeBridgeLoader.isLoaded()
-                                ? WireGuardManager.getEffectiveProxyPort(ctx, MODULE_PATH)
-                                : WireGuardManager.getCachedSharedOrFallbackPort(ctx);
-                        boolean tunnelUp = WireGuardManager.isTunnelRunning(ctx, MODULE_PATH);
+                        int effPort = WireGuardManager.getFastCachedProxyPortForHook(ctx);
+                        boolean tunnelUp = effPort > 0 && effPort != 9;
                         if (effPort > 0 && (isLoopback || ks || tunnelUp)) {
                             param.args[1] = "127.0.0.1";
                             param.args[2] = effPort;
                             param.args[3] = WireGuardManager.getClientSocksUser(ctx);
-                            param.args[4] = WireGuardManager.getActiveSocksPass(ctx);
+                            param.args[4] = WireGuardManager.getFastCachedSocksPassForHook(ctx);
                             param.args[5] = "";
                         } else if (ks && isLoopback && portArg <= 0) {
                             param.args[2] = 9;
@@ -594,6 +586,32 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
             };
             XposedBridge.hookAllMethods(cmClass, "init", rebindOnAccountLifecycle);
             XposedBridge.hookAllMethods(cmClass, "cleanup", rebindOnAccountLifecycle);
+            Class<?> launchCls = XposedHelpers.findClassIfExists("org.telegram.ui.LaunchActivity", lpparam.classLoader);
+            if (launchCls != null) {
+                XposedBridge.hookAllMethods(launchCls, "switchToAccount", new XC_MethodHook(XCallback.PRIORITY_DEFAULT) {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            if (param.args == null || param.args.length == 0 || !(param.args[0] instanceof Integer)) {
+                                return;
+                            }
+                            int newAcc = (Integer) param.args[0];
+                            Context ctx = getOrResolveAppContext(lpparam.classLoader);
+                            int port = WireGuardManager.getFastCachedProxyPortForHook(ctx);
+                            if (port > 0 && port != 9) {
+                                XposedProxyReflector.wakeAccountOnSwitch(
+                                        lpparam.classLoader,
+                                        newAcc,
+                                        port,
+                                        WireGuardManager.getClientSocksUser(ctx),
+                                        WireGuardManager.getFastCachedSocksPassForHook(ctx)
+                                );
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
+            }
         } catch (Throwable t) {
             XposedBridge.log("WGPlus: ConnectionsManager keepalive hook warning: " + t.getMessage());
         }

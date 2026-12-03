@@ -58,6 +58,7 @@ public final class WgTelemetryReporter {
 
     private static final long AUTO_TRIGGER_COOLDOWN_MS = 6L * 60L * 60L * 1000L;
     private static final long DAILY_WINDOW_MS = 24L * 60L * 60L * 1000L;
+    private static final java.util.Map<String, Long> sRecentInMemTriggers = new java.util.concurrent.ConcurrentHashMap<>();
     private static final int MAX_AUTO_REPORTS_PER_DAY = 4;
     private static final long MANUAL_COOLDOWN_MS = 30_000L;
     private static final int MAX_REPORT_UTF8_BYTES = 15800;
@@ -350,8 +351,12 @@ public final class WgTelemetryReporter {
 
     private static synchronized boolean checkAndReserveAutoQuota(Context ctx, String triggerCode) {
         try {
-            SharedPreferences sp = WireGuardManager.getPrefs(ctx);
             long now = System.currentTimeMillis();
+            Long recentMem = sRecentInMemTriggers.get(triggerCode);
+            if (recentMem != null && (now - recentMem) < AUTO_TRIGGER_COOLDOWN_MS) {
+                return false;
+            }
+            SharedPreferences sp = WireGuardManager.getPrefs(ctx);
 
             JSONObject trigMap;
             String rawMap = sp.getString(KEY_LAST_TRIGGER_MAP_JSON, "{}");
@@ -385,10 +390,11 @@ public final class WgTelemetryReporter {
 
             trigMap.put(triggerCode, now);
             pruned.put(now);
+            sRecentInMemTriggers.put(triggerCode, now);
             sp.edit()
                     .putString(KEY_LAST_TRIGGER_MAP_JSON, trigMap.toString())
                     .putString(KEY_DAILY_TIMESTAMPS_JSON, pruned.toString())
-                    .apply();
+                    .commit();
             return true;
         } catch (Throwable ignored) {
             return false;

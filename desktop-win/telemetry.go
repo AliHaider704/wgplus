@@ -376,7 +376,7 @@ func (a *App) snapshotAppAnomalies() []string {
 }
 
 func (a *App) buildCloudPayload(triggerCode string) ([]byte, int, bool, string, string, error) {
-	rawReport := a.GetDiagnosticReport()
+	rawReport := a.buildDiagnosticMarkdown(true)
 	osRel, buildNum, devModel := queryWindowsOSInfo()
 
 	a.mu.Lock()
@@ -655,9 +655,13 @@ func appendWindowsNetInterfacesMarkdown(b *strings.Builder) {
 	fmt.Fprintf(b, "- **OS Network**: `%s`\n", strings.Join(active, ", "))
 }
 
-// GetDiagnosticReport builds a sanitized Markdown report safe to share with the developer or attach to GitHub Issues.
-// Never includes private keys, preshared keys, server endpoints, SOCKS credentials, or PC usernames.
+// GetDiagnosticReport builds a comprehensive sanitized Markdown report safe to share with the developer
+// or attach to GitHub Issues. Never includes private keys, preshared keys, raw endpoints, or SOCKS credentials.
 func (a *App) GetDiagnosticReport() string {
+	return a.buildDiagnosticMarkdown(false)
+}
+
+func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
 	a.mu.Lock()
 	s := a.state.Settings
 	isConn := a.connected
@@ -670,8 +674,14 @@ func (a *App) GetDiagnosticReport() string {
 	for _, p := range a.state.Profiles {
 		if p.ID == activeID {
 			hasAwg := strings.TrimSpace(p.AwgParams) != ""
-			profSummary = fmt.Sprintf("mtu=%d, keepAlive=%d, useDoH=%v, awg=%v, warp=%v, pingMs=%d, ep=%s",
-				p.MTU, p.KeepAlive, p.UseDoH, hasAwg, p.IsWarp, p.LastPingMs, describeWindowsEndpointShape(p.Endpoint))
+			profSummary = fmt.Sprintf("type=%s, mtu=%d, keepAlive=%d, useDoH=%v, awg=%v, cfTransport=%s, cfStriping=%s, pingMs=%d, ep=%s",
+				func() string {
+					if isLikelyWarpProfile(p) {
+						return "Cloudflare"
+					}
+					return "Standard-WG"
+				}(),
+				p.MTU, p.KeepAlive, p.UseDoH, hasAwg, s.CloudflareTransport, s.CloudflareStriping, p.LastPingMs, describeWindowsEndpointShape(p.Endpoint))
 			break
 		}
 	}
@@ -690,7 +700,7 @@ func (a *App) GetDiagnosticReport() string {
 	var b strings.Builder
 	b.WriteString("### WireGuard Plus Diagnostics (Windows)\n")
 	fmt.Fprintf(&b, "- **App Version**: `v%s`\n", AppVersion)
-	fmt.Fprintf(&b, "- **Device / OS**: `%s` — %s (arch=%s, build=%d, portable=%v, admin=%v)\n",
+	fmt.Fprintf(&b, "- **Device / OS**: `%s` - %s (arch=%s, build=%d, portable=%v, admin=%v)\n",
 		devModel, osRel, goruntime.GOARCH, buildNum, a.store.IsPortable(), isProcessElevated())
 	fmt.Fprintf(&b, "- **Tunnel State**: connected=`%v`, connecting=`%v`, running=`%v`, voipTunActive=`%v`, hsHealthy=`%v`, uptimeSec=`%d`\n",
 		isConn, isBusy, st.Running, st.VoipTunActive, st.HandshakeHealthy, uptimeSec)
@@ -745,6 +755,61 @@ func (a *App) GetDiagnosticReport() string {
 
 	bundleRaw := wgbridge.BuildEngineDiagnosticsBundleJSON()
 	var parsedBundle struct {
+		Detailed struct {
+			ActiveTransport          string `json:"activeTransport"`
+			StripingMode             string `json:"stripingMode"`
+			ActiveChannels           int    `json:"activeChannels"`
+			TargetChannels           int    `json:"targetChannels"`
+			StripingLockedByConflict bool   `json:"stripingLockedByConflict"`
+			BackgroundPowerMode      bool   `json:"backgroundPowerMode"`
+			ActiveMtu                int    `json:"activeMtu"`
+			HostLinkMtu              int32  `json:"hostLinkMtu"`
+			HostOuterVpn             bool   `json:"hostOuterVpn"`
+			SocksAuthRejectCount     int64  `json:"socksAuthRejectCount"`
+			SocksEofAborts           int64  `json:"socksEofAborts"`
+			SocksMissingMethod       int64  `json:"socksMissingMethod"`
+			SocksBadPassword         int64  `json:"socksBadPassword"`
+		} `json:"detailed"`
+		Arbiter *struct {
+			Mode             string `json:"mode"`
+			Chosen           string `json:"chosen"`
+			WarpRttMs        int64  `json:"warpRttMs"`
+			MasqueRttMs      int64  `json:"masqueRttMs"`
+			Reason           string `json:"reason"`
+			EvictedAux       uint64 `json:"evictedAux"`
+			AutoFailovers    uint64 `json:"autoFailovers"`
+			MasqueQuicErrors uint64 `json:"masqueQuicErrors"`
+			MtuStepDowns     uint64 `json:"mtuStepDowns"`
+		} `json:"arbiter"`
+		Workers []struct {
+			Idx            int    `json:"idx"`
+			Role           string `json:"role"`
+			Transport      string `json:"transport"`
+			EpPort         int    `json:"epPort"`
+			Mtu            int    `json:"mtu"`
+			HsAgeSec       int64  `json:"hsAgeSec"`
+			RxBytes        uint64 `json:"rxBytes"`
+			TxBytes        uint64 `json:"txBytes"`
+			InFlightTcp    int64  `json:"inFlightTcp"`
+			DialFails      int64  `json:"dialFails"`
+			CooldownRemSec int64  `json:"cooldownRemSec"`
+			Healthy        bool   `json:"healthy"`
+		} `json:"workers"`
+		LastVerify *struct {
+			Ok          bool   `json:"ok"`
+			ExitOk      bool   `json:"exitOk"`
+			Country     string `json:"country"`
+			ExitRttMs   int64  `json:"exitRttMs"`
+			ExitError   string `json:"exitError"`
+			UdpOk       bool   `json:"udpOk"`
+			UdpRttMs    int64  `json:"udpRttMs"`
+			DcLatencies []struct {
+				DC    string `json:"dc"`
+				RttMs int64  `json:"rttMs"`
+				Ok    bool   `json:"ok"`
+				Error string `json:"error"`
+			} `json:"dcLatencies"`
+		} `json:"lastVerify"`
 		UdpTelemetry json.RawMessage `json:"udpTelemetry"`
 		VoipRelays   []struct {
 			LocalAddr   string `json:"localAddr"`
@@ -764,6 +829,64 @@ func (a *App) GetDiagnosticReport() string {
 		} `json:"ringBuffer"`
 	}
 	if err := json.Unmarshal([]byte(bundleRaw), &parsedBundle); err == nil && len(parsedBundle.UdpTelemetry) > 0 {
+		fmt.Fprintf(&b, "- **Engine Modes & SOCKS Breakdown**: activeTransport=`%s`, stripingMode=`%s`, channels=`%d/%d`, conflictLocked=`%v`, activeMtu=`%d`, hostMtu=`%d`, outerVpn=`%v`, socksRejects=`%d` (missingMethod=%d, badPass=%d, eofAborts=%d)\n",
+			parsedBundle.Detailed.ActiveTransport,
+			parsedBundle.Detailed.StripingMode,
+			parsedBundle.Detailed.ActiveChannels,
+			parsedBundle.Detailed.TargetChannels,
+			parsedBundle.Detailed.StripingLockedByConflict,
+			parsedBundle.Detailed.ActiveMtu,
+			parsedBundle.Detailed.HostLinkMtu,
+			parsedBundle.Detailed.HostOuterVpn,
+			parsedBundle.Detailed.SocksAuthRejectCount,
+			parsedBundle.Detailed.SocksMissingMethod,
+			parsedBundle.Detailed.SocksBadPassword,
+			parsedBundle.Detailed.SocksEofAborts,
+		)
+		if parsedBundle.Arbiter != nil {
+			fmt.Fprintf(&b, "- **Cloudflare Arbiter & Failovers**: mode=`%s`, chosen=`%s`, warpRtt=`%dms`, masqueRtt=`%dms`, reason=`%s`, evictedAux=`%d`, failovers=`%d`, quicErrs=`%d`, mtuStepDowns=`%d`\n",
+				parsedBundle.Arbiter.Mode,
+				parsedBundle.Arbiter.Chosen,
+				parsedBundle.Arbiter.WarpRttMs,
+				parsedBundle.Arbiter.MasqueRttMs,
+				parsedBundle.Arbiter.Reason,
+				parsedBundle.Arbiter.EvictedAux,
+				parsedBundle.Arbiter.AutoFailovers,
+				parsedBundle.Arbiter.MasqueQuicErrors,
+				parsedBundle.Arbiter.MtuStepDowns,
+			)
+		}
+		if len(parsedBundle.Workers) > 0 {
+			fmt.Fprintf(&b, "\n#### Multi-Channel Workers (%d)\n```text\n", len(parsedBundle.Workers))
+			for _, w := range parsedBundle.Workers {
+				fmt.Fprintf(&b, "#%d [%s] tr=%s :%d mtu=%d hs=%ds rx=%d tx=%d tcp=%d fails=%d cd=%ds healthy=%v\n",
+					w.Idx, w.Role, w.Transport, w.EpPort, w.Mtu, w.HsAgeSec, w.RxBytes, w.TxBytes, w.InFlightTcp, w.DialFails, w.CooldownRemSec, w.Healthy)
+			}
+			b.WriteString("```\n")
+		}
+		if parsedBundle.LastVerify != nil {
+			lv := parsedBundle.LastVerify
+			fmt.Fprintf(&b, "- **Last Verify Route & Calls**: ok=`%v`, exitOk=`%v`, country=`%s`, exitRtt=`%dms`, udpOk=`%v`, udpRtt=`%dms`",
+				lv.Ok, lv.ExitOk, lv.Country, lv.ExitRttMs, lv.UdpOk, lv.UdpRttMs)
+			if strings.TrimSpace(lv.ExitError) != "" {
+				fmt.Fprintf(&b, ", exitErr=`%s`", lv.ExitError)
+			}
+			b.WriteByte('\n')
+			if len(lv.DcLatencies) > 0 {
+				b.WriteString("  - **Telegram DCs**: ")
+				for idx, dc := range lv.DcLatencies {
+					if idx > 0 {
+						b.WriteString(", ")
+					}
+					if dc.Ok {
+						fmt.Fprintf(&b, "%s=%dms", dc.DC, dc.RttMs)
+					} else {
+						fmt.Fprintf(&b, "%s=ERR(%s)", dc.DC, dc.Error)
+					}
+				}
+				b.WriteByte('\n')
+			}
+		}
 		fmt.Fprintf(&b, "\n#### UDP & Watchdog Telemetry\n```json\n%s\n```\n", string(parsedBundle.UdpTelemetry))
 		if len(parsedBundle.VoipRelays) > 0 {
 			b.WriteString("\n#### Active VoIP Relays\n```text\n")
@@ -812,7 +935,11 @@ func (a *App) GetDiagnosticReport() string {
 		}
 	}
 	b.WriteString("```\n")
-	return capUTF8HeadTail(sanitizeWindowsDiagText(b.String()), maxTelemetryReportUTF8Bytes)
+	sanitized := sanitizeWindowsDiagText(b.String())
+	if capForCloud {
+		return capUTF8HeadTail(sanitized, maxTelemetryReportUTF8Bytes)
+	}
+	return sanitized
 }
 
 func (a *App) ClearDiagnostics() {

@@ -46,6 +46,8 @@ type detailedTunnelStats struct {
 	SocksAuthRejectCount int64               `json:"socksAuthRejectCount"`
 	ResolvedEndpoint     string              `json:"resolvedEndpoint"`
 	ActiveMtu            int                 `json:"activeMtu"`
+	ActiveTransport      string              `json:"activeTransport"`
+	ActiveChannels       int                 `json:"activeChannels"`
 	Clients              []clientTrafficStat `json:"clients"`
 }
 
@@ -127,7 +129,21 @@ func ResetClientTelemetry() {
 	clientStatsMu.Unlock()
 }
 
-func tunnelBandwidthSamplerLoop(ctx context.Context, dev *device.Device) {
+func readProxyClientTotals() (uint64, uint64) {
+	clientStatsMu.RLock()
+	defer clientStatsMu.RUnlock()
+	var totalRx, totalTx uint64
+	for label, ent := range clientStatsMap {
+		if label == "android" || ent == nil {
+			continue
+		}
+		totalRx += ent.rxBytes.Load()
+		totalTx += ent.txBytes.Load()
+	}
+	return totalRx, totalTx
+}
+
+func tunnelBandwidthSamplerLoop(ctx context.Context, dev *device.Device, masque *masqueSession) {
 	ticker := time.NewTicker(1 * time.Second)
 	defer func() {
 		ticker.Stop()
@@ -135,32 +151,53 @@ func tunnelBandwidthSamplerLoop(ctx context.Context, dev *device.Device) {
 		currentTxBps.Store(0)
 	}()
 
-	lastRx, lastTx, _ := readActiveTotals(dev)
+	lastRx, lastTx, _ := readActiveTotalsForSession(dev, masque)
 	lastTick := time.Now()
 
 	for {
+		if backgroundPowerMode.Load() && !desktopModeFlag.Load() {
+			ticker.Stop()
+			currentRxBps.Store(0)
+			currentTxBps.Store(0)
+			wakeCh := getBgPowerWakeCh()
+			select {
+			case <-ctx.Done():
+				return
+			case <-wakeCh:
+			}
+			if !isActiveSession(dev, masque) {
+				return
+			}
+			lastRx, lastTx, _ = readActiveTotalsForSession(dev, masque)
+			lastTick = time.Now()
+			ticker.Reset(1 * time.Second)
+			continue
+		}
+		wakeCh := getBgPowerWakeCh()
 		select {
 		case <-ctx.Done():
 			return
+		case <-wakeCh:
+			continue
 		case now := <-ticker.C:
-		if !isActiveDevice(dev) {
-			return
-		}
-		rx, tx, _ := readActiveTotals(dev)
-		elapsed := now.Sub(lastTick).Seconds()
-		if elapsed > 0.05 {
-			var rBps, tBps uint64
-			if rx >= lastRx {
-				rBps = uint64(float64(rx-lastRx) / elapsed)
+			if !isActiveSession(dev, masque) {
+				return
 			}
-			if tx >= lastTx {
-				tBps = uint64(float64(tx-lastTx) / elapsed)
+			rx, tx, _ := readActiveTotalsForSession(dev, masque)
+			elapsed := now.Sub(lastTick).Seconds()
+			if elapsed > 0.05 {
+				var rBps, tBps uint64
+				if rx >= lastRx {
+					rBps = uint64(float64(rx-lastRx) / elapsed)
+				}
+				if tx >= lastTx {
+					tBps = uint64(float64(tx-lastTx) / elapsed)
+				}
+				currentRxBps.Store(rBps)
+				currentTxBps.Store(tBps)
 			}
-			currentRxBps.Store(rBps)
-			currentTxBps.Store(tBps)
-		}
-		lastRx, lastTx = rx, tx
-		lastTick = now
+			lastRx, lastTx = rx, tx
+			lastTick = now
 		}
 	}
 }
@@ -170,23 +207,27 @@ func tunnelBandwidthSamplerLoop(ctx context.Context, dev *device.Device) {
 func GetDetailedStatsJSON() string {
 	mu.Lock()
 	dev := activeDev
-	isUp := running && muxListener != nil && dev != nil
+	masqueSess := activeMasque
+	isUp := running && muxListener != nil && (dev != nil || masqueSess != nil)
 	ks := muxKillSwitch
 	sPort := muxPort
 	hPort := httpProxyPort
-	baseRx := baseRxBytes
-	baseTx := baseTxBytes
 	resolvedEp := activeResolvedEp
 	curMtu := activeMtu
+	trans := activeTransport
+	chCount := len(activeWorkers)
+	if chCount == 0 && isUp {
+		chCount = 1
+	}
 	mu.Unlock()
 
 	var rxBytes, txBytes uint64
 	var hsUnix int64
 	var hsAge int64 = -1
-	if isUp && dev != nil {
-		rawRx, rawTx, hs := readDeviceCounters(dev)
-		rxBytes = baseRx + rawRx
-		txBytes = baseTx + rawTx
+	if isUp {
+		rawRx, rawTx, hs := readActiveTotalsForSession(dev, masqueSess)
+		rxBytes = rawRx
+		txBytes = rawTx
 		hsUnix = hs
 		if hs > 0 {
 			age := time.Now().Unix() - hs
@@ -240,6 +281,8 @@ func GetDetailedStatsJSON() string {
 		SocksAuthRejectCount: GetSocksAuthRejectCount(),
 		ResolvedEndpoint:     resolvedEp,
 		ActiveMtu:            curMtu,
+		ActiveTransport:      trans,
+		ActiveChannels:       chCount,
 		Clients:              clients,
 	}
 	raw, err := json.Marshal(snap)

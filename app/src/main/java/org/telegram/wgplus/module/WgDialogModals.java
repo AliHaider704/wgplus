@@ -349,7 +349,7 @@ final class WgDialogModals {
             new Thread(() -> {
                 String built;
                 try {
-                    built = WgDiagnosticsLog.buildMarkdownReport(ctx, moduleApkPath);
+                    built = WgDiagnosticsLog.buildFullDiagnosticReport(ctx, moduleApkPath);
                 } catch (Throwable t) {
                     built = WgStrings.diagnosticsEmpty(isAr);
                 }
@@ -404,7 +404,7 @@ final class WgDialogModals {
 
         copyBtn.setOnClickListener(v -> {
             String txt = latestReport[0].isEmpty()
-                    ? WgDiagnosticsLog.buildMarkdownReport(ctx, moduleApkPath)
+                    ? WgDiagnosticsLog.buildFullDiagnosticReport(ctx, moduleApkPath)
                     : latestReport[0];
             ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
@@ -434,7 +434,7 @@ final class WgDialogModals {
         });
         githubBtn.setOnClickListener(v -> {
             String txt = latestReport[0].isEmpty()
-                    ? WgDiagnosticsLog.buildMarkdownReport(ctx, moduleApkPath)
+                    ? WgDiagnosticsLog.buildFullDiagnosticReport(ctx, moduleApkPath)
                     : latestReport[0];
             ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {

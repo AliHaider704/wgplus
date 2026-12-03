@@ -11,15 +11,18 @@ import android.content.pm.ResolveInfo;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Looper;
 import android.os.Process;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -28,6 +31,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Synchronous Binder IPC bridge queried by hooked Telegram processes ({@code WireGuardManager})
@@ -53,6 +62,8 @@ public class KeepaliveStatusProvider extends ContentProvider {
 
     // Cross-client shared config/state sync APIs (companion + hooked Telegram packages)
     public static final String METHOD_SYNC_PULL_STATE = "sync_pull_shared_state";
+    private static final java.util.concurrent.ConcurrentHashMap<Integer, Long> sLastDenyLogMs =
+            new java.util.concurrent.ConcurrentHashMap<>();
     public static final String METHOD_SYNC_PUSH_STATE = "sync_push_shared_state";
     public static final String METHOD_REGISTER_SHARED_TUNNEL = "register_shared_tunnel";
     public static final String METHOD_QUERY_SHARED_TUNNEL = "query_shared_tunnel";
@@ -82,8 +93,39 @@ public class KeepaliveStatusProvider extends ContentProvider {
     public static final String RESULT_HOOK_PKG = "hook_pkg";
     public static final String RESULT_HOOK_LAST_MS = "hook_last_ms";
     public static final String RESULT_HYGIENE_REQ_MS = "hygiene_req_ms";
+    public static final String RESULT_HYGIENE_REASON = "hygiene_reason";
     public static final String RESULT_INSTANCES_JSON = "instances_json";
     public static final String RESULT_JSON = "json";
+    public static final String RESULT_EXT_SPEED_CONFLICT = "extSpeedConflict";
+    public static final String RESULT_EXT_SPEED_SOURCE = "extSpeedSource";
+    public static final String RESULT_EXT_SPEED_PKG = "extSpeedPkg";
+
+    private static final String TELESPEED_PKG = "io.github.tehcneko.telespeed";
+    private static final long EXT_SPEED_CACHE_TTL_MS = 60_000L;
+    private static final Pattern TELESPEED_PREF_PATTERN = Pattern.compile(
+            "<string\\s+name=\"speed\"\\s*>([^<]*)</string>",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Object EXT_SPEED_PROBE_LOCK = new Object();
+
+    public static void invalidateExternalSpeedConflictCache() {
+        sExtSpeedConflictCache.clear();
+    }
+
+    private static final class CachedExtConflict {
+        final long tsMs;
+        final String source;
+        final String pkg;
+
+        CachedExtConflict(long tsMs, String source, String pkg) {
+            this.tsMs = tsMs;
+            this.source = source != null ? source : "";
+            this.pkg = pkg != null ? pkg : "";
+        }
+    }
+
+    private static final ConcurrentHashMap<String, CachedExtConflict> sExtSpeedConflictCache =
+            new ConcurrentHashMap<>();
 
     private static final String HOOK_PREFS = "wg_plus_hook_telemetry";
     private static final String KEY_HOOK_PKG = "hook_last_pkg";
@@ -91,6 +133,14 @@ public class KeepaliveStatusProvider extends ContentProvider {
     private static final String KEY_HOOK_PACKAGES_JSON = "hook_packages_json";
     private static final String KEY_INSTANCE_PREFIX = "inst_";
     private static final String KEY_HYGIENE_REQ_MS = "hygiene_req_ms";
+    private static final String KEY_HYGIENE_REASON = "hygiene_reason";
+    private static final String KEY_LAST_PROVIDER_BUILD_FP = "last_provider_build_fp";
+    private static final AtomicBoolean sUpgradeHygieneChecked = new AtomicBoolean(false);
+    private static final ExecutorService UPGRADE_EXEC = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "wgplus-upgrade-hygiene");
+        t.setDaemon(true);
+        return t;
+    });
     private static final long VISIBILITY_GRANT_INTERVAL_MS = 15_000L;
     private static volatile long sLastVisibilityGrantMs = 0L;
     private static volatile String sLastGrantedPkgCsv = "";
@@ -203,10 +253,104 @@ public class KeepaliveStatusProvider extends ContentProvider {
     }
 
     public static void requestRemoteHygieneLocal(Context ctx) {
+        requestRemoteHygieneLocal(ctx, "remote_hygiene");
+    }
+
+    public static void requestRemoteHygieneLocal(Context ctx, String reason) {
         if (ctx == null) {
             return;
         }
-        hookPrefs(ctx).edit().putLong(KEY_HYGIENE_REQ_MS, System.currentTimeMillis()).apply();
+        String safeReason = (reason != null && !reason.trim().isEmpty()) ? reason.trim() : "remote_hygiene";
+        hookPrefs(ctx).edit()
+                .putLong(KEY_HYGIENE_REQ_MS, System.currentTimeMillis())
+                .putString(KEY_HYGIENE_REASON, safeReason)
+                .apply();
+    }
+
+    /**
+     * Event-driven, zero-polling upgrade cleaner executed on APK replacement or provider build
+     * fingerprint change: cycles stale {@code wgplus_daemon}, purges safe temporary caches across
+     * module and installed Telegram clients via daemon, and notifies foreground/non-root clients.
+     */
+    public static void ensureModuleUpgradeHygiene(final Context ctx, final boolean fromPackageReplaced) {
+        if (ctx == null) {
+            return;
+        }
+        if (!fromPackageReplaced && !sUpgradeHygieneChecked.compareAndSet(false, true)) {
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        UPGRADE_EXEC.execute(() -> {
+            try {
+                SharedPreferences hp = hookPrefs(appCtx);
+                String prevFp = hp.getString(KEY_LAST_PROVIDER_BUILD_FP, "");
+                String curFp = ModuleHygieneManager.computeModuleBuildFingerprint(appCtx, null);
+                boolean fpChanged = !curFp.equals(prevFp);
+                if (!fromPackageReplaced && !fpChanged) {
+                    return;
+                }
+                hp.edit().putString(KEY_LAST_PROVIDER_BUILD_FP, curFp).apply();
+                if (!fromPackageReplaced && prevFp.isEmpty()) {
+                    // First launch baseline: no prior version upgrade occurred yet.
+                    return;
+                }
+                sUpgradeHygieneChecked.set(true);
+                invalidateExternalSpeedConflictCache();
+                try {
+                    appCtx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE)
+                            .edit().clear().commit();
+                } catch (Throwable ignored) {
+                }
+                ModuleHygieneManager.cleanCachesImmediateForTransition(appCtx, "module_update");
+                requestRemoteHygieneLocal(appCtx, "module_update");
+                PrivilegeBridge.stopStandaloneDaemon(appCtx);
+                ContinuityBridgeManager.onDeviceBootOrPackageUpdated(appCtx);
+
+                // Briefly wait for fresh wgplus_daemon registration if root/ADB is active, then purge
+                // target app temp caches & restart backgrounded hooked clients cleanly without su toasts.
+                for (int i = 0; i < 8 && !PrivilegeBridge.isStandaloneDaemonAlive(appCtx); i++) {
+                    try {
+                        Thread.sleep(150L);
+                    } catch (InterruptedException ignored) {
+                        break;
+                    }
+                }
+                if (PrivilegeBridge.isStandaloneDaemonAlive(appCtx) || BuiltinAdbKeyManager.isPaired(appCtx)) {
+                    List<String> targets = ContinuityBridgeManager.getInstalledTargetPackages(appCtx);
+                    StringBuilder cmd = new StringBuilder();
+                    String ownPkg = appCtx.getPackageName();
+                    for (String pkg : targets) {
+                        if (!DaemonProcessHelper.isSafeToken(pkg) || pkg.equals(ownPkg)) {
+                            continue;
+                        }
+                        cmd.append("if [ -d '/data/data/").append(pkg).append("/cache' ]; then ")
+                                .append("find '/data/data/").append(pkg).append("/cache' -maxdepth 3 -type f ")
+                                .append("! -path '*lspatch*' ! -path '*lsposed*' ! -path '*xposed*' ")
+                                .append("! -path '*televip*' ! -path '*webview*' ! -path '*chromium*' ")
+                                .append("! -name '*.dex' ! -name '*.oat' ! -name '*.so' -delete 2>/dev/null || true; ")
+                                .append("fi; ")
+                                .append("pids=$(pidof '").append(pkg).append("' 2>/dev/null); ")
+                                .append("if [ -n \"$pids\" ]; then ")
+                                .append("fg=0; for p in $pids; do ")
+                                .append("adj=$(cat /proc/$p/oom_score_adj 2>/dev/null || echo 999); ")
+                                .append("if [ \"$adj\" -le 100 ] 2>/dev/null; then fg=1; break; fi; ")
+                                .append("done; ")
+                                .append("if [ \"$fg\" -eq 0 ]; then am force-stop '").append(pkg).append("' 2>/dev/null || true; fi; ")
+                                .append("fi; ");
+                    }
+                    if (cmd.length() > 0) {
+                        if (PrivilegeBridge.isStandaloneDaemonAlive(appCtx)) {
+                            PrivilegeBridge.runDaemonOnlyCommand(appCtx, cmd.toString(), 6000);
+                        } else if (BuiltinAdbKeyManager.isPaired(appCtx)) {
+                            WgAdbConnectionManager.getInstance(appCtx).runShellCommand(cmd.toString(), 6000);
+                        }
+                    }
+                }
+                WgDiagnosticsLog.record("HYGIENE", "PROVIDER_UPGRADE", curFp);
+            } catch (Throwable t) {
+                WgDiagnosticsLog.handleCriticalCatch("HYGIENE", "UPGRADE_CLEAN_ERR", t);
+            }
+        });
     }
 
     public static Bundle readHookTelemetryBundle(Context ctx) {
@@ -218,6 +362,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
         b.putString(RESULT_HOOK_PKG, p.getString(KEY_HOOK_PKG, ""));
         b.putLong(RESULT_HOOK_LAST_MS, p.getLong(KEY_HOOK_LAST_MS, 0L));
         b.putLong(RESULT_HYGIENE_REQ_MS, p.getLong(KEY_HYGIENE_REQ_MS, 0L));
+        b.putString(RESULT_HYGIENE_REASON, p.getString(KEY_HYGIENE_REASON, ""));
         try {
             long now = System.currentTimeMillis();
             java.util.TreeMap<String, JSONObject> sorted = new java.util.TreeMap<>();
@@ -254,6 +399,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
             ContinuityBridgeManager.registerPassiveWifiRecovery(ctx);
             grantVisibilityToInstalledTargets(ctx);
             WireGuardManager.publishWorldReadableSyncBundle(ctx);
+            ensureModuleUpgradeHygiene(ctx, false);
         }
         return true;
     }
@@ -297,7 +443,13 @@ public class KeepaliveStatusProvider extends ContentProvider {
         }
         String callerPkg = resolveVerifiedCallerPackage(ctx, arg);
         if (callerPkg == null) {
-            WgDiagnosticsLog.record("SEC", "PROVIDER_DENY", "rejected uid=" + Binder.getCallingUid() + " method=" + method);
+            int uid = Binder.getCallingUid();
+            long nowMs = System.currentTimeMillis();
+            Long prevMs = sLastDenyLogMs.get(uid);
+            if (prevMs == null || (nowMs - prevMs) >= 60_000L) {
+                sLastDenyLogMs.put(uid, nowMs);
+                WgDiagnosticsLog.record("SEC", "PROVIDER_DENY", "rejected uid=" + uid + " method=" + method);
+            }
             return null;
         }
         String safePkg = callerPkg;
@@ -319,13 +471,21 @@ public class KeepaliveStatusProvider extends ContentProvider {
             if (!safePkg.isEmpty()) {
                 recordHookHeartbeatLocal(ctx, safePkg, extras);
             }
-            return readHookTelemetryBundle(ctx);
+            Bundle out = readHookTelemetryBundle(ctx);
+            attachExternalSpeedConflict(ctx, safePkg, out);
+            return out;
         }
         if (METHOD_QUERY_HOOK_STATUS.equals(method)) {
-            return readHookTelemetryBundle(ctx);
+            Bundle out = readHookTelemetryBundle(ctx);
+            attachExternalSpeedConflict(ctx, safePkg, out);
+            return out;
         }
         if (METHOD_REQUEST_REMOTE_HYGIENE.equals(method)) {
-            requestRemoteHygieneLocal(ctx);
+            String reason = extras != null ? extras.getString("reason", "remote_hygiene") : "remote_hygiene";
+            if ("speed_conflict_resolved".equals(reason)) {
+                invalidateExternalSpeedConflictCache();
+            }
+            requestRemoteHygieneLocal(ctx, reason);
             return readHookTelemetryBundle(ctx);
         }
         if (METHOD_SYNC_PULL_STATE.equals(method)) {
@@ -468,6 +628,168 @@ public class KeepaliveStatusProvider extends ContentProvider {
             return handleAutomationCleanCache(ctx);
         }
         return null;
+    }
+
+    private static void attachExternalSpeedConflict(Context ctx, String hostPkg, Bundle out) {
+        if (out == null) {
+            return;
+        }
+        String[] res = queryExternalSpeedConflictForHost(ctx, hostPkg);
+        boolean active = res != null && res.length >= 2 && res[0] != null && !res[0].isEmpty();
+        out.putBoolean(RESULT_EXT_SPEED_CONFLICT, active);
+        out.putString(RESULT_EXT_SPEED_SOURCE, active ? res[0] : "");
+        out.putString(RESULT_EXT_SPEED_PKG, active ? res[1] : "");
+    }
+
+    static String parseTeleSpeedConfMode(String confOutput) {
+        if (confOutput != null && !confOutput.isEmpty()) {
+            Matcher m = TELESPEED_PREF_PATTERN.matcher(confOutput);
+            String lastVal = "";
+            while (m.find()) {
+                lastVal = m.group(1) != null ? m.group(1).trim() : "";
+            }
+            if (!lastVal.isEmpty()) {
+                String low = lastVal.toLowerCase(Locale.ROOT);
+                if ("default".equals(low) || "none".equals(low) || "off".equals(low) || "0".equals(low)) {
+                    return "";
+                }
+                return lastVal;
+            }
+        }
+        // Disassembly of io.github.tehcneko.telespeed.a shows getString("speed", "average"):
+        // when conf.xml has not been customized yet, TeleSpeed defaults to "average" (512KB / 8 reqs).
+        return "average";
+    }
+
+    static String[] queryExternalSpeedConflictForHost(Context ctx, String hostPkg) {
+        String safeHost = sanitizePackageName(hostPkg);
+        if (ctx == null || safeHost.isEmpty() || "org.telegram.wgplus.module".equals(safeHost)) {
+            return new String[]{"", ""};
+        }
+        long now = System.currentTimeMillis();
+        CachedExtConflict cached = sExtSpeedConflictCache.get(safeHost);
+        if (cached != null && (now - cached.tsMs) < EXT_SPEED_CACHE_TTL_MS) {
+            return new String[]{cached.source, cached.pkg};
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return cached != null ? new String[]{cached.source, cached.pkg} : new String[]{"", ""};
+        }
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            if (pm == null || !isPackageInstalled(pm, TELESPEED_PKG)) {
+                sExtSpeedConflictCache.put(safeHost, new CachedExtConflict(now, "", ""));
+                return new String[]{"", ""};
+            }
+            if (!PrivilegeBridge.isStandaloneDaemonAlive(ctx)) {
+                if (PrivilegeBridge.isRootAvailablePassive(ctx) || PrivilegeBridge.hasRootBinaryOnDisk()) {
+                    PrivilegeBridge.bootstrapStandaloneDaemonAsync(
+                            ctx,
+                            ContinuityBridgeManager.getInstalledTargetPackages(ctx)
+                    );
+                }
+                return cached != null ? new String[]{cached.source, cached.pkg} : new String[]{"", ""};
+            }
+        } catch (Throwable ignored) {
+            return new String[]{"", ""};
+        }
+
+        synchronized (EXT_SPEED_PROBE_LOCK) {
+            long reNow = System.currentTimeMillis();
+            CachedExtConflict reCached = sExtSpeedConflictCache.get(safeHost);
+            if (reCached != null && (reNow - reCached.tsMs) < EXT_SPEED_CACHE_TTL_MS) {
+                return new String[]{reCached.source, reCached.pkg};
+            }
+            File probeDir = new File(ctx.getCacheDir(), "lspd_probe");
+            if (!probeDir.exists()) {
+                probeDir.mkdirs();
+            }
+            String sourceOut = "";
+            String pkgOut = "";
+            try {
+                int uid = Process.myUid();
+                String dstDir = probeDir.getAbsolutePath();
+                String cmd = "rm -f '" + dstDir + "'/modules_config.db* 2>/dev/null; "
+                        + "cp /data/adb/lspd/config/modules_config.db* '" + dstDir + "/' 2>/dev/null || true; "
+                        + "chown " + uid + ":" + uid + " '" + dstDir + "'/modules_config.db* 2>/dev/null || true; "
+                        + "chmod 600 '" + dstDir + "'/modules_config.db* 2>/dev/null || true; "
+                        + "echo '---CONF---'; "
+                        + "cat /data/misc/*/prefs/" + TELESPEED_PKG + "/conf.xml "
+                        + "/data/user_de/0/" + TELESPEED_PKG + "/shared_prefs/conf.xml "
+                        + "/data/data/" + TELESPEED_PKG + "/shared_prefs/conf.xml 2>/dev/null || true";
+                PrivilegeBridge.ShellResult res = PrivilegeBridge.runDaemonOnlyCommand(ctx, cmd, 3000);
+                if (res == null) {
+                    return cached != null ? new String[]{cached.source, cached.pkg} : new String[]{"", ""};
+                }
+                File dbFile = new File(probeDir, "modules_config.db");
+                boolean enabledForHost = false;
+                if (dbFile.isFile() && dbFile.length() > 0L) {
+                    SQLiteDatabase db = null;
+                    Cursor cur = null;
+                    try {
+                        db = SQLiteDatabase.openDatabase(
+                                dbFile.getAbsolutePath(),
+                                null,
+                                SQLiteDatabase.OPEN_READONLY
+                        );
+                        cur = db.rawQuery(
+                                "SELECT 1 FROM modules m LEFT JOIN scope s ON m.mid = s.mid "
+                                        + "WHERE m.module_pkg_name = ? AND m.enabled = 1 "
+                                        + "AND (s.app_pkg_name = ? OR m.auto_include = 1) LIMIT 1",
+                                new String[]{TELESPEED_PKG, safeHost}
+                        );
+                        enabledForHost = cur != null && cur.moveToFirst();
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (cur != null) {
+                            try {
+                                cur.close();
+                            } catch (Throwable ignored2) {
+                            }
+                        }
+                        if (db != null) {
+                            try {
+                                db.close();
+                            } catch (Throwable ignored2) {
+                            }
+                        }
+                    }
+                }
+                if (enabledForHost) {
+                    String outTxt = res != null && res.output != null ? res.output : "";
+                    int marker = outTxt.indexOf("---CONF---");
+                    String confPart = marker >= 0 ? outTxt.substring(marker + "---CONF---".length()) : "";
+                    String mode = parseTeleSpeedConfMode(confPart);
+                    if (!mode.isEmpty()) {
+                        sourceOut = "TeleSpeed (" + mode + ")";
+                        pkgOut = TELESPEED_PKG;
+                    }
+                }
+            } catch (Throwable t) {
+                WgDiagnosticsLog.handleCriticalCatch("SPEED", "LSPD_PROBE_ERR", t);
+            } finally {
+                deleteTempProbeFiles(probeDir);
+            }
+            sExtSpeedConflictCache.put(safeHost, new CachedExtConflict(System.currentTimeMillis(), sourceOut, pkgOut));
+            return new String[]{sourceOut, pkgOut};
+        }
+    }
+
+    private static void deleteTempProbeFiles(File probeDir) {
+        if (probeDir == null || !probeDir.isDirectory()) {
+            return;
+        }
+        File[] children = probeDir.listFiles();
+        if (children == null) {
+            return;
+        }
+        for (File f : children) {
+            if (f != null && f.isFile()) {
+                try {
+                    f.delete();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
     }
 
     private static Bundle handleAutomationStatus(Context ctx) {

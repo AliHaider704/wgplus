@@ -127,20 +127,26 @@ func (m *Monitor) Step(ctx context.Context) {
 		return
 	}
 
-	if m.deps.ForceRebind != nil && m.deps.ForceRebind() {
-		m.mu.Lock()
-		m.consecutiveStall = 0
-		m.mu.Unlock()
-		return
-	}
-
 	m.mu.Lock()
 	m.consecutiveStall++
 	stalls := m.consecutiveStall
 	sinceFailover := time.Since(m.lastFailoverAt)
 	m.mu.Unlock()
 
-	if stalls >= 2 && sinceFailover >= 20*time.Second {
+	// Do not nuke an active upload on a single 5s tick; wgbridge-go's 3s watchdog already handles
+	// immediate MTU step-down and soft rekey. Only escalate at >= 3 ticks (15s sustained stall).
+	if stalls < 3 {
+		return
+	}
+
+	if stalls < 5 && m.deps.ForceRebind != nil && m.deps.ForceRebind() {
+		m.mu.Lock()
+		m.consecutiveStall = 0
+		m.mu.Unlock()
+		return
+	}
+
+	if stalls >= 5 && sinceFailover >= 20*time.Second {
 		m.TriggerFailover(ctx)
 	}
 }

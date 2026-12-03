@@ -29,7 +29,9 @@ type windowsResilientBind struct {
 }
 
 func newPlatformBind() conn.Bind {
-	return &windowsResilientBind{inner: conn.NewDefaultBind()}
+	// StdNetBind sets 7MB SO_SNDBUF/SO_RCVBUF via controlfns_windows.go, avoiding WinRingBind's
+	// unbuffered socket tail-drops during sustained large Windows file uploads.
+	return &windowsResilientBind{inner: conn.NewStdNetBind()}
 }
 
 func isWindowsPortRetryable(err error) bool {

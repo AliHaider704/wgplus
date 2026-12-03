@@ -231,6 +231,9 @@ final class WgSyncAndCreds {
                 csv.append(p);
             }
             Wgbridge.setSocksExtraPasswords(csv.toString());
+            if (eff != null) {
+                WgSpeedBooster.isExternalConflictActive(eff);
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -607,6 +610,7 @@ final class WgSyncAndCreds {
                 root.put("autoFailover", WireGuardManager.isAutoFailoverEnabled(context));
                 root.put("dohEnabled", WireGuardManager.isDohEnabled(context));
                 root.put("smartKeepalive", WireGuardManager.isSmartKeepaliveEnabled(context));
+                root.put("telegramSpeedBoost", WgSpeedBooster.isEnabled(context));
                 root.put("telemetryDecided", WgTelemetryReporter.isConsentDecided(context));
                 root.put("telemetryOptIn", WgTelemetryReporter.isOptedIn(context));
                 root.put("uiLang", prefs.getString(WireGuardManager.KEY_UI_LANG, ""));
@@ -625,6 +629,7 @@ final class WgSyncAndCreds {
                     if (!includeSecrets) {
                         obj.remove("privateKey");
                         obj.remove("presharedKey");
+                        obj.remove("masqueKey");
                     }
                     arr.put(obj);
                 }
@@ -693,6 +698,7 @@ final class WgSyncAndCreds {
                             .putBoolean(WireGuardManager.KEY_AUTO_FAILOVER, root.optBoolean("autoFailover", false))
                             .putBoolean(WireGuardManager.KEY_DOH_ENABLED, root.optBoolean("dohEnabled", true))
                             .putBoolean(WireGuardManager.KEY_SMART_KEEPALIVE, root.optBoolean("smartKeepalive", false))
+                            .putBoolean(WgSpeedBooster.KEY_SPEED_BOOST_ENABLED, root.optBoolean("telegramSpeedBoost", true))
                             .putBoolean(WireGuardManager.KEY_MIGRATED_FORCED_CONTINUITY_V1, true);
                     if (!keepIncomingRev || hasSecrets || profiles.isEmpty()) {
                         ed.putLong(WireGuardManager.KEY_SHARED_STATE_REV, nextRev);
@@ -757,7 +763,8 @@ final class WgSyncAndCreds {
             return false;
         }
         long now = SystemClock.elapsedRealtime();
-        if (!force && now - WireGuardManager.sLastSyncPullMs < 8_000L) {
+        long minIntervalMs = WireGuardManager.sAppInForeground ? 8_000L : 60_000L;
+        if (!force && now - WireGuardManager.sLastSyncPullMs < minIntervalMs) {
             return false;
         }
         WireGuardManager.sLastSyncPullMs = now;
@@ -884,7 +891,13 @@ final class WgSyncAndCreds {
         }
         WireGuardManager.SYNC_EXEC.execute(() -> {
             try {
-                if (!PrivilegeBridge.hasRootAccess()) {
+                if (!PrivilegeBridge.isStandaloneDaemonAlive(appCtx)) {
+                    if (PrivilegeBridge.isRootAvailablePassive(appCtx) || PrivilegeBridge.hasRootBinaryOnDisk()) {
+                        PrivilegeBridge.bootstrapStandaloneDaemonAsync(
+                                appCtx,
+                                ContinuityBridgeManager.getInstalledTargetPackages(appCtx)
+                        );
+                    }
                     return;
                 }
                 List<String> targets = ContinuityBridgeManager.getInstalledTargetPackages(appCtx);
@@ -914,13 +927,15 @@ final class WgSyncAndCreds {
                             .append(" && chmod 600 ").append(path).append("; ");
                 }
                 if (cmd.length() > 0) {
-                    PrivilegeBridge.runRootCommand(cmd.toString(), 4000);
+                    PrivilegeBridge.runDaemonOnlyCommand(appCtx, cmd.toString(), 4000);
                 }
             } catch (Throwable t) {
                 WgDiagnosticsLog.handleCriticalCatch("SYNC", "MIRROR_CLIENTS_ERR", t);
             }
         });
     }
+
+    private static volatile boolean sXSharedPrefsUnavailable = false;
 
     private static String readSyncBundleFromLocalMirrorFile(Context appCtx) {
         if (appCtx == null) {
@@ -941,12 +956,15 @@ final class WgSyncAndCreds {
             }
             return out.toString(StandardCharsets.UTF_8.name());
         } catch (Throwable t) {
-            WgDiagnosticsLog.handleCriticalCatch("SYNC", "DERIVE_SOCKS_PASS_ERR", t);
+            WgDiagnosticsLog.record("SYNC", "MIRROR_READ_WARN", t.getClass().getSimpleName());
             return "";
         }
     }
 
     private static String readSyncBundleFromXSharedPrefs() {
+        if (sXSharedPrefsUnavailable) {
+            return "";
+        }
         try {
             ClassLoader xposedCl = XposedBridge.class.getClassLoader();
             Class<?> xspClass = xposedCl != null
@@ -962,7 +980,8 @@ final class WgSyncAndCreds {
                     .invoke(xsp, "bundle_json", "");
             return val instanceof String ? (String) val : "";
         } catch (Throwable t) {
-            WgDiagnosticsLog.handleCriticalCatch("SYNC", "DERIVE_SOCKS_PASS_ERR", t);
+            sXSharedPrefsUnavailable = true;
+            WgDiagnosticsLog.record("SYNC", "XSHARED_UNAVAIL", t.getClass().getSimpleName());
             return "";
         }
     }
@@ -1018,13 +1037,26 @@ final class WgSyncAndCreds {
                 }
                 extras.putString("last_event", lastEv);
             }
-            appCtx.getContentResolver().call(
+            Bundle res = appCtx.getContentResolver().call(
                     WireGuardManager.STATUS_PROVIDER_URI,
                     KeepaliveStatusProvider.METHOD_REPORT_HOOK_ACTIVE,
                     hostPkg,
                     extras
             );
             WireGuardManager.sLastHookHeartbeatMs = SystemClock.elapsedRealtime();
+            if (res != null && res.containsKey(KeepaliveStatusProvider.RESULT_EXT_SPEED_CONFLICT)) {
+                WgSpeedConflictScanner.updateProviderConflict(
+                        res.getBoolean(KeepaliveStatusProvider.RESULT_EXT_SPEED_CONFLICT, false),
+                        res.getString(KeepaliveStatusProvider.RESULT_EXT_SPEED_SOURCE, ""),
+                        res.getString(KeepaliveStatusProvider.RESULT_EXT_SPEED_PKG, "")
+                );
+                if (WgSpeedBooster.isExternalConflictActive(appCtx) && WgSpeedBooster.isAppInForeground()) {
+                    WgSpeedBooster.scheduleReminderIfDue();
+                }
+            }
+            if (res != null) {
+                handlePiggybackedRemoteHygiene(appCtx, res);
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -1063,6 +1095,46 @@ final class WgSyncAndCreds {
         }
     }
 
+    private static final Object REMOTE_HYGIENE_LOCK = new Object();
+
+    static void handlePiggybackedRemoteHygiene(Context context, Bundle b) {
+        if (context == null || b == null || Looper.myLooper() == Looper.getMainLooper()) {
+            return;
+        }
+        long reqTs = b.getLong(KeepaliveStatusProvider.RESULT_HYGIENE_REQ_MS, 0L);
+        if (reqTs <= 0L) {
+            return;
+        }
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        synchronized (REMOTE_HYGIENE_LOCK) {
+            android.content.SharedPreferences prefs = appCtx.getSharedPreferences(
+                    ModuleHygieneManager.HYGIENE_PREFS,
+                    Context.MODE_PRIVATE
+            );
+            if (WireGuardManager.sLastHandledHygieneReqMs <= 0L) {
+                WireGuardManager.sLastHandledHygieneReqMs = prefs.getLong(
+                        ModuleHygieneManager.KEY_LAST_HANDLED_REMOTE_HYGIENE_MS,
+                        0L
+                );
+            }
+            if (reqTs <= WireGuardManager.sLastHandledHygieneReqMs) {
+                return;
+            }
+            WireGuardManager.sLastHandledHygieneReqMs = reqTs;
+            prefs.edit().putLong(ModuleHygieneManager.KEY_LAST_HANDLED_REMOTE_HYGIENE_MS, reqTs).apply();
+        }
+        String reason = b.getString(KeepaliveStatusProvider.RESULT_HYGIENE_REASON, "remote_hygiene");
+        if (reason == null || reason.trim().isEmpty()) {
+            reason = "remote_hygiene";
+        }
+        ModuleHygieneManager.cleanCachesImmediateForTransition(appCtx, reason);
+        WireGuardManager.refreshHostTelegramConnections(
+                appCtx,
+                WgSpeedConflictScanner.getHostClassLoader(),
+                reason
+        );
+    }
+
     static void pollAndRunRemoteHygieneIfRequested(Context context) {
         if (context == null || Looper.myLooper() == Looper.getMainLooper()) {
             return;
@@ -1074,13 +1146,7 @@ final class WgSyncAndCreds {
         WireGuardManager.sLastRemoteHygieneCheckMs = now;
         try {
             Bundle b = queryHookStatusFromProvider(context);
-            if (b != null) {
-                long reqTs = b.getLong(KeepaliveStatusProvider.RESULT_HYGIENE_REQ_MS, 0L);
-                if (reqTs > 0L && reqTs > WireGuardManager.sLastHandledHygieneReqMs) {
-                    WireGuardManager.sLastHandledHygieneReqMs = reqTs;
-                    ModuleHygieneManager.cleanCachesSafely(context, true);
-                }
-            }
+            handlePiggybackedRemoteHygiene(context, b);
         } catch (Throwable ignored) {
         }
     }

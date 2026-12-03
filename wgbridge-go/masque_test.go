@@ -1,0 +1,862 @@
+package wgbridge
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/quic-go/quic-go/quicvarint"
+	"golang.org/x/net/http2"
+)
+
+func TestParseAwgConfigSupportsMasqueAndStripingFields(t *testing.T) {
+	raw := "Jc=4;Jmin=40;Jmax=120;Transport=masque;Striping=multi;MasqueKey=AAAA;MasquePeerPub=BBBB;MasqueIP=172.16.0.2/32"
+	cfg, err := parseAwgConfig(raw)
+	if err != nil {
+		t.Fatalf("parseAwgConfig failed: %v", err)
+	}
+	if cfg.Transport != "masque" || cfg.Striping != "multi" {
+		t.Fatalf("unexpected Transport/Striping: %q / %q", cfg.Transport, cfg.Striping)
+	}
+	if cfg.MasqueKey != "AAAA" || cfg.MasquePeerPub != "BBBB" || cfg.MasqueIP != "172.16.0.2/32" {
+		t.Fatalf("unexpected Masque fields: %+v", cfg)
+	}
+	if !cfg.IsActive() {
+		t.Fatal("expected IsActive true because Jc=4 is set")
+	}
+
+	plainMeta, err := parseAwgConfig("Transport=auto;Striping=single")
+	if err != nil {
+		t.Fatalf("parseAwgConfig plain metadata failed: %v", err)
+	}
+	if plainMeta.IsActive() {
+		t.Fatal("Transport/Striping metadata alone must not activate awgBind overhead")
+	}
+}
+
+func TestEnrollMasqueAccountWithMockServer(t *testing.T) {
+	_, peerPubPKIX, err := generateMasqueEcKeypair()
+	if err != nil {
+		t.Fatalf("generateMasqueEcKeypair: %v", err)
+	}
+	peerPubB64 := base64.StdEncoding.EncodeToString(peerPubPKIX)
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			_, _ = w.Write([]byte(`{"id":"dev-123","token":"tok-abc"}`))
+			return
+		}
+		if r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/dev-123") {
+			if r.Header.Get("Authorization") != "Bearer tok-abc" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			var patch masquePatchRequest
+			if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if patch.KeyType != "secp256r1" || patch.TunType != "masque" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"config": map[string]any{
+					"peers": []map[string]any{
+						{"public_key": peerPubB64},
+					},
+					"interface": map[string]any{
+						"addresses": map[string]any{
+							"v4": "172.16.0.99",
+						},
+					},
+				},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	creds, err := enrollMasqueAccount(context.Background(), srv.URL, srv.Client())
+	if err != nil {
+		t.Fatalf("enrollMasqueAccount failed: %v", err)
+	}
+	if creds.PrivKeyB64 == "" || creds.PeerPubB64 != peerPubB64 || creds.ClientIP != "172.16.0.99/32" {
+		t.Fatalf("unexpected enrolled creds: %+v", creds)
+	}
+	tlsCfg, err := prepareMasqueTlsConfig(creds, []string{"h2"})
+	if err != nil {
+		t.Fatalf("prepareMasqueTlsConfig failed: %v", err)
+	}
+	if tlsCfg.ServerName != masqueConnectSNI || len(tlsCfg.Certificates) != 1 {
+		t.Fatalf("unexpected TLS config: %+v", tlsCfg)
+	}
+}
+
+func TestSelectTcpDialerForSocksBalancesAcrossStripedWorkers(t *testing.T) {
+	w0 := &stripedWorker{tnet: &fastNet{localV4: netip.MustParseAddr("10.0.0.1")}}
+	w1 := &stripedWorker{tnet: &fastNet{localV4: netip.MustParseAddr("10.0.0.2")}}
+	w2 := &stripedWorker{tnet: &fastNet{localV4: netip.MustParseAddr("10.0.0.3")}}
+
+	mu.Lock()
+	prevRunning := running
+	prevTnet := activeTnet
+	prevWorkers := activeWorkers
+	running = true
+	activeTnet = w0.tnet
+	activeWorkers = []*stripedWorker{w0, w1, w2}
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		running = prevRunning
+		activeTnet = prevTnet
+		activeWorkers = prevWorkers
+		mu.Unlock()
+	}()
+
+	d0, rel0 := selectTcpDialerForSocks(w0.tnet)
+	d1, rel1 := selectTcpDialerForSocks(w0.tnet)
+	d2, rel2 := selectTcpDialerForSocks(w0.tnet)
+	if d0 != w0.tnet || d1 != w1.tnet || d2 != w2.tnet {
+		t.Fatalf("expected balanced worker selection across 3 workers, got %p %p %p", d0, d1, d2)
+	}
+	rel0()
+	rel1()
+	rel2()
+	if w0.inFlightTcp.Load() != 0 || w1.inFlightTcp.Load() != 0 || w2.inFlightTcp.Load() != 0 {
+		t.Fatalf("expected all inFlightTcp counts returned to 0")
+	}
+}
+
+func TestLiveCloudflareMasqueAndStriping(t *testing.T) {
+	if os.Getenv("WGPLUS_LIVE_NET") != "1" {
+		t.Skip("set WGPLUS_LIVE_NET=1 to run live Cloudflare MASQUE smoke test")
+	}
+	rawJSON, err := GenerateWarpConfigJSON()
+	if err != nil {
+		t.Fatalf("GenerateWarpConfigJSON: %v", err)
+	}
+	var cfg warpGeneratedConfig
+	if err := json.Unmarshal([]byte(rawJSON), &cfg); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if cfg.MasqueKey == "" || cfg.MasquePeerPub == "" {
+		t.Fatalf("expected live MASQUE credentials enrolled, got empty: %+v", cfg)
+	}
+	t.Logf("Enrolled Smart Cloudflare: name=%q masqueIP=%s awgEp=%s", cfg.Name, cfg.MasqueIP, cfg.Endpoint)
+
+	ResetClientTelemetry()
+	// a) Explicit MASQUE mode verifies multi-socket primaryCreds striping (zero extra /reg calls) and live exit/UDP.
+	masqueAwg := strings.Replace(cfg.AwgParams, "Transport=auto", "Transport=masque", 1)
+	if !strings.Contains(masqueAwg, "Transport=masque") {
+		masqueAwg += ";Transport=masque"
+	}
+	mPort, err := StartTunnelAdvanced(
+		cfg.PrivateKey, "", cfg.ClientIP, cfg.DNS, cfg.PeerPublicKey,
+		cfg.Endpoint, cfg.KeepAlive, cfg.MTU, masqueAwg, true,
+	)
+	if err != nil {
+		t.Fatalf("StartTunnelAdvanced(MASQUE): %v", err)
+	}
+	var mStats string
+	var parsedMasque detailedTunnelStats
+	mDeadline := time.Now().Add(14 * time.Second)
+	for time.Now().Before(mDeadline) {
+		time.Sleep(400 * time.Millisecond)
+		mStats = GetDetailedStatsJSON()
+		_ = json.Unmarshal([]byte(mStats), &parsedMasque)
+		if parsedMasque.ActiveChannels >= 2 {
+			break
+		}
+	}
+	t.Logf("Live MASQUE Stats JSON (port=%d): %s", mPort, mStats)
+	if !strings.HasPrefix(parsedMasque.ActiveTransport, "masque") {
+		StopTunnel()
+		t.Fatalf("expected activeTransport masque-*, got %q (stats=%s)", parsedMasque.ActiveTransport, mStats)
+	}
+	if parsedMasque.ActiveChannels < 2 {
+		StopTunnel()
+		t.Fatalf("expected MASQUE activeChannels >= 2, got %d (stats=%s)", parsedMasque.ActiveChannels, mStats)
+	}
+	mVerify := VerifyRouteAndCallsJSON(mPort, "", "")
+	t.Logf("Live MASQUE VerifyRouteAndCallsJSON: %s", mVerify)
+	StopTunnel()
+	if !strings.Contains(mVerify, `"exitIp"`) || strings.Contains(mVerify, `"exitIp":""`) || !strings.Contains(mVerify, `"udpOk":true`) {
+		t.Fatalf("expected valid MASQUE live exitIp & udpOk=true, got: %s", mVerify)
+	}
+
+	// b) Smart Auto mode verifies healthy arbiter selection (WARP or MASQUE) without requiring aux /reg bursts.
+	port, err := StartTunnelAdvanced(
+		cfg.PrivateKey, "", cfg.ClientIP, cfg.DNS, cfg.PeerPublicKey,
+		cfg.Endpoint, cfg.KeepAlive, cfg.MTU, cfg.AwgParams, true,
+	)
+	if err != nil {
+		t.Fatalf("StartTunnelAdvanced(Smart Auto): %v", err)
+	}
+	defer StopTunnel()
+
+	time.Sleep(1500 * time.Millisecond)
+	stats := GetDetailedStatsJSON()
+	var parsedStats detailedTunnelStats
+	_ = json.Unmarshal([]byte(stats), &parsedStats)
+	t.Logf("Live Smart Auto Stats JSON (port=%d): %s", port, stats)
+	if !parsedStats.Running || parsedStats.ActiveChannels < 1 {
+		t.Fatalf("expected running Smart Auto with activeChannels >= 1, got: %s", stats)
+	}
+
+	verify := VerifyRouteAndCallsJSON(port, "", "")
+	t.Logf("Live Smart Auto VerifyRouteAndCallsJSON: %s", verify)
+	if !strings.Contains(verify, `"exitIp"`) || strings.Contains(verify, `"exitIp":""`) {
+		t.Fatalf("expected valid live exitIp, got: %s", verify)
+	}
+	if !strings.Contains(verify, `"udpOk":true`) {
+		t.Fatalf("expected udpOk:true in verify response, got: %s", verify)
+	}
+}
+
+func TestPreferMasqueOverWarpArbiter(t *testing.T) {
+	if preferMasqueOverWarp(tunnelQualityScore{reachable: 0, avgRttMs: 0}, tunnelQualityScore{reachable: 3, avgRttMs: 44}, 30, 40) {
+		t.Fatal("expected WARP win when MASQUE has 0 reachable DCs")
+	}
+	if !preferMasqueOverWarp(tunnelQualityScore{reachable: 3, avgRttMs: 48}, tunnelQualityScore{reachable: 0, avgRttMs: 0}, 60, 40) {
+		t.Fatal("expected MASQUE win when WARP has 0 reachable DCs")
+	}
+	if !preferMasqueOverWarp(tunnelQualityScore{reachable: 3, avgRttMs: 38}, tunnelQualityScore{reachable: 3, avgRttMs: 44}, 40, 44) {
+		t.Fatal("expected MASQUE win when MASQUE has strictly lower RTT")
+	}
+	if preferMasqueOverWarp(tunnelQualityScore{reachable: 3, avgRttMs: 52}, tunnelQualityScore{reachable: 3, avgRttMs: 44}, 30, 44) {
+		t.Fatal("expected WARP win when WARP has lower latency")
+	}
+	if !preferMasqueOverWarp(tunnelQualityScore{reachable: 3, avgRttMs: 120, dataOk: true}, tunnelQualityScore{reachable: 2, avgRttMs: 55, dataOk: false}, 90, 45) {
+		t.Fatal("expected data-verified MASQUE to beat SYN-ACK-only blackholed WARP")
+	}
+}
+
+func TestPreferMasqueOverWarpLatencyVsPartialReachability(t *testing.T) {
+	if preferMasqueOverWarp(tunnelQualityScore{reachable: 3, avgRttMs: 165}, tunnelQualityScore{reachable: 2, avgRttMs: 55}, 90, 45) {
+		t.Fatal("expected healthy low-ping WARP (2/3 @ 55ms) to beat high-ping MASQUE (3/3 @ 165ms)")
+	}
+	if !preferMasqueOverWarp(tunnelQualityScore{reachable: 3, avgRttMs: 140}, tunnelQualityScore{reachable: 1, avgRttMs: 55}, 90, 45) {
+		t.Fatal("expected healthy MASQUE (3/3) to beat mostly unreachable WARP (1/3)")
+	}
+	if !preferMasqueOverWarp(tunnelQualityScore{reachable: 2, avgRttMs: 48}, tunnelQualityScore{reachable: 3, avgRttMs: 110}, 40, 80) {
+		t.Fatal("expected healthy low-ping MASQUE (2/3 @ 48ms) to beat slower WARP (3/3 @ 110ms)")
+	}
+}
+
+func TestBackgroundPowerModeParksIdleStripedWorkersPreservingBytes(t *testing.T) {
+	SetDesktopMode(false)
+	defer SetBackgroundPowerMode(false)
+
+	m0 := &masqueSession{}
+	m1 := &masqueSession{}
+	m1.rxBytes.Store(12345)
+	m1.txBytes.Store(6789)
+	w0 := &stripedWorker{tnet: &fastNet{}, masque: m0}
+	w1 := &stripedWorker{tnet: &fastNet{}, masque: m1}
+
+	mu.Lock()
+	prevRunning := running
+	prevMasque := activeMasque
+	prevWorkers := activeWorkers
+	prevBaseRx := baseRxBytes
+	prevBaseTx := baseTxBytes
+	running = true
+	activeMasque = m0
+	activeWorkers = []*stripedWorker{w0, w1}
+	baseRxBytes = 0
+	baseTxBytes = 0
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		running = prevRunning
+		activeMasque = prevMasque
+		activeWorkers = prevWorkers
+		baseRxBytes = prevBaseRx
+		baseTxBytes = prevBaseTx
+		mu.Unlock()
+		m0.close()
+		m1.close()
+	}()
+
+	SetBackgroundPowerMode(true)
+	if !IsBackgroundPowerMode() {
+		t.Fatal("expected IsBackgroundPowerMode true on mobile mode")
+	}
+	parkAuxiliaryStripedWorkers()
+
+	mu.Lock()
+	remWorkers := len(activeWorkers)
+	rxFolded := baseRxBytes
+	txFolded := baseTxBytes
+	mu.Unlock()
+
+	if remWorkers != 1 {
+		t.Fatalf("expected 1 primary worker kept after park, got %d", remWorkers)
+	}
+	if rxFolded != 12345 || txFolded != 6789 {
+		t.Fatalf("expected parked worker counters folded into base (12345/6789), got %d/%d", rxFolded, txFolded)
+	}
+	if !m1.closed.Load() {
+		t.Fatal("expected parked auxiliary masqueSession closed")
+	}
+	if m0.closed.Load() {
+		t.Fatal("expected primary masqueSession kept open")
+	}
+}
+
+func TestCloudflareRegPacingAndMasqueFallbackConfig(t *testing.T) {
+	// Verify minimum spacing between /reg calls prevents instant 429 bursts.
+	t0 := time.Now()
+	if err := waitCfRegPace(context.Background()); err != nil {
+		t.Fatalf("first waitCfRegPace failed: %v", err)
+	}
+	if err := waitCfRegPace(context.Background()); err != nil {
+		t.Fatalf("second waitCfRegPace failed: %v", err)
+	}
+	if elapsed := time.Since(t0); elapsed < cfRegMinSpacing-25*time.Millisecond {
+		t.Fatalf("expected pacing >= ~%v, got %v", cfRegMinSpacing, elapsed)
+	}
+
+	// Verify MASQUE-only fallback builds a valid WireGuard/MASQUE profile when WireGuard /reg returns 429.
+	cfg, err := buildMasqueOnlyWarpConfig(masqueCredentials{
+		PrivKeyB64: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+		PeerPubB64: "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=",
+		ClientIP:   "172.16.0.5/32",
+	})
+	if err != nil {
+		t.Fatalf("buildMasqueOnlyWarpConfig failed: %v", err)
+	}
+	if !cfg.IsWarp || cfg.TransportMode != "masque" || !strings.Contains(cfg.AwgParams, "Transport=masque") {
+		t.Fatalf("unexpected MASQUE fallback config: %+v", cfg)
+	}
+	if _, err := normalizeHexKey(cfg.PrivateKey); err != nil {
+		t.Fatalf("expected valid Curve25519 placeholder key, got err=%v", err)
+	}
+}
+
+func TestDistinctAuxMasqueCredsNeverDuplicatesPrimary(t *testing.T) {
+	primary := masqueCredentials{PrivKeyB64: "KEY_PRIMARY", PeerPubB64: "PEER", ClientIP: "172.16.0.2/32"}
+	pool := []masqueCredentials{
+		primary,
+		{PrivKeyB64: " KEY_PRIMARY ", PeerPubB64: "PEER", ClientIP: "172.16.0.2/32"},
+		{PrivKeyB64: "", PeerPubB64: "PEER", ClientIP: "172.16.0.3/32"},
+		{PrivKeyB64: "KEY_AUX_1", PeerPubB64: "", ClientIP: "172.16.0.4/32"},
+		{PrivKeyB64: "KEY_AUX_1", PeerPubB64: "PEER", ClientIP: "172.16.0.5/32"},
+		{PrivKeyB64: "KEY_AUX_1", PeerPubB64: "PEER", ClientIP: "172.16.0.5/32"},
+		{PrivKeyB64: "KEY_AUX_2", PeerPubB64: "PEER", ClientIP: "172.16.0.6/32"},
+	}
+
+	got := distinctAuxMasqueCreds(primary, pool, 3)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 distinct aux creds, got %d: %+v", len(got), got)
+	}
+	if got[0].PrivKeyB64 != "KEY_AUX_1" || got[1].PrivKeyB64 != "KEY_AUX_2" {
+		t.Fatalf("unexpected aux creds order/content: %+v", got)
+	}
+	if empty := distinctAuxMasqueCreds(primary, pool, 0); len(empty) != 0 {
+		t.Fatalf("expected nil/empty for maxAux=0, got %+v", empty)
+	}
+}
+
+func TestSetExternalSpeedConflictLockParksAndRestores(t *testing.T) {
+	SetDesktopMode(false)
+	defer SetExternalSpeedConflictLock(false)
+	defer SetBackgroundPowerMode(false)
+
+	m0 := &masqueSession{}
+	m1 := &masqueSession{}
+	m1.rxBytes.Store(4200)
+	m1.txBytes.Store(800)
+	w0 := &stripedWorker{tnet: &fastNet{}, masque: m0, role: "primary"}
+	w1 := &stripedWorker{tnet: &fastNet{}, masque: m1, role: "aux-1"}
+
+	mu.Lock()
+	prevRunning := running
+	prevMasque := activeMasque
+	prevWorkers := activeWorkers
+	prevTarget := activeTargetChannels
+	prevMode := activeStripingMode
+	prevBaseRx := baseRxBytes
+	prevBaseTx := baseTxBytes
+	running = true
+	activeMasque = m0
+	activeWorkers = []*stripedWorker{w0, w1}
+	activeTargetChannels = 4
+	activeStripingMode = "auto"
+	baseRxBytes = 0
+	baseTxBytes = 0
+	mu.Unlock()
+	defer func() {
+		SetExternalSpeedConflictLock(false)
+		mu.Lock()
+		running = prevRunning
+		activeMasque = prevMasque
+		activeWorkers = prevWorkers
+		activeTargetChannels = prevTarget
+		activeStripingMode = prevMode
+		baseRxBytes = prevBaseRx
+		baseTxBytes = prevBaseTx
+		mu.Unlock()
+		m0.close()
+		m1.close()
+	}()
+
+	SetExternalSpeedConflictLock(true)
+	if !IsExternalSpeedConflictLocked() {
+		t.Fatal("expected IsExternalSpeedConflictLocked true")
+	}
+
+	deadline := time.Now().Add(500 * time.Millisecond)
+	var remWorkers int
+	var rxFolded, txFolded uint64
+	for {
+		mu.Lock()
+		remWorkers = len(activeWorkers)
+		rxFolded = baseRxBytes
+		txFolded = baseTxBytes
+		mu.Unlock()
+		if remWorkers == 1 && m1.closed.Load() {
+			break
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if remWorkers != 1 {
+		t.Fatalf("expected conflict lock to park aux worker leaving 1, got %d", remWorkers)
+	}
+	if rxFolded != 4200 || txFolded != 800 {
+		t.Fatalf("expected parked bytes folded (4200/800), got %d/%d", rxFolded, txFolded)
+	}
+	if !m1.closed.Load() {
+		t.Fatal("expected aux worker closed under conflict lock")
+	}
+}
+
+func TestSocks5EofDoesNotTriggerAuthRejectCounter(t *testing.T) {
+	SetSocksAuth("", "")
+	ResetSocksAuthRejectCount()
+	defer func() {
+		SetSocksAuth("", "")
+		ResetSocksAuthRejectCount()
+	}()
+	SetSocksAuth("wg", "secret-pass")
+
+	cConn, sConn := net.Pipe()
+	done := make(chan bool, 1)
+	go func() {
+		defer sConn.Close()
+		_, _, _, _, ok := readSocks5HandshakeAndReqWithLabel(sConn)
+		done <- ok
+	}()
+
+	if _, err := cConn.Write([]byte{0x05, 0x01, 0x02}); err != nil {
+		t.Fatalf("write greeting: %v", err)
+	}
+	meth := make([]byte, 2)
+	if _, err := io.ReadFull(cConn, meth); err != nil || meth[1] != 0x02 {
+		t.Fatalf("read method = %v err=%v", meth, err)
+	}
+	// Close right before sending RFC1929 subnegotiation -> simulates premature client EOF.
+	_ = cConn.Close()
+	if ok := <-done; ok {
+		t.Fatal("expected handshake failure on premature EOF")
+	}
+	if rej := GetSocksAuthRejectCount(); rej != 0 {
+		t.Fatalf("expected 0 auth rejects on premature EOF, got %d", rej)
+	}
+	if eof := socksEofAborts.Load(); eof != 1 {
+		t.Fatalf("expected socksEofAborts=1, got %d", eof)
+	}
+}
+
+func TestBuildEngineDiagnosticsBundleContainsWorkersAndArbiter(t *testing.T) {
+	m0 := &masqueSession{}
+	m0.connected.Store(true)
+	m0.rxBytes.Store(1024)
+	w0 := &stripedWorker{
+		tnet:     &fastNet{},
+		tun:      &fastNetTun{},
+		masque:   m0,
+		role:     "primary",
+		endpoint: "162.159.198.2:443",
+	}
+	w0.tun.mtu.Store(1180)
+	w0.inFlightTcp.Store(2)
+
+	mu.Lock()
+	prevRunning := running
+	prevMasque := activeMasque
+	prevWorkers := activeWorkers
+	prevTarget := activeTargetChannels
+	prevMode := activeStripingMode
+	prevTrans := activeTransport
+	prevEp := activeResolvedEp
+	running = true
+	activeMasque = m0
+	activeWorkers = []*stripedWorker{w0}
+	activeTargetChannels = 4
+	activeStripingMode = "auto"
+	activeTransport = "masque"
+	activeResolvedEp = "162.159.198.2:443"
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		running = prevRunning
+		activeMasque = prevMasque
+		activeWorkers = prevWorkers
+		activeTargetChannels = prevTarget
+		activeStripingMode = prevMode
+		activeTransport = prevTrans
+		activeResolvedEp = prevEp
+		mu.Unlock()
+		m0.close()
+	}()
+
+	prevArb := getArbiterDecisionSnapshot()
+	recordArbiterDecision("auto", "masque", 46, 41, "lower_rtt")
+	defer recordArbiterDecision(prevArb.Mode, prevArb.Chosen, prevArb.WarpRttMs, prevArb.MasqueRttMs, prevArb.Reason)
+	lastVerifyMu.Lock()
+	prevVerify := lastVerifySnapshot
+	lastVerifySnapshot = &routeAndCallsReport{
+		Ok:        true,
+		ExitIP:    "104.28.1.2",
+		Country:   "IQ",
+		ExitRttMs: 42,
+		UdpOk:     true,
+		UdpRttMs:  40,
+		DcLatencies: []dcProbeResult{
+			{DC: "DC1", Addr: "149.154.175.53:443", Ok: true, RttMs: 45},
+		},
+	}
+	lastVerifyMu.Unlock()
+	defer func() {
+		lastVerifyMu.Lock()
+		lastVerifySnapshot = prevVerify
+		lastVerifyMu.Unlock()
+	}()
+
+	raw := BuildEngineDiagnosticsBundleJSON()
+	if strings.Contains(raw, "162.159.198.2") || strings.Contains(raw, "104.28.1.2") {
+		t.Fatalf("expected endpoint/exit IP redacted from bundle JSON, got: %s", raw)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatalf("unmarshal bundle JSON failed: %v", err)
+	}
+	workers, ok := parsed["workers"].([]any)
+	if !ok || len(workers) != 1 {
+		t.Fatalf("expected 1 worker in bundle, got %#v", parsed["workers"])
+	}
+	arb, ok := parsed["arbiter"].(map[string]any)
+	if !ok || arb["chosen"] != "masque" {
+		t.Fatalf("expected arbiter chosen=masque in bundle, got %#v", parsed["arbiter"])
+	}
+	lv, ok := parsed["lastVerify"].(map[string]any)
+	if !ok || lv["ok"] != true || lv["exitOk"] != true {
+		t.Fatalf("expected lastVerify ok/exitOk in bundle, got %#v", parsed["lastVerify"])
+	}
+}
+
+func TestMasqueNestedVpnClampsMtuAndRestores(t *testing.T) {
+	SetHostLinkMTU(0, false)
+	activeMasqueAtomic.Store(false)
+	defer func() {
+		activeMasqueAtomic.Store(false)
+		SetHostLinkMTU(0, false)
+	}()
+
+	if got := effectiveMasqueInnerMTU(); got != masqueMaxInnerMTU {
+		t.Fatalf("expected direct effectiveMasqueInnerMTU=%d, got %d", masqueMaxInnerMTU, got)
+	}
+	if got := clampStepDownMTU(minMTU); got != minMTU {
+		t.Fatalf("expected direct non-masque clamp(1280)=1280, got %d", got)
+	}
+
+	SetHostLinkMTU(1280, true)
+	if !isNestedOrLowMtuLink() {
+		t.Fatal("expected isNestedOrLowMtuLink true when outerVpn=true")
+	}
+	if got := effectiveMasqueInnerMTU(); got != masqueNestedInnerMTU {
+		t.Fatalf("expected nested effectiveMasqueInnerMTU=%d, got %d", masqueNestedInnerMTU, got)
+	}
+	if got := clampStepDownMTU(minMTU); got != nestedMinMTU {
+		t.Fatalf("expected nested WARP clamp(1280)=%d (no 1280 clobber), got %d", nestedMinMTU, got)
+	}
+
+	activeMasqueAtomic.Store(true)
+	if got := clampStepDownMTU(masqueMaxInnerMTU); got != masqueNestedInnerMTU {
+		t.Fatalf("expected nested MASQUE clamp(%d)=%d, got %d", masqueMaxInnerMTU, masqueNestedInnerMTU, got)
+	}
+
+	SetHostLinkMTU(1500, false)
+	if isNestedOrLowMtuLink() {
+		t.Fatal("expected isNestedOrLowMtuLink false after restoring 1500/direct")
+	}
+	if got := effectiveMasqueInnerMTU(); got != masqueMaxInnerMTU {
+		t.Fatalf("expected restored effectiveMasqueInnerMTU=%d, got %d", masqueMaxInnerMTU, got)
+	}
+	if got := clampStepDownMTU(minMTU); got != masqueMaxInnerMTU {
+		t.Fatalf("expected direct MASQUE clamp(1280)=%d, got %d", masqueMaxInnerMTU, got)
+	}
+}
+
+func TestMasqueCandidatePoolsClean(t *testing.T) {
+	for _, ep := range masqueH2Candidates {
+		if strings.HasPrefix(ep, "162.159.198.1:") || strings.HasPrefix(ep, "162.159.199.1:") {
+			t.Fatalf("masqueH2Candidates must exclude CDN-cert .1 endpoints, found %s", ep)
+		}
+	}
+	for _, ep := range masqueH3Candidates {
+		if strings.HasSuffix(ep, ":500") || strings.HasSuffix(ep, ":1701") {
+			t.Fatalf("masqueH3Candidates must exclude unresponsive port, found %s", ep)
+		}
+	}
+}
+
+func TestSelectTcpDialerForSocksSequentialRoundRobin(t *testing.T) {
+	w0 := &stripedWorker{tnet: &fastNet{localV4: netip.MustParseAddr("10.0.0.1")}}
+	w1 := &stripedWorker{tnet: &fastNet{localV4: netip.MustParseAddr("10.0.0.2")}}
+	w2 := &stripedWorker{tnet: &fastNet{localV4: netip.MustParseAddr("10.0.0.3")}}
+
+	mu.Lock()
+	prevRunning := running
+	prevTnet := activeTnet
+	prevWorkers := activeWorkers
+	running = true
+	activeTnet = w0.tnet
+	activeWorkers = []*stripedWorker{w0, w1, w2}
+	stripeCursor.Store(0)
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		running = prevRunning
+		activeTnet = prevTnet
+		activeWorkers = prevWorkers
+		stripeCursor.Store(0)
+		mu.Unlock()
+	}()
+
+	expected := []*fastNet{w0.tnet, w1.tnet, w2.tnet, w0.tnet, w1.tnet, w2.tnet}
+	for i, want := range expected {
+		d, rel := selectTcpDialerForSocks(w0.tnet)
+		if d != want {
+			t.Fatalf("step %d: expected worker %p, got %p", i, want, d)
+		}
+		rel()
+	}
+}
+
+func TestBufferedH2MasqueConnRoundTrip(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		fl, _ := w.(http.Flusher)
+		if fl != nil {
+			fl.Flush()
+		}
+		buf := make([]byte, 0, 64*1024)
+		tmp := make([]byte, 8192)
+		for {
+			nr, rErr := r.Body.Read(tmp)
+			if nr > 0 {
+				buf = append(buf, tmp[:nr]...)
+				for len(buf) > 0 {
+					cType, payload, consumed, ok, err := parseH2Capsule(buf)
+					if err != nil {
+						return
+					}
+					if !ok {
+						break
+					}
+					if cType == 0 && len(payload) > 0 {
+						out := make([]byte, 0, 8+len(payload))
+						out = quicvarint.Append(out, 0)
+						out = quicvarint.Append(out, uint64(len(payload)))
+						out = append(out, payload...)
+						_, _ = w.Write(out)
+						if fl != nil {
+							fl.Flush()
+						}
+					}
+					buf = buf[consumed:]
+				}
+			}
+			if rErr != nil {
+				return
+			}
+		}
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	tlsCfg := srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	tlsCfg.NextProtos = []string{"h2"}
+	client := &http.Client{
+		Transport: &http2.Transport{
+			TLSClientConfig: tlsCfg,
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := dialMasqueH2Buffered(ctx, client, srv.URL, http.Header{"cf-connect-proto": []string{"cf-connect-ip"}})
+	if err != nil {
+		t.Fatalf("dialMasqueH2Buffered: %v", err)
+	}
+	defer conn.Close()
+
+	const count = 100
+	const pktLen = 1120
+	for seq := 0; seq < count; seq++ {
+		raw := make([]byte, 1+pktLen)
+		pkt := raw[1:]
+		pkt[0] = 0x45
+		binary.BigEndian.PutUint16(pkt[2:4], uint16(pktLen))
+		binary.BigEndian.PutUint16(pkt[4:6], uint16(seq+1))
+		pkt[8] = 64
+		pkt[9] = 6
+		copy(pkt[12:16], []byte{172, 16, 0, 2})
+		copy(pkt[16:20], []byte{149, 154, 167, 51})
+		binary.BigEndian.PutUint16(pkt[10:12], rfc1071Checksum(pkt[:20]))
+		if _, wErr := conn.WritePacketBuffer(raw, 1, pktLen); wErr != nil {
+			t.Fatalf("WritePacketBuffer(%d): %v", seq, wErr)
+		}
+	}
+
+	seen := make([]bool, count)
+	for seq := 0; seq < count; seq++ {
+		got, rErr := conn.ReadPacketZeroCopy(true)
+		if rErr != nil {
+			t.Fatalf("ReadPacketZeroCopy(%d): %v", seq, rErr)
+		}
+		if len(got) != pktLen {
+			t.Fatalf("pkt %d len=%d want=%d", seq, len(got), pktLen)
+		}
+		if got[8] != 63 {
+			t.Fatalf("pkt %d expected TTL decremented to 63, got %d", seq, got[8])
+		}
+		if sum := rfc1071Checksum(got[:20]); sum != 0 {
+			t.Fatalf("pkt %d invalid IPv4 header checksum residual=%#x", seq, sum)
+		}
+		id := int(binary.BigEndian.Uint16(got[4:6])) - 1
+		if id < 0 || id >= count || seen[id] {
+			t.Fatalf("unexpected/duplicate packet id %d", id)
+		}
+		seen[id] = true
+	}
+}
+
+func TestEffectiveMasqueSessionCapMTUNeverRaisesCompactSession(t *testing.T) {
+	prevOuter := hostOuterVpn.Swap(false)
+	prevLink := hostLinkMTU.Swap(0)
+	defer func() {
+		hostOuterVpn.Store(prevOuter)
+		hostLinkMTU.Store(prevLink)
+	}()
+
+	compactSess := &masqueSession{dialedMtu: masqueNestedInnerMTU}
+	if got := effectiveMasqueSessionCapMTU(compactSess); got != masqueNestedInnerMTU {
+		t.Fatalf("expected compact session cap %d, got %d", masqueNestedInnerMTU, got)
+	}
+
+	normalSess := &masqueSession{dialedMtu: masqueMaxInnerMTU}
+	if got := effectiveMasqueSessionCapMTU(normalSess); got != masqueMaxInnerMTU {
+		t.Fatalf("expected normal session cap %d, got %d", masqueMaxInnerMTU, got)
+	}
+
+	normalSess.dgramClamped.Store(true)
+	if got := effectiveMasqueSessionCapMTU(normalSess); got != masqueNestedInnerMTU {
+		t.Fatalf("expected dgramClamped session cap %d, got %d", masqueNestedInnerMTU, got)
+	}
+
+	unclampedNormal := &masqueSession{dialedMtu: masqueMaxInnerMTU}
+	hostOuterVpn.Store(true)
+	hostLinkMTU.Store(1280)
+	if got := effectiveMasqueSessionCapMTU(unclampedNormal); got != masqueNestedInnerMTU {
+		t.Fatalf("expected nested VPN cap %d, got %d", masqueNestedInnerMTU, got)
+	}
+}
+
+func TestEffectiveMasqueSessionCapMTUForH2(t *testing.T) {
+	prevOuter := hostOuterVpn.Swap(false)
+	prevLink := hostLinkMTU.Swap(0)
+	defer func() {
+		hostOuterVpn.Store(prevOuter)
+		hostLinkMTU.Store(prevLink)
+	}()
+
+	h2Sess := &masqueSession{useH2: true, dialedMtu: masqueNestedInnerMTU}
+	if got := effectiveMasqueSessionCapMTU(h2Sess); got != masqueH2InnerMTU {
+		t.Fatalf("expected H2 session cap %d, got %d", masqueH2InnerMTU, got)
+	}
+
+	hostOuterVpn.Store(true)
+	hostLinkMTU.Store(1280)
+	if got := effectiveMasqueSessionCapMTU(h2Sess); got != masqueH2InnerMTU {
+		t.Fatalf("expected H2 session cap %d even when nested, got %d", masqueH2InnerMTU, got)
+	}
+}
+
+func TestBuildMasqueH2EndpointList(t *testing.T) {
+	eps := buildMasqueH2EndpointList(masqueCredentials{EndpointV4: "162.159.198.2"})
+	if len(eps) < 5 {
+		t.Fatalf("expected expanded H2 endpoint list, got %v", eps)
+	}
+	if eps[0] != "162.159.198.2:443" || eps[1] != "162.159.198.2:8443" || eps[2] != "162.159.198.2:8095" {
+		t.Fatalf("expected EndpointV4 ports prioritized first, got %v", eps[:3])
+	}
+	seen := make(map[string]bool)
+	for _, ep := range eps {
+		if seen[ep] {
+			t.Fatalf("duplicate H2 endpoint in list: %s", ep)
+		}
+		seen[ep] = true
+	}
+
+	cfg := AwgConfig{}
+	applyAutoWarpQuicMimicry(&cfg, "engage.cloudflareclient.com:2408", "162.159.192.1:2408")
+	if cfg.Jc != 4 || cfg.I1 == "" {
+		t.Fatalf("expected auto AWG 1.5 mimicry on Cloudflare endpoint, got %+v", cfg)
+	}
+	nonCf := AwgConfig{}
+	applyAutoWarpQuicMimicry(&nonCf, "1.2.3.4:51820", "1.2.3.4:51820")
+	if nonCf.Jc != 0 || nonCf.I1 != "" {
+		t.Fatalf("expected no auto AWG mimicry on non-Cloudflare endpoint, got %+v", nonCf)
+	}
+}
+
+func TestProxyBlackholeDoesNotTriggerDuringPureUploadWithAcks(t *testing.T) {
+	if isProxyBlackholeStalled(65536, 0, 1400) {
+		t.Fatalf("expected healthy pure upload with WireGuard ACKs (rxDelta=1400) NOT to be flagged as blackholed")
+	}
+	if isProxyBlackholeStalled(2048, 0, 0) {
+		t.Fatalf("expected sub-threshold TX (2048B) not to trigger blackhole flag")
+	}
+	if !isProxyBlackholeStalled(8192, 0, 0) {
+		t.Fatalf("expected >=4096 TX with zero proxy RX and zero IP RX to be flagged as blackholed")
+	}
+	if !isProxyBlackholeStalled(8192, 0, 128) {
+		t.Fatalf("expected >=4096 TX with <=256B IP RX and zero proxy RX to be flagged as blackholed")
+	}
+}

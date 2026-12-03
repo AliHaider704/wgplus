@@ -356,6 +356,30 @@ final class WgTunnelProber {
             }
         }
 
+        if (res.exitIp.isEmpty() && localRunning && NativeBridgeLoader.isLoaded()) {
+            try {
+                String vrRaw = Wgbridge.verifyRouteAndCallsJSON(socksPort, socksUser, socksPass);
+                if (vrRaw != null && vrRaw.trim().startsWith("{")) {
+                    org.json.JSONObject vr = new org.json.JSONObject(vrRaw);
+                    if (vr.optBoolean("ok", false)) {
+                        String ex = vr.optString("exitIp", "").trim();
+                        res.exitIp = !ex.isEmpty() ? ex : "verified-dc-route";
+                        String cc = vr.optString("country", "").trim();
+                        if (!cc.isEmpty()) {
+                            res.countryCode = cc.toUpperCase(Locale.ROOT);
+                        }
+                        long rtt = vr.optLong("exitRttMs", 0L);
+                        if (rtt <= 0L) {
+                            rtt = vr.optLong("udpRttMs", 1L);
+                        }
+                        res.tunnelPingMs = Math.max(1L, rtt);
+                        lastErr = null;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
         if (res.exitIp.isEmpty()) {
             long tunnelAgeMs = WireGuardManager.sTunnelStartedAtMs > 0L
                     ? Math.max(0L, SystemClock.elapsedRealtime() - WireGuardManager.sTunnelStartedAtMs)

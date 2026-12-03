@@ -194,6 +194,79 @@ public class WgSecurityAndProviderTest {
         assertFalse("Secret must be redacted in handleCriticalCatch", ex.contains("supersecret99"));
     }
 
+    @Test
+    public void testHygieneFingerprintAndImmediateSafeCachePurge() throws Exception {
+        Path tmpRoot = Files.createTempDirectory("wgplus_hygiene_test");
+        try {
+            Path fakeApk = tmpRoot.resolve("mod.apk");
+            Files.write(fakeApk, "apk-v1".getBytes(StandardCharsets.UTF_8));
+            String fp1 = ModuleHygieneManager.computeModuleBuildFingerprint(null, fakeApk.toString());
+            assertTrue(fp1.contains("|6|"));
+
+            Files.write(fakeApk, "apk-v2-longer".getBytes(StandardCharsets.UTF_8));
+            String fp2 = ModuleHygieneManager.computeModuleBuildFingerprint(null, fakeApk.toString());
+            assertFalse("Build fingerprint must change when APK payload changes", fp1.equals(fp2));
+
+            // Safe cache protection rules must always guard LSPatch, prefs, databases, tgnet, and .so
+            assertTrue(ModuleHygieneManager.isSafeCachePath("image_cache/img_123.jpg"));
+            assertFalse(ModuleHygieneManager.isSafeCachePath("lspatch/origin.apk"));
+            assertFalse(ModuleHygieneManager.isSafeCachePath("televip/config.json"));
+            assertFalse(ModuleHygieneManager.isSafeCachePath("shared_prefs/wg.xml"));
+            assertFalse(ModuleHygieneManager.isSafeCachePath("databases/cache4.db"));
+            assertFalse(ModuleHygieneManager.isSafeCachePath("tgnet/dc.dat"));
+            assertFalse(ModuleHygieneManager.isSafeCachePath("libgojni.so"));
+
+            final Path appFiles = tmpRoot.resolve("files");
+            final Path appCache = tmpRoot.resolve("cache");
+            Files.createDirectories(appFiles.resolve("wg_native"));
+            Files.createDirectories(appCache.resolve("televip"));
+            Files.createDirectories(appCache.resolve("image_cache"));
+            Path safeTemp = Files.write(appCache.resolve("image_cache/temp_media.bin"), new byte[128]);
+            Path protectedSo = Files.write(appFiles.resolve("wg_native/libgojni.so"), new byte[64]);
+            Path orphanTmp = Files.write(appFiles.resolve("wg_native/stale.tmp"), new byte[32]);
+            Path protectedTelevip = Files.write(appCache.resolve("televip/settings.bin"), new byte[48]);
+
+            android.content.Context testCtx = new android.content.ContextWrapper(null) {
+                @Override
+                public android.content.Context getApplicationContext() {
+                    return this;
+                }
+
+                @Override
+                public java.io.File getFilesDir() {
+                    return appFiles.toFile();
+                }
+
+                @Override
+                public java.io.File getCacheDir() {
+                    return appCache.toFile();
+                }
+
+                @Override
+                public java.io.File getExternalCacheDir() {
+                    return null;
+                }
+            };
+
+            ModuleHygieneManager.HygieneReport report = ModuleHygieneManager.cleanCachesSafely(testCtx, true, 0L);
+            assertFalse("Immediate 0ms transition purge must delete disposable cache", Files.exists(safeTemp));
+            assertFalse("Immediate 0ms transition purge must delete wg_native *.tmp", Files.exists(orphanTmp));
+            assertTrue("Protected libgojni.so must remain intact", Files.exists(protectedSo));
+            assertTrue("Protected televip dir must remain intact", Files.exists(protectedTelevip));
+            assertTrue(report.filesDeleted >= 2);
+            assertTrue(report.freedBytes >= 160L);
+        } finally {
+            Files.walk(tmpRoot)
+                    .sorted((a, b) -> b.compareTo(a))
+                    .forEach(p -> {
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (Exception ignored) {
+                        }
+                    });
+        }
+    }
+
     private static Path resolveModuleJavaFile(String name) {
         Path p = Paths.get("src", "main", "java", "org", "telegram", "wgplus", "module", name);
         if (!Files.exists(p)) {

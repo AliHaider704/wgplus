@@ -103,8 +103,13 @@ type AwgConfig struct {
 	I3          string
 	I4          string
 	I5          string
-	Reserved    [3]byte
-	HasReserved bool
+	Reserved      [3]byte
+	HasReserved   bool
+	Transport     string
+	Striping      string
+	MasqueKey     string
+	MasquePeerPub string
+	MasqueIP      string
 }
 
 func (c AwgConfig) IsActive() bool {
@@ -309,6 +314,24 @@ func parseAwgConfig(raw string) (AwgConfig, error) {
 			}
 			cfg.Reserved = rb
 			cfg.HasReserved = true
+		case "transport":
+			low := strings.ToLower(strings.TrimSpace(v))
+			switch low {
+			case "auto", "masque", "masque-h2", "masque-h3", "warp", "wireguard", "wg":
+				cfg.Transport = low
+			}
+		case "striping":
+			low := strings.ToLower(strings.TrimSpace(v))
+			switch low {
+			case "auto", "multi", "single":
+				cfg.Striping = low
+			}
+		case "masquekey":
+			cfg.MasqueKey = strings.TrimSpace(v)
+		case "masquepeerpub":
+			cfg.MasquePeerPub = strings.TrimSpace(v)
+		case "masqueip":
+			cfg.MasqueIP = strings.TrimSpace(v)
 		}
 	}
 
@@ -613,11 +636,16 @@ func (b *awgBind) Send(bufs [][]byte, ep conn.Endpoint) error {
 
 		// Inject AmneziaWG 1.5 CPS signature packets (I1..I5) and paced random junk bursts (Jc)
 		// before Handshake Initiation so DPI sees realistic QUIC/HTTP3/decoy traffic first.
+		// Under nested/low-MTU VPN links, clamp decoy sizes so outer tun0 never drops them.
 		if msgType == wgMsgInitiationType && len(pkt) == wgMsgInitiationSize {
+			nestedLink := isNestedOrLowMtuLink()
 			specs := b.cfg.SignatureSpecs()
 			emittedPreBurst := false
 			for sIdx, spec := range specs {
 				if sigPkt, sErr := renderCpsPacket(spec, &b.cpsCounter); sErr == nil && len(sigPkt) > 0 {
+					if nestedLink && len(sigPkt) > 640 {
+						sigPkt = sigPkt[:640]
+					}
 					_ = b.inner.Send([][]byte{sigPkt}, ep)
 					emittedPreBurst = true
 					if sIdx+1 < len(specs) || b.cfg.Jc > 0 {
@@ -625,9 +653,13 @@ func (b *awgBind) Send(bufs [][]byte, ep conn.Endpoint) error {
 					}
 				}
 			}
-			if b.cfg.Jc > 0 {
+			jc := b.cfg.Jc
+			if nestedLink && jc > 2 {
+				jc = 2
+			}
+			if jc > 0 {
 				emittedPreBurst = true
-				for j := 0; j < b.cfg.Jc; j++ {
+				for j := 0; j < jc; j++ {
 					jLen := b.cfg.Jmin
 					if b.cfg.Jmax > b.cfg.Jmin {
 						span := uint64(b.cfg.Jmax-b.cfg.Jmin) + 1
@@ -638,10 +670,13 @@ func (b *awgBind) Send(bufs [][]byte, ep conn.Endpoint) error {
 					if jLen < 1 {
 						jLen = 40
 					}
+					if nestedLink && jLen > 80 {
+						jLen = 80
+					}
 					junk := make([]byte, jLen)
 					_, _ = rand.Read(junk)
 					_ = b.inner.Send([][]byte{junk}, ep)
-					if j+1 < b.cfg.Jc {
+					if j+1 < jc {
 						time.Sleep(2 * time.Millisecond)
 					}
 				}

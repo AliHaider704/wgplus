@@ -40,6 +40,9 @@
         <package android:name="it.octogram.android" />
         <package android:name="com.iMe.android" />
         <package android:name="app.nicegram" />
+        <package android:name="io.github.tehcneko.telespeed" />
+        <package android:name="com.my.televip" />
+        <package android:name="org.lsposed.manager" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="tg" />

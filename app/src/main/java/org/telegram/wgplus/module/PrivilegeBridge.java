@@ -252,6 +252,50 @@ public final class PrivilegeBridge {
         return runLocalProcess(new String[]{"su", "-c", command + " 2>&1"}, timeoutMs);
     }
 
+    /**
+     * Executes a privileged command strictly via the persistent loopback {@code wgplus_daemon}
+     * without ever spawning a new {@code su} child process or triggering Magisk/KernelSU toasts.
+     */
+    public static ShellResult runDaemonOnlyCommand(Context context, String command, int timeoutMs) {
+        if (context == null || command == null || command.isEmpty()) {
+            return null;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return null;
+        }
+        if (!isStandaloneDaemonAlive(context)) {
+            return null;
+        }
+        return runCommandViaDaemon(context, command, timeoutMs);
+    }
+
+    /**
+     * Gracefully shuts down the active {@code wgplus_daemon} via authenticated loopback {@code STOP}
+     * and clears cached endpoint credentials so a fresh daemon can be launched from an updated APK.
+     */
+    public static boolean stopStandaloneDaemon(Context context) {
+        if (context == null) {
+            return false;
+        }
+        boolean stopped = false;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            String resp = sendDaemonCommand(context, "STOP", 1200);
+            stopped = resp != null && resp.startsWith("OK");
+        }
+        cachePrefs(context).edit()
+                .remove(KEY_DAEMON_PORT)
+                .remove(KEY_DAEMON_PID)
+                .remove(KEY_DAEMON_UID)
+                .remove(KEY_DAEMON_TOKEN)
+                .remove(KEY_DAEMON_SEEN_MS)
+                .apply();
+        sLastDaemonAlive = false;
+        sLastDaemonUid = -1;
+        sLastDaemonPingMs = 0L;
+        resetDaemonBootstrapBackoff();
+        return stopped;
+    }
+
     public static boolean applyRootKernelBoost(int pid) {
         if (pid <= 0 || !hasRootAccess()) {
             return false;
@@ -803,8 +847,9 @@ public final class PrivilegeBridge {
                 return -1;
             }
             ShellResult res = null;
-            if (hasRootAccess()) {
-                res = runRootCommand(
+            if (isStandaloneDaemonAlive(appCtx)) {
+                res = runCommandViaDaemon(
+                        appCtx,
                         "/system/bin/env CLASSPATH=" + quotedApk + " /system/bin/app_process /system/bin " + DaemonProcessHelper.class.getName(),
                         4000
                 );
@@ -817,6 +862,15 @@ public final class PrivilegeBridge {
                             4000
                     );
                 }
+            } else if (hasRootAccess()) {
+                if (prefs.getBoolean("tx_imp_probed_" + Build.FINGERPRINT, false)) {
+                    return -1;
+                }
+                prefs.edit().putBoolean("tx_imp_probed_" + Build.FINGERPRINT, true).apply();
+                res = runRootCommand(
+                        "/system/bin/env CLASSPATH=" + quotedApk + " /system/bin/app_process /system/bin " + DaemonProcessHelper.class.getName(),
+                        4000
+                );
             }
             if (res != null) {
                 String out = res.output;

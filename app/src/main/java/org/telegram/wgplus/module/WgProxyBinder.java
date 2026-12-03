@@ -190,6 +190,59 @@ final class WgProxyBinder {
         return null;
     }
 
+    static int getFastCachedProxyPortForHook(Context context) {
+        try {
+            if (NativeBridgeLoader.isLoaded() && Wgbridge.isRunning()) {
+                int p = (int) Wgbridge.getActivePort();
+                if (p > 0) {
+                    return p;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        int hubPort = WireGuardManager.sSharedHub.port;
+        if (hubPort > 0) {
+            return hubPort;
+        }
+        int cachedExt = WireGuardManager.sCachedExternalSharedPort;
+        if (cachedExt > 0) {
+            return cachedExt;
+        }
+        if (context != null && WireGuardManager.isKillSwitchEnabled(context)) {
+            try {
+                if (NativeBridgeLoader.isLoaded()) {
+                    int kp = (int) Wgbridge.getKillSwitchPort();
+                    if (kp > 0) {
+                        return kp;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return 9;
+    }
+
+    static String getFastCachedSocksPassForHook(Context context) {
+        WireGuardManager.SharedHubSnapshot hub = WireGuardManager.sSharedHub;
+        if (!hub.isOwner && hub.port > 0 && hub.pass != null && !hub.pass.isEmpty()) {
+            return hub.pass;
+        }
+        WireGuardManager.SocksCredsSnapshot creds = WireGuardManager.sSocksCreds;
+        if (creds.pass != null && !creds.pass.isEmpty()) {
+            return creds.pass;
+        }
+        if (context != null) {
+            try {
+                String saved = WireGuardManager.getPrefs(context).getString(WireGuardManager.KEY_PERSISTED_SOCKS_PASS, "");
+                if (saved != null) {
+                    return saved;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return "";
+    }
+
     static int getCachedSharedOrFallbackPort(Context context) {
         int hubPort = WireGuardManager.sSharedHub.port;
         if (hubPort > 0) {
@@ -266,6 +319,47 @@ final class WgProxyBinder {
             postBindTelegramProxy(context, telegramClassLoader, true, port, WireGuardManager.isRouteCallsEnabled(context) || WireGuardManager.isKillSwitchEnabled(context), force);
         } else if (WireGuardManager.isKillSwitchEnabled(context)) {
             preArmKillSwitchSync(context, telegramClassLoader);
+        }
+    }
+
+    static void refreshHostTelegramConnections(
+            Context context,
+            ClassLoader telegramClassLoader,
+            String reason
+    ) {
+        if (context == null) {
+            return;
+        }
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        final ClassLoader effCl = telegramClassLoader != null
+                ? telegramClassLoader
+                : WgSpeedConflictScanner.getHostClassLoader();
+        WireGuardManager.sLastBoundEnabled = null;
+        WireGuardManager.sLastBoundPort = -1;
+        WireGuardManager.sLastBoundHsHealthy = null;
+        try {
+            if (NativeBridgeLoader.isLoaded()) {
+                Wgbridge.resetSocksAuthRejectCount();
+                Wgbridge.resetActiveProxyConnections(
+                        reason != null && !reason.trim().isEmpty() ? reason.trim() : "hygiene_refresh"
+                );
+            }
+        } catch (Throwable ignored) {
+        }
+        if (effCl == null) {
+            return;
+        }
+        String pkg = appCtx.getPackageName();
+        if ("org.telegram.wgplus.module".equals(pkg)) {
+            return;
+        }
+        try {
+            reapplyProxyToAccountIfActive(appCtx, effCl, 0, true);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedProxyReflector.nudgeTelegramConnections(effCl, true);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -382,14 +476,44 @@ final class WgProxyBinder {
         if (classLoader == null) {
             return;
         }
-        Runnable task = () -> bindTelegramProxyInternal(context, classLoader, enabled, localPort, routeCalls, force);
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            task.run();
-        } else {
-            Handler h = WireGuardManager.getMainHandler();
-            if (h != null) {
-                h.post(task);
+            String socksUser = enabled ? WgSyncAndCreds.getClientSocksUser(context) : "";
+            String socksPass = enabled ? WgSyncAndCreds.getActiveSocksPass(context) : "";
+            boolean hsHealthy = false;
+            try {
+                if (enabled) {
+                    hsHealthy = (NativeBridgeLoader.isLoaded() && Wgbridge.isRunning())
+                            ? Wgbridge.isHandshakeHealthy()
+                            : WireGuardManager.sSharedHub.hsHealthy;
+                }
+            } catch (Throwable ignored) {
             }
+            bindTelegramProxyInternal(context, classLoader, enabled, localPort, routeCalls, force, socksUser, socksPass, hsHealthy);
+            return;
+        }
+        final String socksUser = enabled ? WgSyncAndCreds.getClientSocksUser(context) : "";
+        final String socksPass = enabled ? WgSyncAndCreds.getActiveSocksPass(context) : "";
+        final boolean hsHealthy = enabled && WgSharedHubAndVoip.isHandshakeHealthyNow(context, null);
+        XposedProxyReflector.refreshDiskAccountSlots(context);
+        syncTelegramMainConfigForCalls(context, enabled, localPort, routeCalls);
+
+        Boolean prevEnabled = WireGuardManager.sLastBoundEnabled;
+        int prevPort = WireGuardManager.sLastBoundPort;
+        boolean prevRoute = WireGuardManager.sLastBoundRouteCalls;
+        boolean endpointOrAuthChanged = prevEnabled == null
+                || prevEnabled != enabled
+                || prevPort != localPort
+                || prevRoute != routeCalls
+                || !socksUser.equals(WireGuardManager.sLastBoundUser)
+                || !socksPass.equals(WireGuardManager.sLastBoundPass);
+        boolean badgeOnlyChanged = !endpointOrAuthChanged
+                && !Boolean.valueOf(hsHealthy).equals(WireGuardManager.sLastBoundHsHealthy);
+        if (!endpointOrAuthChanged && !badgeOnlyChanged && !force) {
+            return;
+        }
+        Handler h = WireGuardManager.getMainHandler();
+        if (h != null) {
+            h.post(() -> bindTelegramProxyInternal(context, classLoader, enabled, localPort, routeCalls, force, socksUser, socksPass, hsHealthy));
         }
     }
 
@@ -399,13 +523,12 @@ final class WgProxyBinder {
             boolean enabled,
             int localPort,
             boolean routeCalls,
-            boolean force
+            boolean force,
+            String socksUser,
+            String socksPass,
+            boolean hsHealthy
     ) {
         try {
-            String socksUser = enabled ? WgSyncAndCreds.getClientSocksUser(context) : "";
-            String socksPass = enabled ? WgSyncAndCreds.getActiveSocksPass(context) : "";
-            boolean hsHealthy = enabled && WgSharedHubAndVoip.isHandshakeHealthyNow(context, null);
-
             Boolean prevEnabled = WireGuardManager.sLastBoundEnabled;
             int prevPort = WireGuardManager.sLastBoundPort;
             boolean prevRoute = WireGuardManager.sLastBoundRouteCalls;
@@ -418,7 +541,9 @@ final class WgProxyBinder {
             boolean badgeOnlyChanged = !endpointOrAuthChanged
                     && !Boolean.valueOf(hsHealthy).equals(WireGuardManager.sLastBoundHsHealthy);
 
-            syncTelegramMainConfigForCalls(context, enabled, localPort, routeCalls);
+            if (Looper.myLooper() == Looper.getMainLooper() && endpointOrAuthChanged) {
+                syncTelegramMainConfigForCalls(context, enabled, localPort, routeCalls);
+            }
             if (!endpointOrAuthChanged && !badgeOnlyChanged && !force) {
                 return;
             }
@@ -452,6 +577,37 @@ final class WgProxyBinder {
         }
     }
 
+    private static void writeMainConfigProxyIfChanged(
+            SharedPreferences sp,
+            boolean enabled,
+            boolean routeCalls,
+            int localPort,
+            String activeU,
+            String activeP
+    ) {
+        if (sp == null) {
+            return;
+        }
+        if (sp.getBoolean("proxy_enabled", false) == enabled
+                && sp.getBoolean("proxy_enabled_calls", false) == routeCalls
+                && "127.0.0.1".equals(sp.getString("proxy_ip", ""))
+                && sp.getInt("proxy_port", 0) == localPort
+                && activeU.equals(sp.getString("proxy_user", ""))
+                && activeP.equals(sp.getString("proxy_pass", ""))
+                && "".equals(sp.getString("proxy_secret", ""))) {
+            return;
+        }
+        sp.edit()
+                .putBoolean("proxy_enabled", enabled)
+                .putBoolean("proxy_enabled_calls", routeCalls)
+                .putString("proxy_ip", "127.0.0.1")
+                .putInt("proxy_port", localPort)
+                .putString("proxy_user", activeU)
+                .putString("proxy_pass", activeP)
+                .putString("proxy_secret", "")
+                .apply();
+    }
+
     static void syncTelegramMainConfigForCalls(
             Context context,
             boolean enabled,
@@ -463,6 +619,9 @@ final class WgProxyBinder {
         }
         try {
             Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                XposedProxyReflector.refreshDiskAccountSlots(appCtx);
+            }
             SharedPreferences mc = appCtx.getSharedPreferences(WireGuardManager.TG_MAINCONFIG, Context.MODE_PRIVATE);
             SharedPreferences wgPrefs = WireGuardManager.getPrefs(appCtx);
 
@@ -484,28 +643,19 @@ final class WgProxyBinder {
                 }
                 String activeU = WgSyncAndCreds.getClientSocksUser(appCtx);
                 String activeP = WgSyncAndCreds.getActiveSocksPass(appCtx);
-                mc.edit()
-                        .putBoolean("proxy_enabled", true)
-                        .putBoolean("proxy_enabled_calls", routeCalls)
-                        .putString("proxy_ip", "127.0.0.1")
-                        .putInt("proxy_port", localPort)
-                        .putString("proxy_user", activeU)
-                        .putString("proxy_pass", activeP)
-                        .putString("proxy_secret", "")
-                        .apply();
+                writeMainConfigProxyIfChanged(mc, true, routeCalls, localPort, activeU, activeP);
                 for (int acc = 1; acc < 16; acc++) {
                     String mcName = WireGuardManager.TG_MAINCONFIG + acc;
                     File mcFile = new File(new File(appCtx.getApplicationInfo().dataDir, "shared_prefs"), mcName + ".xml");
                     if (mcFile.exists()) {
-                        appCtx.getSharedPreferences(mcName, Context.MODE_PRIVATE).edit()
-                                .putBoolean("proxy_enabled", true)
-                                .putBoolean("proxy_enabled_calls", routeCalls)
-                                .putString("proxy_ip", "127.0.0.1")
-                                .putInt("proxy_port", localPort)
-                                .putString("proxy_user", activeU)
-                                .putString("proxy_pass", activeP)
-                                .putString("proxy_secret", "")
-                                .apply();
+                        writeMainConfigProxyIfChanged(
+                                appCtx.getSharedPreferences(mcName, Context.MODE_PRIVATE),
+                                true,
+                                routeCalls,
+                                localPort,
+                                activeU,
+                                activeP
+                        );
                     }
                 }
             } else {
@@ -601,36 +751,53 @@ final class WgProxyBinder {
         StringBuilder sb = new StringBuilder();
         try {
             Class<?> userConfigClass = XposedHelpers.findClassIfExists("org.telegram.messenger.UserConfig", cl);
+            Object[] cmInstances = XposedProxyReflector.getConnectionsManagerInstances(cl);
             int maxAcc = XposedProxyReflector.resolveMaxAccountCount(cl);
             int activeCount = 0;
             for (int acc = 0; acc < maxAcc; acc++) {
                 if (!XposedProxyReflector.isAccountActivated(userConfigClass, acc)) {
                     continue;
                 }
+                Object inst = null;
+                if (cmInstances != null) {
+                    if (acc < cmInstances.length) {
+                        inst = cmInstances[acc];
+                    }
+                    if (inst == null) {
+                        continue;
+                    }
+                } else if (acc == 0) {
+                    try {
+                        inst = XposedHelpers.callStaticMethod(
+                                connectionsManagerClass,
+                                "getInstance",
+                                new Class<?>[]{int.class},
+                                acc
+                        );
+                    } catch (Throwable ignored) {
+                    }
+                    if (inst == null) {
+                        continue;
+                    }
+                } else {
+                    continue;
+                }
                 activeCount++;
                 String stLabel = "?";
                 try {
-                    Object inst = XposedHelpers.callStaticMethod(
-                            connectionsManagerClass,
-                            "getInstance",
-                            new Class<?>[]{int.class},
-                            acc
-                    );
-                    if (inst != null) {
-                        int st = (Integer) XposedHelpers.callMethod(inst, "getConnectionState");
-                        if (st == 1) {
-                            stLabel = "Connecting(1)";
-                        } else if (st == 2) {
-                            stLabel = "Updating(2)";
-                        } else if (st == 3) {
-                            stLabel = "Connected(3)";
-                        } else if (st == 4) {
-                            stLabel = "WaitNet(4)";
-                        } else if (st == 5) {
-                            stLabel = "ConnProxy(5)";
-                        } else {
-                            stLabel = String.valueOf(st);
-                        }
+                    int st = (Integer) XposedHelpers.callMethod(inst, "getConnectionState");
+                    if (st == 1) {
+                        stLabel = "Connecting(1)";
+                    } else if (st == 2) {
+                        stLabel = "Updating(2)";
+                    } else if (st == 3) {
+                        stLabel = "Connected(3)";
+                    } else if (st == 4) {
+                        stLabel = "WaitNet(4)";
+                    } else if (st == 5) {
+                        stLabel = "ConnProxy(5)";
+                    } else {
+                        stLabel = String.valueOf(st);
                     }
                 } catch (Throwable ignored) {
                 }

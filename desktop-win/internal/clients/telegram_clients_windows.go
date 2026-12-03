@@ -470,6 +470,15 @@ func OpenTgURI(uri string) error {
 	return shellExecuteOpen(uri)
 }
 
+// OpenWebURL opens an https://t.me/ URL via ShellExecuteW as a fallback when no tg:// handler is available.
+func OpenWebURL(rawURL string) error {
+	trimmed := strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "https://t.me/") {
+		return errors.New("only https://t.me/ URLs are allowed")
+	}
+	return shellExecuteOpen(trimmed)
+}
+
 // ApplyProxyToClient dispatches tg://socks directly to the targeted Telegram/AyuGram/64Gram/Forkgram executable
 // (bypassing broken Windows Registry protocol handlers on Portable instances), or via ShellExecuteW for MSIX Unigram.
 func ApplyProxyToClient(entry config.TelegramClientEntry, tgURI string) (ApplyResult, error) {

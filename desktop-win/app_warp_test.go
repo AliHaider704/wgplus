@@ -208,3 +208,45 @@ func TestSaveProfilePreservesWarpMetadataAndRepairsCorruptedState(t *testing.T) 
 		t.Fatalf("expected SaveProfile to preserve WARP Reserved bytes, got %q", saved.AwgParams)
 	}
 }
+
+func TestBuildEffectiveAwgParamsInjectsSmartCloudflareSettings(t *testing.T) {
+	prof := config.ServerProfile{
+		ID:            "cf-1",
+		IsWarp:        true,
+		AwgParams:     "Jc=4;I1=<b 0xc70000000108>",
+		MasqueKey:     "MASQUE_KEY",
+		MasquePeerPub: "MASQUE_PUB",
+		MasqueIP:      "172.16.0.2/32",
+	}
+	settings := config.DefaultSettings()
+	out := buildEffectiveAwgParams(prof, settings)
+	for _, want := range []string{"Jc=4", "Transport=auto", "Striping=auto", "MasqueKey=MASQUE_KEY", "MasquePeerPub=MASQUE_PUB", "MasqueIP=172.16.0.2/32"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in effective awg params, got %q", want, out)
+		}
+	}
+
+	settings.CloudflareTransport = "warp"
+	settings.CloudflareStriping = "single"
+	outWarpSingle := buildEffectiveAwgParams(prof, settings)
+	if !strings.Contains(outWarpSingle, "Transport=warp") || !strings.Contains(outWarpSingle, "Striping=single") {
+		t.Fatalf("expected Transport=warp & Striping=single override, got %q", outWarpSingle)
+	}
+
+	plain := config.ServerProfile{ID: "std-1", IsWarp: false, AwgParams: "Jc=3"}
+	if got := buildEffectiveAwgParams(plain, config.DefaultSettings()); got != "Jc=3" {
+		t.Fatalf("expected non-WARP auto params untouched, got %q", got)
+	}
+	nonAuto := config.DefaultSettings()
+	nonAuto.CloudflareTransport = "masque"
+	nonAuto.CloudflareStriping = "single"
+	if got := buildEffectiveAwgParams(plain, nonAuto); got != "Jc=3" {
+		t.Fatalf("expected non-Cloudflare profile isolated from Cloudflare overrides, got %q", got)
+	}
+
+	legacyReserved := config.ServerProfile{ID: "cf-leg", IsWarp: false, AwgParams: "Jc=4;Reserved=12,34,56"}
+	settings.CloudflareTransport = "masque"
+	if got := buildEffectiveAwgParams(legacyReserved, settings); !strings.Contains(got, "Transport=masque") {
+		t.Fatalf("expected legacy Reserved profile to receive Transport=masque, got %q", got)
+	}
+}

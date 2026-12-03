@@ -15,6 +15,9 @@ type ServerProfile struct {
 	AwgParams     string `json:"awgParams"`
 	UseDoH        bool   `json:"useDoH"`
 	IsWarp        bool   `json:"isWarp"`
+	MasqueKey     string `json:"masqueKey,omitempty"`
+	MasquePeerPub string `json:"masquePeerPub,omitempty"`
+	MasqueIP      string `json:"masqueIp,omitempty"`
 	LastPingMs    int    `json:"lastPingMs"`
 }
 
@@ -65,6 +68,8 @@ type AppSettings struct {
 	TelemetryConsentDecided  bool   `json:"telemetryConsentDecided"`
 	TelemetryOptIn           bool   `json:"telemetryOptIn"`
 	ChannelInvitedV4         bool   `json:"channelInvitedV4,omitempty"`
+	CloudflareTransport      string `json:"cloudflareTransport,omitempty"`
+	CloudflareStriping       string `json:"cloudflareStriping,omitempty"`
 }
 
 // PersistedState is the root JSON state persisted to disk (secrets DPAPI-encrypted).
@@ -93,5 +98,7 @@ func DefaultSettings() AppSettings {
 		StartWithWindows:      true,
 		AutoConnectOnLaunch:   true,
 		AutoConnectOnTelegram: true,
+		CloudflareTransport:   "auto",
+		CloudflareStriping:    "auto",
 	}
 }

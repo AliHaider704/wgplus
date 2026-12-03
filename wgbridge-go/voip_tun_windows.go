@@ -41,7 +41,10 @@ const (
 	winErrObjExists      = windows.Errno(5010)
 )
 
-var voipTunLocalIPv4 = [4]byte{10, 254, 254, 2}
+var (
+	voipTunLocalIPv4   = [4]byte{10, 254, 254, 2}
+	voipTunGatewayIPv4 = [4]byte{10, 254, 254, 1}
+)
 
 var telegramVoipCIDRStrings = []string{
 	"91.108.4.0/22",
@@ -259,6 +262,7 @@ var voipTunPktPool = sync.Pool{
 
 type winVoipTunSession struct {
 	tunDev    tun.Device
+	luid      uint64
 	dialer    udpDialer
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -268,12 +272,50 @@ type winVoipTunSession struct {
 	closeOnce sync.Once
 	ipID      atomic.Uint32
 
-	tcpStack  *stack.Stack
-	tcpEp     *channel.Endpoint
-	tcpNotify *channel.NotificationHandle
+	tcpStack    *stack.Stack
+	tcpEp       *channel.Endpoint
+	tcpNotify   *channel.NotificationHandle
+	tcpNotifyMu sync.Mutex
 
 	natMu sync.RWMutex
 	nat   map[voipTunNatKey]*voipTunNatEntry
+}
+
+func clampVoipTunMTU(mtu int) int {
+	if mtu < nestedMinMTU {
+		return nestedMinMTU
+	}
+	if mtu > voipTunMTU {
+		return voipTunMTU
+	}
+	return mtu
+}
+
+// syncVoipTunMTU updates the live Wintun interface and TCP forwarder endpoint MTU.
+func syncVoipTunMTU(mtu int) {
+	clamped := clampVoipTunMTU(mtu)
+	voipTunMu.Lock()
+	sess := activeVoipTun
+	voipTunMu.Unlock()
+	if sess == nil || sess.closed.Load() {
+		return
+	}
+	if sess.tcpEp != nil {
+		sess.tcpEp.SetMTU(uint32(clamped))
+	}
+	if sess.luid != 0 {
+		var ifRow winMibIPInterfaceRow
+		procInitIpInterfaceEntry.Call(uintptr(unsafe.Pointer(&ifRow)))
+		ifRow.Family = windows.AF_INET
+		ifRow.InterfaceLUID = sess.luid
+		if r0, _, _ := procGetIpInterfaceEntry.Call(uintptr(unsafe.Pointer(&ifRow))); r0 == 0 {
+			if ifRow.SitePrefixLength > 32 {
+				ifRow.SitePrefixLength = 0
+			}
+			ifRow.NLMTU = uint32(clamped)
+			_, _, _ = procSetIpInterfaceEntry.Call(uintptr(unsafe.Pointer(&ifRow)))
+		}
+	}
 }
 
 var (
@@ -330,8 +372,12 @@ func StartWindowsVoipTun(dllDir string) error {
 
 	epIP := parseEndpointIPAddr(rawEp)
 	routes := filterTelegramCidrsForEndpoint(epIP)
+	initMtu := voipTunMTU
+	if cur := GetActiveMTU(); cur > 0 && cur < initMtu {
+		initMtu = clampVoipTunMTU(cur)
+	}
 
-	if err := configureVoipTunInterface(luid, routes); err != nil {
+	if err := configureVoipTunInterface(luid, routes, initMtu); err != nil {
 		recordVoipTunStartError("CFG_ERR", err)
 		_ = tunDev.Close()
 		return err
@@ -340,6 +386,7 @@ func StartWindowsVoipTun(dllDir string) error {
 	tunCtx, tunCancel := context.WithCancel(parentCtx)
 	sess := &winVoipTunSession{
 		tunDev:  tunDev,
+		luid:    luid,
 		dialer:  dialer,
 		ctx:     tunCtx,
 		cancel:  tunCancel,
@@ -347,7 +394,7 @@ func StartWindowsVoipTun(dllDir string) error {
 		statEnt: trackClientConnStart(voipTunClientLabel),
 		nat:     make(map[voipTunNatKey]*voipTunNatEntry),
 	}
-	sess.initTcpForwarder()
+	sess.initTcpForwarder(initMtu)
 
 	voipTunMu.Lock()
 	activeVoipTun = sess
@@ -435,8 +482,9 @@ func filterTelegramCidrsForEndpoint(endpointIP netip.Addr) []netip.Prefix {
 	return out
 }
 
-func configureVoipTunInterface(luid uint64, routes []netip.Prefix) error {
+func configureVoipTunInterface(luid uint64, routes []netip.Prefix, mtu int) error {
 	flushVoipTunIPv4(luid)
+	clampedMtu := clampVoipTunMTU(mtu)
 
 	// Set interface MTU and low metric so scoped Telegram routes are preferred cleanly.
 	var ifRow winMibIPInterfaceRow
@@ -449,7 +497,7 @@ func configureVoipTunInterface(luid uint64, routes []netip.Prefix) error {
 		}
 		ifRow.UseAutomaticMetric = false
 		ifRow.Metric = voipTunRouteMetric
-		ifRow.NLMTU = voipTunMTU
+		ifRow.NLMTU = uint32(clampedMtu)
 		_, _, _ = procSetIpInterfaceEntry.Call(uintptr(unsafe.Pointer(&ifRow)))
 	}
 
@@ -527,7 +575,8 @@ func (s *winVoipTunSession) getLiveDialer() (context.Context, udpDialer, int64) 
 	return s.ctx, s.dialer, recoveryEpoch.Load()
 }
 
-func (s *winVoipTunSession) initTcpForwarder() {
+func (s *winVoipTunSession) initTcpForwarder(mtu int) {
+	clampedMtu := clampVoipTunMTU(mtu)
 	opts := stack.Options{
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, icmp.NewProtocol4},
@@ -537,20 +586,31 @@ func (s *winVoipTunSession) initTcpForwarder() {
 	_ = st.SetTransportProtocolOption(tcp.ProtocolNumber, &sackOpt)
 	noDelayOpt := tcpip.TCPDelayEnabled(false)
 	_ = st.SetTransportProtocolOption(tcp.ProtocolNumber, &noDelayOpt)
+	rackOpt := tcpip.TCPRACKLossDetection
+	_ = st.SetTransportProtocolOption(tcp.ProtocolNumber, &rackOpt)
 	ccOpt := tcpip.CongestionControlOption("reno")
 	_ = st.SetTransportProtocolOption(tcp.ProtocolNumber, &ccOpt)
 	modOpt := tcpip.TCPModerateReceiveBufferOption(true)
 	_ = st.SetTransportProtocolOption(tcp.ProtocolNumber, &modOpt)
+	txBufOpt := tcpip.TCPSendBufferSizeRangeOption{Min: 4096, Default: 262144, Max: 4194304}
+	_ = st.SetTransportProtocolOption(tcp.ProtocolNumber, &txBufOpt)
+	rxBufOpt := tcpip.TCPReceiveBufferSizeRangeOption{Min: 4096, Default: 524288, Max: 8388608}
+	_ = st.SetTransportProtocolOption(tcp.ProtocolNumber, &rxBufOpt)
 
-	ep := channel.New(2048, uint32(voipTunMTU), "")
+	ep := channel.New(4096, uint32(clampedMtu), "")
 	if tcpipErr := st.CreateNIC(1, ep); tcpipErr != nil {
 		ep.Close()
 		st.Close()
 		return
 	}
+	// Register the gateway address (10.254.254.1/30) rather than Windows's local IP (10.254.254.2)
+	// so TCP replies to 10.254.254.2 always egress via Wintun instead of self-looping inside gVisor.
 	protoAddr := tcpip.ProtocolAddress{
-		Protocol:          ipv4.ProtocolNumber,
-		AddressWithPrefix: tcpip.AddrFrom4(voipTunLocalIPv4).WithPrefix(),
+		Protocol: ipv4.ProtocolNumber,
+		AddressWithPrefix: tcpip.AddressWithPrefix{
+			Address:   tcpip.AddrFrom4(voipTunGatewayIPv4),
+			PrefixLen: 30,
+		},
 	}
 	_ = st.AddProtocolAddress(1, protoAddr, stack.AddressProperties{})
 	st.AddRoute(tcpip.Route{Destination: header.IPv4EmptySubnet, NIC: 1})
@@ -561,7 +621,7 @@ func (s *winVoipTunSession) initTcpForwarder() {
 	s.tcpStack = st
 	s.tcpNotify = ep.AddNotify(s)
 
-	fwd := tcp.NewForwarder(st, 256*1024, 256, func(r *tcp.ForwarderRequest) {
+	fwd := tcp.NewForwarder(st, 0, 256, func(r *tcp.ForwarderRequest) {
 		id := r.ID()
 		if s.closed.Load() {
 			r.Complete(true)
@@ -573,10 +633,25 @@ func (s *winVoipTunSession) initTcpForwarder() {
 				req.Complete(true)
 				return
 			}
+			selectedDialer, releaseStripe := selectTcpDialerForSocks(liveDialer)
+			if releaseStripe != nil {
+				defer releaseStripe()
+			}
 			dstAddr := net.JoinHostPort(connID.LocalAddress.String(), strconv.Itoa(int(connID.LocalPort)))
-			dialCtx, cancel := context.WithTimeout(liveCtx, 10*time.Second)
-			remote, dErr := liveDialer.DialContext(dialCtx, "tcp4", dstAddr)
+			usingAux := selectedDialer != liveDialer
+			dialTimeout := 10 * time.Second
+			if usingAux {
+				dialTimeout = 3500 * time.Millisecond
+			}
+			dialCtx, cancel := context.WithTimeout(liveCtx, dialTimeout)
+			remote, dErr := selectedDialer.DialContext(dialCtx, "tcp4", dstAddr)
 			cancel()
+			if dErr != nil && usingAux && liveCtx.Err() == nil {
+				markStripedDialerFailed(selectedDialer)
+				fbCtx, fbCancel := context.WithTimeout(liveCtx, 10*time.Second)
+				remote, dErr = liveDialer.DialContext(fbCtx, "tcp4", dstAddr)
+				fbCancel()
+			}
 			if dErr != nil {
 				req.Complete(true)
 				return
@@ -607,6 +682,8 @@ func (s *winVoipTunSession) WriteNotify() {
 	if s.tcpEp == nil || s.closed.Load() {
 		return
 	}
+	s.tcpNotifyMu.Lock()
+	defer s.tcpNotifyMu.Unlock()
 	for {
 		pkt := s.tcpEp.Read()
 		if pkt == nil {

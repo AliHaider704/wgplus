@@ -1710,6 +1710,24 @@ func TestLiveInTunnelAutoMtuCalibrationAndActiveProbeSafety(t *testing.T) {
 	if stepped := StepDownActiveTunnelMTU(1280, "test_stall"); stepped != 1280 || GetActiveMTU() != 1280 {
 		t.Fatalf("expected StepDownActiveTunnelMTU -> 1280, got stepped=%d active=%d", stepped, GetActiveMTU())
 	}
+	if stepped := StepDownActiveTunnelMTU(nextStallStepDownMTU(1280), "test_stall_1240"); stepped != 1240 {
+		t.Fatalf("expected StepDownActiveTunnelMTU -> 1240, got stepped=%d", stepped)
+	}
+}
+
+func TestNextStallStepDownMTUProgression(t *testing.T) {
+	cases := [][2]int{
+		{1420, 1280},
+		{1280, 1240},
+		{1240, 1200},
+		{1200, 1200},
+		{1120, 1200},
+	}
+	for _, tc := range cases {
+		if got := nextStallStepDownMTU(tc[0]); got != tc[1] {
+			t.Fatalf("nextStallStepDownMTU(%d) = %d, want %d", tc[0], got, tc[1])
+		}
+	}
 }
 
 

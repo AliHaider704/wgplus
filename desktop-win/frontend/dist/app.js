@@ -150,6 +150,17 @@ function applyStaticLabels() {
   el("lbl-protection-title").textContent = tr.protectionTitle;
   el("lbl-protection-desc").textContent = tr.protectionDesc;
   el("lbl-advanced-settings-summary").textContent = tr.advancedSettingsSummary;
+  el("lbl-cf-transport").textContent = tr.cfTransportLbl;
+  el("desc-cf-transport").textContent = tr.cfTransportDesc;
+  const cfTOpts = el("set-cf-transport").options;
+  cfTOpts[0].textContent = tr.cfTransAuto;
+  cfTOpts[1].textContent = tr.cfTransMasque;
+  cfTOpts[2].textContent = tr.cfTransWarp;
+  el("lbl-cf-striping").textContent = tr.cfStripingLbl;
+  el("desc-cf-striping").textContent = tr.cfStripingDesc;
+  const cfSOpts = el("set-cf-striping").options;
+  cfSOpts[0].textContent = tr.cfStripeAuto;
+  cfSOpts[1].textContent = tr.cfStripeSingle;
   el("lbl-killswitch").textContent = tr.killSwitchLbl;
   el("desc-killswitch").textContent = tr.killSwitchDesc;
   el("lbl-guard-mode").textContent = tr.guardModeLbl;
@@ -372,6 +383,14 @@ function renderStatusAndTelemetry() {
     const showChannelGate = !!(state.connected && state.settings && !state.settings.channelInvitedV4);
     chModal.classList.toggle("hidden", !showChannelGate);
   }
+  maybeShowTelemetryConsent();
+}
+
+function maybeInviteToOfficialChannel() {
+  const chModal = el("modal-channel");
+  if (!chModal || !state) return;
+  const showChannelGate = !!(state.connected && state.settings && !state.settings.channelInvitedV4);
+  chModal.classList.toggle("hidden", !showChannelGate);
   maybeShowTelemetryConsent();
 }
 
@@ -605,6 +624,8 @@ function renderSettingsAndLogs() {
   const tr = t();
   const s = state.settings;
   el("set-killswitch").checked = !!s.killSwitch;
+  el("set-cf-transport").value = s.cloudflareTransport || "auto";
+  el("set-cf-striping").value = s.cloudflareStriping || "auto";
   el("set-guard-mode").value = s.processGuardMode || "strict";
   el("set-socks-auth").checked = !!s.socksAuthEnabled;
   el("desc-socks-auth").textContent = tr.socksAuthDesc(s.socksAuthEnabled ? s.socksUser : "");
@@ -1185,6 +1206,12 @@ function wireEvents() {
   el("set-killswitch").addEventListener("change", () =>
     persistCurrentSettings((s) => { s.killSwitch = el("set-killswitch").checked; })
   );
+  el("set-cf-transport").addEventListener("change", () =>
+    persistCurrentSettings((s) => { s.cloudflareTransport = el("set-cf-transport").value; })
+  );
+  el("set-cf-striping").addEventListener("change", () =>
+    persistCurrentSettings((s) => { s.cloudflareStriping = el("set-cf-striping").value; })
+  );
   el("set-guard-mode").addEventListener("change", () =>
     persistCurrentSettings((s) => { s.processGuardMode = el("set-guard-mode").value; })
   );
@@ -1276,6 +1303,9 @@ function wireEvents() {
         awgParams: el("ed-awg-raw").value.trim(),
         useDoH: el("ed-use-doh").checked,
         isWarp: !!editingProfileSnapshot?.isWarp,
+        masqueKey: editingProfileSnapshot?.masqueKey || "",
+        masquePeerPub: editingProfileSnapshot?.masquePeerPub || "",
+        masqueIp: editingProfileSnapshot?.masqueIp || "",
         lastPingMs: editingProfileSnapshot?.lastPingMs || 0,
       });
       closeAllModals();
@@ -1304,6 +1334,9 @@ function wireEvents() {
         awgParams: el("ed-awg-raw").value.trim(),
         useDoH: el("ed-use-doh").checked,
         isWarp: !!editingProfileSnapshot?.isWarp,
+        masqueKey: editingProfileSnapshot?.masqueKey || "",
+        masquePeerPub: editingProfileSnapshot?.masquePeerPub || "",
+        masqueIp: editingProfileSnapshot?.masqueIp || "",
         lastPingMs: editingProfileSnapshot?.lastPingMs || 0,
       });
       el("ed-mtu").value = best;

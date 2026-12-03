@@ -1124,6 +1124,34 @@ final class WgSharedHubAndVoip {
         }
     }
 
+    static void yieldAnyExistingSharedOwner(Context context) {
+        if (context == null || Looper.myLooper() == Looper.getMainLooper()) {
+            return;
+        }
+        try {
+            Bundle out = context.getContentResolver().call(
+                    WireGuardManager.STATUS_PROVIDER_URI,
+                    KeepaliveStatusProvider.METHOD_QUERY_SHARED_TUNNEL,
+                    null,
+                    null
+            );
+            int port = out != null ? out.getInt("port", -1) : -1;
+            String owner = out != null ? out.getString("owner", "") : "";
+            String sharedPass = out != null ? out.getString("socksPass", "") : "";
+            String myPkg = context.getPackageName();
+            if (port > 0 && myPkg != null && !myPkg.equals(owner)) {
+                requestSharedOwnerYield(context, port, sharedPass);
+                WireGuardManager.clearSharedHubState();
+                WireGuardManager.sCachedExternalSharedPort = -1;
+                try {
+                    Thread.sleep(150L);
+                } catch (InterruptedException ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     static boolean ensureSharedHubResponsiveOrTakeOver(
             Context appCtx,
             String moduleApkPath,
@@ -1285,7 +1313,7 @@ final class WgSharedHubAndVoip {
         }
         if (!WireGuardManager.sSharedHub.isOwner && context != null && queryAnyLiveSharedTunnelPort(context) > 0) {
             WireGuardManager.SharedHubSnapshot hub = WireGuardManager.sSharedHub;
-            return hub.hsHealthy && hub.lastHsSec > 0L;
+            return hub.hsHealthy;
         }
         return false;
     }
@@ -1445,6 +1473,12 @@ final class WgSharedHubAndVoip {
         }
         long nowSec = System.currentTimeMillis() / 1000L;
         WireGuardManager.SharedHubSnapshot prevHub = WireGuardManager.sSharedHub;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            if (prevHub.lastHsSec > 0L) {
+                return prevHub.lastHsSec;
+            }
+            return prevHub.hsHealthy ? nowSec : 0L;
+        }
         if (prevHub.lastHsSec <= 0L
                 || Math.max(0L, nowSec - prevHub.lastHsSec) >= WireGuardManager.PROACTIVE_HANDSHAKE_NUDGE_AGE_SEC
                 || (SystemClock.elapsedRealtime() - WireGuardManager.sLastSharedHubCheckMs) >= 2000L) {

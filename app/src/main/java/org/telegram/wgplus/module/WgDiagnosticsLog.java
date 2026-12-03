@@ -36,8 +36,8 @@ import wgbridge.Wgbridge;
  */
 public final class WgDiagnosticsLog {
 
-    private static final int MAX_EVENTS = 160;
-    private static final int MAX_EXCEPTIONS = 20;
+    private static final int MAX_EVENTS = 300;
+    private static final int MAX_EXCEPTIONS = 50;
     private static final String KEY_LAST_UNCAUGHT_CRASH = "wg_last_uncaught_crash";
     private static final long PROCESS_START_ELAPSED_MS = safeElapsedRealtime();
 
@@ -311,6 +311,10 @@ public final class WgDiagnosticsLog {
         }
     }
 
+    public static String buildFullDiagnosticReport(Context context, String moduleApkPath) {
+        return buildMarkdownReport(context, moduleApkPath);
+    }
+
     public static String buildMarkdownReport(Context context, String moduleApkPath) {
         StringBuilder sb = new StringBuilder();
         sb.append("### WireGuard Plus Diagnostics (Android)\n");
@@ -383,6 +387,7 @@ public final class WgDiagnosticsLog {
                     .append("` (").append(describeAwgShape(cfg)).append(")")
                     .append(", warp=`").append(cfg.isWarp)
                     .append("`, ep=").append(describeEndpointShape(cfg.endpoint)).append("\n");
+            WgDiagRichSections.appendProfileAndBoosterSections(sb, context, cfg, inModule);
             sb.append("- **Manager State**: `").append(WireGuardManager.getDiagnosticsInternalStateSummary(context)).append("`\n");
 
             Bundle sharedInfo = WireGuardManager.fetchSharedHubInfoBundle(context);
@@ -753,6 +758,7 @@ public final class WgDiagnosticsLog {
                     sb.append("- **Mux Clients**: `").append(clients.toString()).append("`\n");
                 }
             }
+            WgDiagRichSections.appendRichGoBundleSections(sb, root);
             JSONObject udp = root.optJSONObject("udpTelemetry");
             if (udp != null) {
                 sb.append("\n#### UDP & Watchdog Telemetry\n```json\n").append(udp.toString()).append("\n```\n");

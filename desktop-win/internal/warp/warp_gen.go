@@ -22,6 +22,34 @@ type warpBridgePayload struct {
 	AwgParams     string `json:"awgParams"`
 	UseDoH        bool   `json:"useDoH"`
 	IsWarp        bool   `json:"isWarp"`
+	MasqueKey     string `json:"masqueKey,omitempty"`
+	MasquePeerPub string `json:"masquePeerPub,omitempty"`
+	MasqueIP      string `json:"masqueIp,omitempty"`
+}
+
+func stripMasqueTokensFromAwg(raw string) string {
+	var kept []string
+	for _, chunk := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ';' || r == '\n' || r == '\r'
+	}) {
+		tok := strings.TrimSpace(chunk)
+		if tok == "" {
+			continue
+		}
+		eq := strings.IndexByte(tok, '=')
+		if eq <= 0 {
+			kept = append(kept, tok)
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(tok[:eq]))
+		switch key {
+		case "masquekey", "masquepeerpub", "masqueip", "transport", "striping":
+			continue
+		default:
+			kept = append(kept, tok)
+		}
+	}
+	return strings.Join(kept, ";")
 }
 
 // ServerProfileFromWarpJSON converts a wgbridge.GenerateWarpConfigJSON payload into a desktop ServerProfile.
@@ -45,9 +73,12 @@ func ServerProfileFromWarpJSON(rawJSON string) (config.ServerProfile, error) {
 		Endpoint:      parsed.Endpoint,
 		KeepAlive:     parsed.KeepAlive,
 		MTU:           parsed.MTU,
-		AwgParams:     parsed.AwgParams,
+		AwgParams:     stripMasqueTokensFromAwg(parsed.AwgParams),
 		UseDoH:        parsed.UseDoH,
 		IsWarp:        true,
+		MasqueKey:     strings.TrimSpace(parsed.MasqueKey),
+		MasquePeerPub: strings.TrimSpace(parsed.MasquePeerPub),
+		MasqueIP:      strings.TrimSpace(parsed.MasqueIP),
 	}, nil
 }
 

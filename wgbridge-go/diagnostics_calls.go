@@ -37,6 +37,17 @@ type routeAndCallsReport struct {
 	Error       string          `json:"error,omitempty"`
 }
 
+var (
+	lastVerifyMu       sync.Mutex
+	lastVerifySnapshot *routeAndCallsReport
+)
+
+func getLastVerifySnapshot() *routeAndCallsReport {
+	lastVerifyMu.Lock()
+	defer lastVerifyMu.Unlock()
+	return lastVerifySnapshot
+}
+
 type verifyTargets struct {
 	traceDialAddr   string
 	traceServerName string
@@ -176,8 +187,12 @@ func VerifyRouteAndCallsJSON(socksPort int, username, password string) string {
 }
 
 func probeExitTrace(socksPort int, username, password, dialAddr, serverName string, useTLS bool) (exitIP, country string, rttMs int64, errStr string) {
+	return probeExitTraceWithTimeout(socksPort, username, password, dialAddr, serverName, useTLS, 2800*time.Millisecond)
+}
+
+func probeExitTraceWithTimeout(socksPort int, username, password, dialAddr, serverName string, useTLS bool, timeout time.Duration) (exitIP, country string, rttMs int64, errStr string) {
 	start := time.Now()
-	c, err := dialViaLocalSocks5(socksPort, username, password, dialAddr, 3500*time.Millisecond)
+	c, err := dialViaLocalSocks5(socksPort, username, password, dialAddr, timeout)
 	if err != nil {
 		return "", "", 0, err.Error()
 	}
@@ -189,7 +204,7 @@ func probeExitTrace(socksPort int, username, password, dialAddr, serverName stri
 	if connectRtt < 1 {
 		connectRtt = 1
 	}
-	_ = c.SetDeadline(time.Now().Add(3500 * time.Millisecond))
+	_ = c.SetDeadline(time.Now().Add(timeout))
 
 	var rw io.ReadWriter = c
 	if useTLS {
@@ -203,7 +218,11 @@ func probeExitTrace(socksPort int, username, password, dialAddr, serverName stri
 		rw = tlsConn
 	}
 
-	req := fmt.Sprintf("GET /cdn-cgi/trace HTTP/1.1\r\nHost: %s\r\nUser-Agent: WireGuardPlus/1.5\r\nConnection: close\r\n\r\n", serverName)
+	reqPath := "/cdn-cgi/trace"
+	if serverName == "ipinfo.io" || serverName == "ip-api.com" {
+		reqPath = "/json"
+	}
+	req := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: WireGuardPlus/1.5\r\nConnection: close\r\n\r\n", reqPath, serverName)
 	if _, wErr := io.WriteString(rw, req); wErr != nil {
 		return "", "", 0, wErr.Error()
 	}
@@ -215,6 +234,24 @@ func probeExitTrace(socksPort int, username, password, dialAddr, serverName stri
 			exitIP = strings.TrimPrefix(line, "ip=")
 		} else if strings.HasPrefix(line, "loc=") {
 			country = strings.TrimPrefix(line, "loc=")
+		} else if serverName == "ipinfo.io" && strings.Contains(line, `"ip"`) {
+			var info struct {
+				IP      string `json:"ip"`
+				Country string `json:"country"`
+			}
+			if json.Unmarshal([]byte(line), &info) == nil && info.IP != "" {
+				exitIP = info.IP
+				country = info.Country
+			}
+		} else if serverName == "ip-api.com" && strings.Contains(line, `"query"`) {
+			var info struct {
+				Query       string `json:"query"`
+				CountryCode string `json:"countryCode"`
+			}
+			if json.Unmarshal([]byte(line), &info) == nil && info.Query != "" {
+				exitIP = info.Query
+				country = info.CountryCode
+			}
 		}
 		if exitIP != "" && country != "" {
 			break
@@ -231,12 +268,12 @@ func probeExitTrace(socksPort int, username, password, dialAddr, serverName stri
 
 func probeUdpDnsOnce(socksPort int, username, password string, target netip.AddrPort) (int64, string) {
 	start := time.Now()
-	ctrl, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", socksPort), 4*time.Second)
+	ctrl, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", socksPort), 2500*time.Millisecond)
 	if err != nil {
 		return 0, err.Error()
 	}
 	defer ctrl.Close()
-	_ = ctrl.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = ctrl.SetDeadline(time.Now().Add(3 * time.Second))
 
 	_, relayPort, err := performSocks5Handshake(ctrl, username, password, 0x03, "0.0.0.0", 0)
 	if err != nil || relayPort == 0 {
@@ -251,7 +288,7 @@ func probeUdpDnsOnce(socksPort int, username, password string, target netip.Addr
 		return 0, err.Error()
 	}
 	defer uConn.Close()
-	_ = uConn.SetDeadline(time.Now().Add(4 * time.Second))
+	_ = uConn.SetDeadline(time.Now().Add(2500 * time.Millisecond))
 
 	dnsQuery, qErr := encodeDnsQueryA("telegram.org")
 	if qErr != nil {
@@ -309,27 +346,55 @@ func verifyRouteAndCallsWithTargets(socksPort int, username, password string, tg
 
 	var wg sync.WaitGroup
 
-	// 1. Exit IP + Country via trace endpoint (fall back across 1.0.0.1 / 162.159.36.1 / 1.1.1.1)
+	// 1. Exit IP + Country via parallel race (Cloudflare trace edges + non-Cloudflare ipinfo.io fallback)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		var addrs []string
-		addrs = append(addrs, tgt.traceDialAddr)
+		type traceCand struct {
+			addr, sni string
+			tls       bool
+		}
+		var cands []traceCand
 		if tgt.traceDialAddr == "1.0.0.1:443" || tgt.traceDialAddr == "1.1.1.1:443" {
-			for _, alt := range []string{"1.0.0.1:443", "162.159.36.1:443", "1.1.1.1:443"} {
-				if alt != tgt.traceDialAddr {
-					addrs = append(addrs, alt)
+			cands = []traceCand{
+				{tgt.traceDialAddr, tgt.traceServerName, tgt.traceUseTLS},
+				{"162.159.36.1:443", tgt.traceServerName, true},
+				{"speed.cloudflare.com:443", "speed.cloudflare.com", true},
+				{"ipinfo.io:443", "ipinfo.io", true},
+				{"ip-api.com:80", "ip-api.com", false},
+			}
+		} else {
+			cands = []traceCand{{tgt.traceDialAddr, tgt.traceServerName, tgt.traceUseTLS}}
+		}
+		raceTrace := func(timeout time.Duration) (string, string, int64, string) {
+			type res struct {
+				ip, cc, err string
+				rtt         int64
+			}
+			ch := make(chan res, len(cands))
+			for _, c := range cands {
+				go func(tc traceCand) {
+					ip, cc, rtt, e := probeExitTraceWithTimeout(socksPort, username, password, tc.addr, tc.sni, tc.tls, timeout)
+					ch <- res{ip, cc, e, rtt}
+				}(c)
+			}
+			var lastErr string
+			for range cands {
+				r := <-ch
+				if r.err == "" && r.ip != "" {
+					return r.ip, r.cc, r.rtt, ""
+				}
+				if r.err != "" {
+					lastErr = r.err
 				}
 			}
+			return "", "", 0, lastErr
 		}
-		var ip, cc string
-		var rtt int64
-		var errStr string
-		for _, addr := range addrs {
-			ip, cc, rtt, errStr = probeExitTrace(socksPort, username, password, addr, tgt.traceServerName, tgt.traceUseTLS)
-			if errStr == "" {
-				break
-			}
+		ip, cc, rtt, errStr := raceTrace(2800 * time.Millisecond)
+		if errStr != "" && (tgt.traceDialAddr == "1.0.0.1:443" || tgt.traceDialAddr == "1.1.1.1:443") {
+			// Freshly registered WARP keys can take ~4-6s to propagate across Cloudflare edge POPs.
+			time.Sleep(1500 * time.Millisecond)
+			ip, cc, rtt, errStr = raceTrace(2800 * time.Millisecond)
 		}
 		report.ExitIP = ip
 		report.Country = cc
@@ -344,7 +409,7 @@ func verifyRouteAndCallsWithTargets(socksPort int, username, password string, tg
 		go func(idx int, name, addr string) {
 			defer wg.Done()
 			start := time.Now()
-			c, err := dialViaLocalSocks5(socksPort, username, password, addr, 4500*time.Millisecond)
+			c, err := dialViaLocalSocks5(socksPort, username, password, addr, 2800*time.Millisecond)
 			if err != nil {
 				dcResults[idx] = dcProbeResult{DC: name, Addr: addr, Ok: false, Error: err.Error()}
 				return
@@ -381,7 +446,18 @@ func verifyRouteAndCallsWithTargets(socksPort int, username, password string, tg
 
 	wg.Wait()
 	report.DcLatencies = dcResults
-	report.Ok = report.ExitIP != "" && report.UdpOk
+	reachableDCs := 0
+	for _, dc := range dcResults {
+		if dc.Ok {
+			reachableDCs++
+		}
+	}
+	report.Ok = (report.ExitIP != "" || reachableDCs >= 3) && (report.UdpOk || reachableDCs >= 2)
+
+	snap := report
+	lastVerifyMu.Lock()
+	lastVerifySnapshot = &snap
+	lastVerifyMu.Unlock()
 
 	raw, _ := json.Marshal(report)
 	return string(raw)

@@ -8,6 +8,8 @@ import android.util.Base64;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -23,7 +25,9 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -316,36 +320,110 @@ public final class DaemonProcessHelper {
         while (sRunning) {
             try {
                 IBinder am = resolveActivityBinder();
+                HashMap<String, Integer> resolvedPids = resolvePidsFromProc(targets, modulePkg);
                 for (String pkg : targets) {
-                    int pid = resolveSinglePid(pkg);
+                    int pid = resolvedPids != null
+                            ? (resolvedPids.containsKey(pkg) ? resolvedPids.get(pkg) : -1)
+                            : resolveSinglePid(pkg);
                     if (pid > 0) {
                         Integer prev = lastPids.get(pkg);
-                        if (prev == null || prev != pid || (tick % 3 == 0)) {
+                        if (prev == null || prev != pid || (tick % 8 == 0)) {
                             invokeSetProcessImportant(am, txCode, pid, true);
                             if (myUid == 0) {
                                 applyRootOomBoost(pid);
                             }
                             lastPids.put(pkg, pid);
                         }
+                    } else {
+                        lastPids.remove(pkg);
                     }
                 }
-                int modPid = resolveSinglePid(modulePkg);
+                int modPid = resolvedPids != null
+                        ? (resolvedPids.containsKey(modulePkg) ? resolvedPids.get(modulePkg) : -1)
+                        : resolveSinglePid(modulePkg);
                 if (modPid > 0) {
-                    invokeSetProcessImportant(am, txCode, modPid, true);
-                    if (myUid == 0) {
-                        applyRootOomBoost(modPid);
+                    Integer prevMod = lastPids.get(modulePkg);
+                    if (prevMod == null || prevMod != modPid || (tick % 8 == 0)) {
+                        invokeSetProcessImportant(am, txCode, modPid, true);
+                        if (myUid == 0) {
+                            applyRootOomBoost(modPid);
+                        }
+                        lastPids.put(modulePkg, modPid);
                     }
+                } else {
+                    lastPids.remove(modulePkg);
                 }
-                if (tick % 6 == 0) {
+                if (tick % 10 == 0) {
                     registerWithModuleProvider(localPort, myPid, myUid, txCode, secretBytesRef);
                 }
                 tick++;
-                Thread.sleep(20000L);
+                Thread.sleep(45000L);
             } catch (InterruptedException ie) {
                 break;
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    private static HashMap<String, Integer> resolvePidsFromProc(List<String> targets, String extraPkg) {
+        File procDir = new File("/proc");
+        File[] entries = procDir.listFiles();
+        if (entries == null || entries.length == 0) {
+            return null;
+        }
+        Set<String> wanted = new HashSet<>();
+        if (targets != null) {
+            for (String t : targets) {
+                if (isSafeToken(t)) {
+                    wanted.add(t);
+                }
+            }
+        }
+        if (isSafeToken(extraPkg)) {
+            wanted.add(extraPkg);
+        }
+        HashMap<String, Integer> found = new HashMap<>();
+        boolean sawReadableCmdline = false;
+        byte[] buf = new byte[128];
+        for (File f : entries) {
+            String name = f.getName();
+            if (name.isEmpty() || name.charAt(0) < '1' || name.charAt(0) > '9') {
+                continue;
+            }
+            int pid;
+            try {
+                pid = Integer.parseInt(name);
+            } catch (NumberFormatException nfe) {
+                continue;
+            }
+            File cmdFile = new File(f, "cmdline");
+            try (FileInputStream fis = new FileInputStream(cmdFile)) {
+                int n = fis.read(buf);
+                if (n <= 0) {
+                    continue;
+                }
+                sawReadableCmdline = true;
+                int end = 0;
+                while (end < n && buf[end] != 0) {
+                    end++;
+                }
+                if (end <= 0) {
+                    continue;
+                }
+                String cmd = new String(buf, 0, end, StandardCharsets.UTF_8).trim();
+                if (wanted.contains(cmd)) {
+                    Integer prev = found.get(cmd);
+                    if (prev == null || pid < prev) {
+                        found.put(cmd, pid);
+                    }
+                    if (found.size() >= wanted.size()) {
+                        break;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return sawReadableCmdline ? found : null;
     }
 
     static String extractTokenFromContentCallOutput(String stdout) {

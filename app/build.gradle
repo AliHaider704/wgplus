@@ -2,6 +2,10 @@ plugins {
     id 'com.android.application'
 }
 
+if (project.hasProperty('externalBuildDir')) {
+    layout.buildDirectory.set(new File(project.property('externalBuildDir').toString()))
+}
+
 android {
     namespace 'org.telegram.wgplus.module'
     compileSdk 35
@@ -13,8 +17,8 @@ android {
         applicationId "org.telegram.wgplus.module"
         minSdk 21
         targetSdk 34
-        versionCode 25
-        versionName "2.0.3"
+        versionCode 27
+        versionName "2.1.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 

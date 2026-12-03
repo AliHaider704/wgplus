@@ -21,14 +21,16 @@ import wgbridge.Wgbridge;
 public final class ModuleHygieneManager {
 
     private static final String TAG = "WGPlusHygiene";
-    private static final String HYGIENE_PREFS = "wg_plus_hygiene_prefs";
+    static final String HYGIENE_PREFS = "wg_plus_hygiene_prefs";
     private static final String KEY_LAST_RUN_MS = "last_auto_hygiene_ms";
     private static final String KEY_LAST_MODULE_VER = "last_module_version";
+    static final String KEY_LAST_HANDLED_REMOTE_HYGIENE_MS = "last_handled_remote_hygiene_ms";
     private static final long AUTO_INTERVAL_MS = 24L * 60L * 60L * 1000L;
     private static final long AUTO_THRESHOLD_BYTES = 150L * 1024L * 1024L;
     private static final long AUTO_MIN_AGE_MS = 2L * 60L * 60L * 1000L;
     private static final long MANUAL_MIN_AGE_MS = 5L * 60L * 1000L;
     private static final long DESYNC_COOLDOWN_MS = 60L * 1000L;
+    private static final long TRANSITION_COOLDOWN_MS = 3_000L;
 
     private static final ExecutorService HYGIENE_EXEC = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(() -> {
@@ -46,6 +48,7 @@ public final class ModuleHygieneManager {
     private static final AtomicBoolean sVersionHygieneChecked = new AtomicBoolean(false);
     private static volatile long sLastAutoMemMs = 0L;
     private static volatile long sLastDesyncRecoveryMs = 0L;
+    private static volatile long sLastTransitionHygieneMs = 0L;
 
     public static final class HygieneReport {
         public final long freedBytes;
@@ -122,6 +125,32 @@ public final class ModuleHygieneManager {
         return trimmed;
     }
 
+    /**
+     * Computes a deterministic build fingerprint combining the semantic version label and the APK
+     * file size + modification timestamp so hotfix/reinstall updates are also detected cleanly.
+     */
+    static String computeModuleBuildFingerprint(Context hostCtx, String moduleApkPath) {
+        String candidate = moduleApkPath;
+        if ((candidate == null || candidate.trim().isEmpty()) && hostCtx != null) {
+            try {
+                if (hostCtx.getApplicationInfo() != null) {
+                    candidate = hostCtx.getApplicationInfo().sourceDir;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (candidate != null && !candidate.trim().isEmpty()) {
+            try {
+                File apk = new File(candidate);
+                if (apk.isFile() && apk.length() > 0L) {
+                    return WgStrings.VERSION_LABEL + "|" + apk.length() + "|" + apk.lastModified();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return WgStrings.VERSION_LABEL;
+    }
+
     public static void runStartupVersionHygieneIfNeeded(
             final Context hostCtx,
             final String moduleApkPath,
@@ -134,17 +163,68 @@ public final class ModuleHygieneManager {
         try {
             SharedPreferences prefs = appCtx.getSharedPreferences(HYGIENE_PREFS, Context.MODE_PRIVATE);
             String prev = prefs.getString(KEY_LAST_MODULE_VER, "");
-            if (!WgStrings.VERSION_LABEL.equals(prev)) {
-                prefs.edit().putString(KEY_LAST_MODULE_VER, WgStrings.VERSION_LABEL).apply();
+            String curFp = computeModuleBuildFingerprint(appCtx, moduleApkPath);
+            if (!curFp.equals(prev)) {
+                prefs.edit().putString(KEY_LAST_MODULE_VER, curFp).apply();
                 if (prev != null && !prev.isEmpty()) {
-                    cleanCachesSafely(appCtx, true);
+                    cleanCachesImmediateForTransition(appCtx, "module_update");
                     WireGuardManager.onModuleVersionUpgraded(appCtx, telegramClassLoader);
-                    WgDiagnosticsLog.record("HYGIENE", "UPGRADE", prev + "->" + WgStrings.VERSION_LABEL);
+                    WgDiagnosticsLog.record("HYGIENE", "UPGRADE", prev + "->" + curFp);
                 }
             }
         } catch (Throwable t) {
             Log.w(TAG, "Version hygiene warning: " + t.getMessage());
         }
+    }
+
+    /**
+     * Performs an immediate (0ms age) non-destructive cleanup of temporary cache files, DNS/ping caches,
+     * and stale proxy streams on state transitions (module update, external booster removal, mode switch).
+     */
+    public static HygieneReport cleanCachesImmediateForTransition(Context ctx, String reason) {
+        HygieneReport report = cleanCachesSafely(ctx, true, 0L);
+        try {
+            if (NativeBridgeLoader.isLoaded()) {
+                Wgbridge.resetSocksAuthRejectCount();
+                Wgbridge.resetActiveProxyConnections(reason != null ? reason : "transition_hygiene");
+            }
+        } catch (Throwable ignored) {
+        }
+        WgDiagnosticsLog.record(
+                "HYGIENE",
+                "TRANSITION_CLEAN",
+                "reason=" + (reason != null ? reason : "auto")
+                        + " files=" + report.filesDeleted
+                        + " bytes=" + report.freedBytes
+        );
+        return report;
+    }
+
+    static void cleanCachesImmediateForTransitionAsync(
+            final Context hostCtx,
+            final ClassLoader telegramClassLoader,
+            final String reason
+    ) {
+        if (hostCtx == null) {
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - sLastTransitionHygieneMs < TRANSITION_COOLDOWN_MS) {
+            return;
+        }
+        sLastTransitionHygieneMs = now;
+        final Context appCtx = hostCtx.getApplicationContext() != null ? hostCtx.getApplicationContext() : hostCtx;
+        HYGIENE_EXEC.execute(() -> {
+            try {
+                cleanCachesImmediateForTransition(appCtx, reason);
+                ClassLoader effCl = telegramClassLoader != null
+                        ? telegramClassLoader
+                        : WgSpeedConflictScanner.getHostClassLoader();
+                WireGuardManager.refreshHostTelegramConnections(appCtx, effCl, reason);
+            } catch (Throwable t) {
+                Log.w(TAG, "Transition hygiene warning: " + t.getMessage());
+            }
+        });
     }
 
     public static void triggerDesyncRecoveryHygiene(
@@ -210,6 +290,10 @@ public final class ModuleHygieneManager {
     }
 
     public static HygieneReport cleanCachesSafely(Context ctx, boolean forceThresholdBypass) {
+        return cleanCachesSafely(ctx, forceThresholdBypass, -1L);
+    }
+
+    static HygieneReport cleanCachesSafely(Context ctx, boolean forceThresholdBypass, long minAgeOverrideMs) {
         boolean ramTrimmed = trimInMemoryCaches();
         if (ctx == null) {
             return new HygieneReport(0L, 0, ramTrimmed);
@@ -219,13 +303,14 @@ public final class ModuleHygieneManager {
         long[] stats = new long[2]; // [0]=freedBytes, [1]=filesDeleted
 
         // 1. Clean orphaned module temp files inside wg_native (keep libgojni.so and libgojni.meta intact)
+        long nativeTmpMaxAge = minAgeOverrideMs >= 0L ? minAgeOverrideMs : 60_000L;
         try {
             File nativeDir = new File(appCtx.getFilesDir(), "wg_native");
             if (nativeDir.isDirectory()) {
                 File[] nf = nativeDir.listFiles();
                 if (nf != null) {
                     for (File f : nf) {
-                        if (f.isFile() && f.getName().endsWith(".tmp") && (now - f.lastModified()) > 60_000L) {
+                        if (f.isFile() && f.getName().endsWith(".tmp") && (now - f.lastModified()) >= nativeTmpMaxAge) {
                             long len = f.length();
                             if (f.delete()) {
                                 stats[0] += len;
@@ -238,22 +323,25 @@ public final class ModuleHygieneManager {
         } catch (Throwable ignored) {
         }
 
+        long resolvedMinAge = minAgeOverrideMs >= 0L
+                ? minAgeOverrideMs
+                : (forceThresholdBypass ? MANUAL_MIN_AGE_MS : AUTO_MIN_AGE_MS);
+
         // 2. Measure cleanable cache inside cacheDir (strictly excluding protected paths)
         File cacheDir = appCtx.getCacheDir();
         if (cacheDir != null && cacheDir.isDirectory()) {
             long totalCleanable = measureCleanableBytes(cacheDir, cacheDir.getAbsolutePath(), 0);
             if (forceThresholdBypass || totalCleanable > AUTO_THRESHOLD_BYTES) {
-                long minAge = forceThresholdBypass ? MANUAL_MIN_AGE_MS : AUTO_MIN_AGE_MS;
-                purgeOldSafeFiles(cacheDir, cacheDir.getAbsolutePath(), now, minAge, 0, stats);
+                purgeOldSafeFiles(cacheDir, cacheDir.getAbsolutePath(), now, resolvedMinAge, 0, stats);
             }
         }
 
-        // 3. In manual optimization inside companion/device with active daemon, trim stale external cache files
+        // 3. Trim stale external cache files during manual or immediate transition optimization
         if (forceThresholdBypass) {
             try {
                 File extCache = appCtx.getExternalCacheDir();
                 if (extCache != null && extCache.isDirectory()) {
-                    purgeOldSafeFiles(extCache, extCache.getAbsolutePath(), now, MANUAL_MIN_AGE_MS, 0, stats);
+                    purgeOldSafeFiles(extCache, extCache.getAbsolutePath(), now, resolvedMinAge, 0, stats);
                 }
             } catch (Throwable ignored) {
             }
