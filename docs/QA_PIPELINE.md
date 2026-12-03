@@ -10,6 +10,11 @@ WireGuard Plus (`wgplus`) validates Android and Windows builds across three comp
 | **Tier 2: Firebase Test Lab Real OEM Matrix** | GitHub Actions -> Firebase Test Lab (Spark plan) | Free (up to 5 physical + 10 virtual runs/day) | `WgPlusSmokeInstrumentedTest` on real unrooted OEM phones (Google Pixel, Samsung, Xiaomi/Motorola), plus optional Robo launch verification on an LSPatch-patched host APK via `workflow_dispatch`. |
 | **Tier 3: Local Hybrid Fleet Orchestrator** | Windows IDE (`scripts/qa-hybrid.ps1`) | Free | Static APK audit + Windows `--self-check` & `WireGuardPlusCalls` Wintun verification + parallel ADB checks across all plugged-in USB and Wi-Fi devices (Root & Non-Root detection, live `automation_status`, `handshakeHealthy`, crash/loop `logcat` scan). |
 
+### Latest Cloud Verification (`v2.1.1` on `qa/v2.1.1-cloud-verify`)
+
+- **Tier 1 CI (`47057363796`)**: **Passed (`7/7` jobs)** -- `Go engine tests`, `Windows desktop runtime tests`, `Android Build, Unit Tests & Static ELF Audit`, and `Android Emulator Matrix` across API `28, 31, 34, 35`.
+- **Tier 2 Firebase Test Lab (`47057363739`)**: **Passed (`2/2` real OEM devices)** -- `houji` (Xiaomi, Android 15 / API `35`, `8/8` instrumentation tests passed) and `b8q` (Samsung, Android 17 / API `37`, `8/8` instrumentation tests passed).
+
 > **Important Xposed/LSPatch Boundary:** Cloud device farms (GitHub Actions emulators and Firebase Test Lab) run stock unrooted images. They reliably verify `libgojni.so` JNI loading, Go mux stability, ContentProvider IPC, companion UI rendering across OEMs/APIs, and LSPatch-embedded (`InMemoryDexClassLoader`) APK startup, while Magisk/LSPosed system hooks and OEM battery killers (Samsung OneUI / Xiaomi MIUI) remain verified via **Tier 3** on local physical devices.
 
 ---

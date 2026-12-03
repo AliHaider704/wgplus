@@ -2,6 +2,24 @@
 
 All notable changes to **WireGuard Plus** (`Windows Desktop` & `Android org.telegram.wgplus.module`) are documented in this file following the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [2.1.1] - 2026-12-03
+
+### Added
+- **Single-Step Atomic MASQUE & `HTTP/2` Fallback (`wgbridge-go/masque.go`, `masque_test.go`)**: Atomic MASQUE enrollment eliminating post-enrollment TLS `0x12e` handshake failures, clock-skew-tolerant ephemeral client certificates, LRU TLS/QUIC session/token caching, and automatic `HTTP/2` TCP fallback when UDP/QUIC is throttled.
+- **Unbiased Smart Auto Cloudflare Arbiter & 4x Striping (`wgbridge-go/bridge.go`, `fast_netstack.go`)**: Dynamically races MASQUE HTTP/3 vs WARP AWG without artificial RTT bias, enables 4x multi-channel striping by default for Cloudflare profiles, and adds segmented protocol/striping selectors isolated strictly to Cloudflare profiles.
+- **Balanced Android MTProto Speed Booster & Conflict Scanner (`WgSpeedBooster.java`, `WgSpeedHooks.java`, `WgSpeedConflictScanner.java`)**: Pre-start chunk sizing, preserved request pacing, and a feature-only external speed conflict scanner (Root LSPosed + Non-Root LSPatch) that avoids false positives on multi-feature mods like TeleVip when DownloadSpeed is disabled, auto-locking 4x striping during active conflict with a 2-choice action dialog.
+- **Rich Local Diagnostics & Verification (`WgDiagRichSections.java`, `WgSpeedBoosterTest.java`, `XposedProxyReflectorAccountSlotsTest.java`)**: Untruncated local diagnostic reports across Android and Windows plus expanded unit/cloud matrix coverage (`44` JUnit tests, `7/7` CI jobs, `2/2` real OEM devices on Firebase Test Lab `8/8` instrumentation tests).
+
+### Fixed
+- **MASQUE 1180 MTU Ceiling (`wgbridge-go/masque.go`)**: Enforced a safe `1180` MTU ceiling for MASQUE QUIC datagrams to eliminate silent packet blackholing and download/upload stalls on PPPoE and mobile links.
+- **R8 Multi-Account Switching & Zero-ANR Proxy Sync (`XposedProxyReflector.java`, `XposedInit.java`, `WgProxyBinder.java`)**: Fixed R8-obfuscated `ConnectionsManager` / `AccountInstance` discovery, eliminated Binder main-thread ANRs, and hooked `LaunchActivity.switchToAccount` so switching Telegram accounts reconnects immediately without hanging on "Connecting to proxy...".
+
+## [2.1.0] - 2026-11-28
+
+### Added
+- **Smart Cloudflare Engine (MASQUE HTTP/3 + HTTP/2 & WARP AWG 1.5)**: Made Cloudflare MASQUE (`443` / `8095` / `8443` with `HTTP/2` TCP fallback) the default smart transport alongside WireGuard / AmneziaWG 1.5.
+- **Multi-Channel ISP Shaping Breaker & Dual-Tier Speed Booster**: Added 4-channel striping, expanded `gVisor` `NewReno` windows, Telegram DC pre-warming, and `Standard Turbo` / `Premium Hyper` MTProto hooks.
+
 ## [2.0.3] - 2026-11-27
 
 ### Added
