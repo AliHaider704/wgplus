@@ -84,7 +84,7 @@ jobs:
 
       - name: Authenticate to Google Cloud
         if: steps.check_auth.outputs.configured == 'true'
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
 
