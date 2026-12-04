@@ -24,9 +24,9 @@
 
 ---
 
-[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml/badge.svg?branch=qa/v2.1.2-cloud-verify)](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
+[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml/badge.svg?branch=qa/v2.1.2-cloud-verify)](https://github.com/AliHaider704/wgplus/actions/runs/47290179159) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
 
-> **Release Candidate Status (`v2.1.2`):** Verified locally across Windows (`10/10` test packages, `--self-check`, Ed25519 `.sig`), Go engine (`79/79` unit tests + live Cloudflare matrix up to `107.98 Mbps` UL4), Android (`52/52` Debug+Release JUnit + APK audit + `apksigner`), and dual-phone live ADB (`SM-S918B` & `Redmi K30`). Cloud CI & Firebase Test Lab matrix running on `qa/v2.1.2-cloud-verify`.
+> **Firebase Test Lab Status (`v2.1.2`):** **Passed (`8/8` instrumentation tests)** on real OEM devices (`houji` Xiaomi Android 15 / API 35 & `b8q` Samsung Android 17 / API 37) in [Run #47290179159](https://github.com/AliHaider704/wgplus/actions/runs/47290179159), alongside full 7/7 CI pass ([Run #47290179151](https://github.com/AliHaider704/wgplus/actions/runs/47290179151)).
 
 ## Downloads (`v2.1.2`)
 

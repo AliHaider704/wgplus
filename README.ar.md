@@ -26,9 +26,9 @@
 
 <div dir="rtl">
 
-[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml/badge.svg?branch=qa/v2.1.2-cloud-verify)](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
+[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml/badge.svg?branch=qa/v2.1.2-cloud-verify)](https://github.com/AliHaider704/wgplus/actions/runs/47290179159) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
 
-> **حالة الإصدار المرشح (`v2.1.2`):** تم التحقق محليًا عبر ويندوز (`10/10` حزم اختبار، `--self-check`، توقيع Ed25519 `.sig`) ومحرك Go (`79/79` اختبارًا محليًا واختبارات Cloudflare الحية حتى `107.98 Mbps` للرفع) وأندرويد (`52/52` Debug+Release وتدقيق APK و`apksigner`) وجهازَي `SM-S918B` و`Redmi K30`. يجري تشغيل فحوصات السحابة CI وFirebase Test Lab على فرع `qa/v2.1.2-cloud-verify`.
+> **حالة Firebase Test Lab (`v2.1.2`):** **ناجح (`8/8` اختبارات) على أجهزة حقيقية** (`houji` شاومي أندرويد 15 / API 35 و`b8q` سامسونج أندرويد 17 / API 37) في [التشغيل #47290179159](https://github.com/AliHaider704/wgplus/actions/runs/47290179159)، مع نجاح كامل `7/7` في [تشغيل CI #47290179151](https://github.com/AliHaider704/wgplus/actions/runs/47290179151).
 
 ## التحميل (`v2.1.2`)
 
