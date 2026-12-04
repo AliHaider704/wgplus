@@ -89,9 +89,27 @@ func warmTunnelForVoipCall() {
 	mu.Lock()
 	isUp := running
 	dev := activeDev
+	masqueSess := activeMasque
 	pubHex := activePeerPubHex
 	mu.Unlock()
-	if !isUp || dev == nil || pubHex == "" {
+	if !isUp || (dev == nil && masqueSess == nil) {
+		return
+	}
+	if dev == nil && masqueSess != nil {
+		if !masqueSess.closed.Load() && masqueSess.connected.Load() {
+			return
+		}
+		nowSec := time.Now().Unix()
+		prevWarm := lastVoipWarmUnix.Load()
+		if nowSec-prevWarm < 3 || !lastVoipWarmUnix.CompareAndSwap(prevWarm, nowSec) {
+			return
+		}
+		go func() {
+			_ = EnsureTunnelAlive(1800)
+		}()
+		return
+	}
+	if pubHex == "" {
 		return
 	}
 	_, _, hsSec := readDeviceCounters(dev)
@@ -393,24 +411,28 @@ func bindVoipRelayLoopbackPreservePort(targetKey string, targetPort int) (*net.U
 
 func bindVoipRelayLoopback() (*net.UDPConn, net.Listener, int, error) {
 	var lastErr error
-	for attempt := 0; attempt < 4; attempt++ {
-		udpLn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		port := udpLn.LocalAddr().(*net.UDPAddr).Port
-		tcpLn, tcpErr := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
-		if tcpErr == nil {
-			return udpLn, tcpLn, port, nil
-		}
-		if attempt < 3 {
-			_ = udpLn.Close()
+	// Bind TCP first so the kernel skips Windows WinNAT/Hyper-V TCP excluded port ranges
+	// before pairing the matching UDP loopback port.
+	for attempt := 0; attempt < 8; attempt++ {
+		tcpLn, tcpErr := net.Listen("tcp4", "127.0.0.1:0")
+		if tcpErr != nil {
 			lastErr = tcpErr
 			continue
 		}
-		// Keep UDP operational even if all ephemeral TCP-on-same-port retries hit a conflict.
+		port := tcpLn.Addr().(*net.TCPAddr).Port
+		udpLn, udpErr := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+		if udpErr == nil {
+			return udpLn, tcpLn, port, nil
+		}
+		_ = tcpLn.Close()
+		lastErr = udpErr
+	}
+	// Last resort: keep UDP operational even if every paired TCP+UDP attempt hit a UDP port conflict.
+	if udpLn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0}); err == nil {
+		port := udpLn.LocalAddr().(*net.UDPAddr).Port
 		return udpLn, nil, port, nil
+	} else if lastErr == nil {
+		lastErr = err
 	}
 	if lastErr == nil {
 		lastErr = net.ErrClosed

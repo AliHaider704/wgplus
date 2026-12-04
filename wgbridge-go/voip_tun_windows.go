@@ -282,8 +282,8 @@ type winVoipTunSession struct {
 }
 
 func clampVoipTunMTU(mtu int) int {
-	if mtu < nestedMinMTU {
-		return nestedMinMTU
+	if mtu < masqueNestedInnerMTU {
+		return masqueNestedInnerMTU
 	}
 	if mtu > voipTunMTU {
 		return voipTunMTU

@@ -212,9 +212,9 @@ func TestLiveSpeedAndUnblockMatrix(t *testing.T) {
 		name      string
 		transport string
 	}{
-		{"WARP_AWG", "warp"},
 		{"MASQUE_H3", "masque-h3"},
 		{"MASQUE_H2", "masque-h2"},
+		{"WARP_AWG", "warp"},
 		{"SMART_AUTO", "auto"},
 	}
 

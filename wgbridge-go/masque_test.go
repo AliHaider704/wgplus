@@ -819,12 +819,22 @@ func TestEffectiveMasqueSessionCapMTUForH2(t *testing.T) {
 }
 
 func TestBuildMasqueH2EndpointList(t *testing.T) {
+	masqueLastGoodEpMu.Lock()
+	prevH2Good := masqueLastGoodH2Ep
+	masqueLastGoodH2Ep = ""
+	masqueLastGoodEpMu.Unlock()
+	defer func() {
+		masqueLastGoodEpMu.Lock()
+		masqueLastGoodH2Ep = prevH2Good
+		masqueLastGoodEpMu.Unlock()
+	}()
+
 	eps := buildMasqueH2EndpointList(masqueCredentials{EndpointV4: "162.159.198.2"})
-	if len(eps) < 5 {
+	if len(eps) < 6 {
 		t.Fatalf("expected expanded H2 endpoint list, got %v", eps)
 	}
-	if eps[0] != "162.159.198.2:443" || eps[1] != "162.159.198.2:8443" || eps[2] != "162.159.198.2:8095" {
-		t.Fatalf("expected EndpointV4 ports prioritized first, got %v", eps[:3])
+	if eps[0] != "162.159.198.2:8095" || eps[1] != "162.159.198.2:4500" {
+		t.Fatalf("expected EndpointV4 :8095 then :4500 prioritized first, got %v", eps[:4])
 	}
 	seen := make(map[string]bool)
 	for _, ep := range eps {
@@ -858,5 +868,123 @@ func TestProxyBlackholeDoesNotTriggerDuringPureUploadWithAcks(t *testing.T) {
 	}
 	if !isProxyBlackholeStalled(8192, 0, 128) {
 		t.Fatalf("expected >=4096 TX with <=256B IP RX and zero proxy RX to be flagged as blackholed")
+	}
+}
+
+func TestMasquePerCredentialTlsCacheAndMtu1180AndH3Waves(t *testing.T) {
+	if masqueMaxInnerMTU != 1180 {
+		t.Fatalf("expected masqueMaxInnerMTU == 1180, got %d", masqueMaxInnerMTU)
+	}
+	cA1 := getMasqueTlsSessionCache("KEY_A", false)
+	cA2 := getMasqueTlsSessionCache(" KEY_A ", false)
+	cAH2 := getMasqueTlsSessionCache("KEY_A", true)
+	cB := getMasqueTlsSessionCache("KEY_B", false)
+	if cA1 == nil || cB == nil || cAH2 == nil || cA1 != cA2 || cA1 == cB || cA1 == cAH2 {
+		t.Fatalf("expected per-credential and per-protocol isolated TLS session caches")
+	}
+
+	h3 := buildMasqueH3EndpointList(masqueCredentials{EndpointV4: "162.159.198.1"})
+	if len(h3) < 8 {
+		t.Fatalf("expected full H3 candidate list, got %v", h3)
+	}
+	for i := 0; i < 4; i++ {
+		if strings.HasPrefix(h3[i], "162.159.198.1:") || strings.HasPrefix(h3[i], "162.159.199.1:") {
+			t.Fatalf("expected Wave 1 (%v) to exclude .1 CDN-cert IPs, got %s", h3[:4], h3[i])
+		}
+	}
+}
+
+func TestH2CapsulePipeBlockingBackpressure(t *testing.T) {
+	p := newH2CapsulePipeReader()
+	defer p.Close()
+
+	// Fill capacity cleanly without blocking.
+	for i := 0; i < cap(p.ch); i++ {
+		if err := p.Enqueue(h2CapsuleFrame{data: []byte{byte(i)}}); err != nil {
+			t.Fatalf("Enqueue(%d) unexpected err: %v", i, err)
+		}
+	}
+
+	// Next Enqueue must block until Read consumes one frame (zero packet drop).
+	enqDone := make(chan error, 1)
+	go func() {
+		enqDone <- p.Enqueue(h2CapsuleFrame{data: []byte{0xAA}})
+	}()
+	select {
+	case err := <-enqDone:
+		t.Fatalf("expected Enqueue past capacity to apply blocking backpressure, returned early: %v", err)
+	case <-time.After(40 * time.Millisecond):
+	}
+
+	buf := make([]byte, 1024)
+	if n, err := p.Read(buf); err != nil || n == 0 {
+		t.Fatalf("Read failed: n=%d err=%v", n, err)
+	}
+	select {
+	case err := <-enqDone:
+		if err != nil {
+			t.Fatalf("expected Enqueue to succeed after Read relieved backpressure, got %v", err)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("Enqueue did not unblock after Read")
+	}
+
+	_ = p.Close()
+	if err := p.Enqueue(h2CapsuleFrame{data: []byte{0xBB}}); err != net.ErrClosed {
+		t.Fatalf("expected net.ErrClosed after Close, got %v", err)
+	}
+}
+
+func TestCreateFastNetTUNForMasqueH2Profile(t *testing.T) {
+	dev, _, err := createFastNetTUNForTransport(
+		[]netip.Addr{netip.MustParseAddr("172.16.0.2")},
+		[]netip.Addr{netip.MustParseAddr("1.1.1.1")},
+		masqueH2InnerMTU,
+		"masque-h2",
+	)
+	if err != nil {
+		t.Fatalf("createFastNetTUNForTransport failed: %v", err)
+	}
+	defer dev.Close()
+	ft := dev.(*fastNetTun)
+	if cap(ft.incomingPacket) != 512 {
+		t.Fatalf("expected masque-h2 incomingPacket cap 512, got %d", cap(ft.incomingPacket))
+	}
+}
+
+func TestWarmEndpointPoolAndYieldFlag(t *testing.T) {
+	yieldedExternal.Store(true)
+	if !WasTunnelYieldedExternally() {
+		t.Fatal("expected WasTunnelYieldedExternally true when flagged")
+	}
+	StopTunnel()
+	if WasTunnelYieldedExternally() {
+		t.Fatal("expected StopTunnel to reset yieldedExternal flag")
+	}
+
+	warmEndpointMu.Lock()
+	clear(warmEndpointPool)
+	warmEndpointMu.Unlock()
+
+	// Empty warm pool still keeps preferred :2408 endpoint in top 2 candidates.
+	rankedCold := getRankedWarpCandidates("162.159.193.99:2408")
+	if len(rankedCold) < 2 || rankedCold[1] != "162.159.193.99:2408" {
+		t.Fatalf("expected configured :2408 endpoint at index 1 in cold ranking, got %v", rankedCold[:min(4, len(rankedCold))])
+	}
+
+	prioritized := prioritizePortEndpoints([]string{"1.1.1.1:4500", "2.2.2.2:2408", "3.3.3.3:500", "4.4.4.4:2408"}, "162.159.192.1:2408")
+	if prioritized[0] != "2.2.2.2:2408" || prioritized[1] != "4.4.4.4:2408" {
+		t.Fatalf("expected winning port :2408 prioritized first, got %v", prioritized)
+	}
+
+	recordWarmEndpointWin("162.159.192.110:4500", 42)
+	raw := ExportWarmEndpointPoolJSON()
+	warmEndpointMu.Lock()
+	clear(warmEndpointPool)
+	warmEndpointMu.Unlock()
+	ImportWarmEndpointPoolJSON(raw)
+	ranked := getRankedWarpCandidates("162.159.192.1:2408")
+	if len(ranked) == 0 || ranked[0] != "162.159.192.110:4500" {
+		t.Fatalf("expected imported warm endpoint first, got %v", ranked)
 	}
 }

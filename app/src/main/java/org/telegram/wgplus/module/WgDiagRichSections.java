@@ -1,17 +1,27 @@
 package org.telegram.wgplus.module;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.os.Build;
+import android.os.Debug;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.util.List;
+import java.util.Locale;
 
 import wgbridge.Wgbridge;
 
 /**
  * Formats rich, privacy-safe Markdown telemetry sections from Go engine bundles
- * (workers[0..N], arbiter decision, DC1-5 matrix, SOCKS auth split), profile config,
+ * (workers[0..N], arbiter decision, DC1-5 matrix, SOCKS auth split, tcpDial/DoH/throughput/scoreboard,
+ * errorBuffer, compacted ringBuffer), profile inventory, runtime memory/DNS health, desync/sync/IPC/root audits,
  * speed-booster & conflict-scanner state, and pending client certificate approvals.
  */
 final class WgDiagRichSections {
@@ -41,6 +51,8 @@ final class WgDiagRichSections {
         }
 
         if (ctx != null) {
+            appendProfileInventorySection(sb, ctx);
+
             boolean boostPref = WgSpeedBooster.isEnabled(ctx);
             WgSpeedConflictScanner.ScanReport scan = WgSpeedConflictScanner.scan(ctx);
             boolean conflictNow = WgSpeedBooster.isExternalConflictActive(ctx);
@@ -58,7 +70,8 @@ final class WgDiagRichSections {
                             conflictNow ? WgSpeedBooster.getConflictSourceLabel() : "none"))
                     .append("`, canDisableInApp=`").append(scan.canDisableInApp)
                     .append("`, hooks=`").append(WgDiagnosticsLog.sanitize(scan.hookedExternalClasses))
-                    .append("`, counts=`").append(WgSpeedHooks.getStatsSummary()).append("`\n");
+                    .append("`, counts=`").append(WgSpeedBooster.getHookStatsSummary())
+                    .append("`, hookDetail=`").append(WgSpeedBooster.getDetailedHookDiagSummary()).append("`\n");
 
             if (inModule) {
                 try {
@@ -82,7 +95,105 @@ final class WgDiagRichSections {
         }
     }
 
+    private static void appendProfileInventorySection(StringBuilder sb, Context ctx) {
+        try {
+            List<WireGuardManager.TunnelConfig> list = WireGuardManager.loadProfiles(ctx);
+            String activeId = WireGuardManager.getPrefs(ctx).getString(WireGuardManager.KEY_ACTIVE_PROFILE_ID, "");
+            String connectedId = WireGuardManager.sConnectedProfileId;
+            if (list == null || list.isEmpty()) {
+                sb.append("- **Profile Inventory**: count=`0`\n");
+                return;
+            }
+            sb.append("- **Profile Inventory (").append(list.size()).append(")**: ");
+            int limit = Math.min(list.size(), 12);
+            for (int i = 0; i < limit; i++) {
+                WireGuardManager.TunnelConfig p = list.get(i);
+                if (p == null) continue;
+                if (i > 0) sb.append("; ");
+                String name = WgDiagnosticsLog.sanitize(WireGuardManager.safeTrim(p.name));
+                if (name.isEmpty()) name = "unnamed";
+                if (name.length() > 28) name = name.substring(0, 28);
+                boolean isAct = p.id != null && p.id.equals(activeId);
+                boolean isConn = p.id != null && p.id.equals(connectedId);
+                String tMode = WireGuardManager.safeTrim(p.transportMode).isEmpty() ? "auto" : p.transportMode.trim();
+                sb.append("`").append(name).append("`(")
+                        .append(p.isCloudflareProfile() ? ("CF/" + tMode) : (p.hasAwgConfigured() ? "AWG" : "WG"))
+                        .append(",mtu=").append(p.mtu);
+                if (isAct) sb.append(",ACTIVE");
+                if (isConn) sb.append(",CONN");
+                sb.append(")");
+            }
+            if (list.size() > limit) {
+                sb.append("; +").append(list.size() - limit).append(" more");
+            }
+            sb.append("\n");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static void appendRuntimeAndAuditSections(
+            StringBuilder sb,
+            Context ctx,
+            WireGuardManager.TunnelConfig cfg,
+            boolean inModule
+    ) {
+        if (sb == null) {
+            return;
+        }
+        try {
+            Runtime rt = Runtime.getRuntime();
+            long usedMb = Math.max(0L, (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L));
+            long maxMb = Math.max(0L, rt.maxMemory() / (1024L * 1024L));
+            long nativeMb = 0L;
+            try {
+                nativeMb = Math.max(0L, Debug.getNativeHeapAllocatedSize() / (1024L * 1024L));
+            } catch (Throwable ignored) {
+            }
+            String dnsFam = "n/a";
+            if (ctx != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+                    if (cm != null) {
+                        Network active = cm.getActiveNetwork();
+                        LinkProperties lp = active != null ? cm.getLinkProperties(active) : null;
+                        if (lp != null && lp.getDnsServers() != null) {
+                            int v4 = 0;
+                            int v6 = 0;
+                            for (InetAddress ia : lp.getDnsServers()) {
+                                if (ia instanceof Inet4Address) v4++;
+                                else if (ia instanceof Inet6Address) v6++;
+                            }
+                            dnsFam = "v4:" + v4 + ",v6:" + v6;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            sb.append("- **Runtime & Memory**: javaHeap=`").append(usedMb).append("/").append(maxMb)
+                    .append("MB`, nativeHeap=`").append(nativeMb)
+                    .append("MB`, dnsFamilies=`").append(dnsFam).append("`\n");
+        } catch (Throwable ignored) {
+        }
+
+        sb.append("- **Desync Audit**: `").append(WgHealthAndContinuity.getDesyncAuditSummary()).append("`\n");
+        if (ctx != null) {
+            sb.append("- **Sync & IPC Security**: sync=(").append(WgSyncAndCreds.getSyncDiagnosticsSummary(ctx))
+                    .append(")");
+            if (inModule) {
+                sb.append(" | ipc=(").append(KeepaliveStatusProvider.getSecurityAndIpcDiagSummary(ctx)).append(")");
+            }
+            sb.append("\n");
+            sb.append("- **Daemon & Root Audit**: `").append(PrivilegeBridge.getDiagnosticsSummary(ctx)).append("`\n");
+        }
+        sb.append("- **Hook & Speed Audit**: `").append(WgSpeedBooster.getDetailedHookDiagSummary()).append("`\n");
+        sb.append("- **Proxy Binder Audit**: `").append(WgProxyBinder.getDiagnosticsSummary()).append("`\n");
+    }
+
     static void appendRichGoBundleSections(StringBuilder sb, JSONObject root) {
+        appendRichGoBundleSections(sb, root, false);
+    }
+
+    static void appendRichGoBundleSections(StringBuilder sb, JSONObject root, boolean fullMode) {
         if (sb == null || root == null) {
             return;
         }
@@ -115,6 +226,98 @@ final class WgDiagRichSections {
                     .append("`, failovers=`").append(arb.optLong("autoFailovers", 0L))
                     .append("`, quicErrs=`").append(arb.optLong("masqueQuicErrors", 0L))
                     .append("`, mtuStepDowns=`").append(arb.optLong("mtuStepDowns", 0L)).append("`\n");
+        }
+
+        JSONObject tp = root.optJSONObject("throughput");
+        if (tp != null) {
+            double curRxMbps = (tp.optLong("curRxBps", 0L) * 8.0) / 1_000_000.0;
+            double curTxMbps = (tp.optLong("curTxBps", 0L) * 8.0) / 1_000_000.0;
+            double peakRxMbps = (tp.optLong("peakRxBps", 0L) * 8.0) / 1_000_000.0;
+            double peakTxMbps = (tp.optLong("peakTxBps", 0L) * 8.0) / 1_000_000.0;
+            sb.append("- **Throughput & MASQUE Counters**: cur=`")
+                    .append(String.format(Locale.US, "%.2f/%.2f Mbps", curRxMbps, curTxMbps))
+                    .append("`, peak=`")
+                    .append(String.format(Locale.US, "%.2f/%.2f Mbps", peakRxMbps, peakTxMbps))
+                    .append("`, h3Errs(tx/rx)=`").append(tp.optLong("h3TxErrs", 0L)).append("/").append(tp.optLong("h3RxErrs", 0L))
+                    .append("`, h2Errs(tx/rx)=`").append(tp.optLong("h2TxErrs", 0L)).append("/").append(tp.optLong("h2RxErrs", 0L))
+                    .append("`, dgramClamps=`").append(tp.optLong("dgramClamps", 0L))
+                    .append("`, warmPool=`").append(tp.optInt("warmEndpoints", 0)).append("`\n");
+        }
+
+        JSONObject tcp = root.optJSONObject("tcpDialStats");
+        if (tcp != null) {
+            sb.append("- **TCP Dial Stats**: total=`").append(tcp.optLong("total", 0L))
+                    .append("`, ok=`").append(tcp.optLong("ok", 0L))
+                    .append("`, consecFails=`").append(tcp.optLong("consecFails", 0L))
+                    .append("`, timeouts=`").append(tcp.optLong("timeouts", 0L))
+                    .append("`, refused=`").append(tcp.optLong("refused", 0L))
+                    .append("`, resets=`").append(tcp.optLong("resets", 0L))
+                    .append("`, netUnreach=`").append(tcp.optLong("netUnreach", 0L)).append("`");
+            JSONObject codes = tcp.optJSONObject("socksErrCodes");
+            if (codes != null) {
+                StringBuilder cb = new StringBuilder();
+                String[] keys = new String[]{
+                        "0x01_general", "0x03_netUnreach", "0x04_hostUnreach",
+                        "0x05_refused", "0x06_ttl", "0x07_cmd", "0x08_atyp"
+                };
+                for (String k : keys) {
+                    long v = codes.optLong(k, 0L);
+                    if (v > 0L) {
+                        if (cb.length() > 0) cb.append(",");
+                        cb.append(k).append("=").append(v);
+                    }
+                }
+                if (cb.length() > 0) {
+                    sb.append(", socksCodes=`").append(cb).append("`");
+                }
+            }
+            String lastErr = WgDiagnosticsLog.sanitize(tcp.optString("lastErr", ""));
+            if (!lastErr.isEmpty()) {
+                sb.append(", lastErr=`").append(lastErr).append("`");
+            }
+            sb.append("\n");
+        }
+
+        JSONObject doh = root.optJSONObject("dohStats");
+        if (doh != null) {
+            sb.append("- **DoH Resolution Audit**: cacheHits=`").append(doh.optLong("cacheHits", 0L))
+                    .append("`, dohOk=`").append(doh.optLong("dohOk", 0L))
+                    .append("`, dohFails=`").append(doh.optLong("dohFails", 0L))
+                    .append("`, fallbacks(udp/sys/stale/builtin)=`")
+                    .append(doh.optLong("udpFallbacks", 0L)).append("/")
+                    .append(doh.optLong("sysFallbacks", 0L)).append("/")
+                    .append(doh.optLong("staleFallbacks", 0L)).append("/")
+                    .append(doh.optLong("builtinFallbacks", 0L)).append("`");
+            String dErr = WgDiagnosticsLog.sanitize(doh.optString("lastErr", ""));
+            if (!dErr.isEmpty()) {
+                sb.append(", lastErr=`").append(dErr).append("`");
+            }
+            sb.append("\n");
+        }
+
+        JSONObject rt = root.optJSONObject("runtime");
+        if (rt != null) {
+            sb.append("- **Go Engine Runtime**: `").append(WgDiagnosticsLog.sanitize(rt.optString("goVersion", "?")))
+                    .append("`, goroutines=`").append(rt.optInt("goroutines", 0))
+                    .append("`, heapAlloc=`").append(String.format(Locale.US, "%.2fMB", rt.optDouble("heapAllocMB", 0.0)))
+                    .append("`, sys=`").append(String.format(Locale.US, "%.2fMB", rt.optDouble("sysMB", 0.0)))
+                    .append("`, numGC=`").append(rt.optLong("numGC", 0L)).append("`\n");
+        }
+
+        JSONArray board = root.optJSONArray("endpointScoreboard");
+        if (board != null && board.length() > 0) {
+            sb.append("- **Endpoint Scoreboard**: ");
+            for (int i = 0; i < board.length(); i++) {
+                JSONObject e = board.optJSONObject(i);
+                if (e == null) continue;
+                if (i > 0) sb.append("; ");
+                sb.append(WgDiagnosticsLog.sanitize(e.optString("transport", "?")))
+                        .append(":").append(e.optInt("port", 0))
+                        .append(" ok=").append(e.optLong("ok", 0L)).append("/").append(e.optLong("attempts", 0L))
+                        .append(" fail=").append(e.optLong("fails", 0L))
+                        .append(" rtt=").append(e.optLong("lastRttMs", 0L)).append("ms");
+            }
+            sb.append("\n");
         }
 
         JSONArray workers = root.optJSONArray("workers");
@@ -170,5 +373,43 @@ final class WgDiagRichSections {
                 sb.append("\n");
             }
         }
+
+        JSONArray errBuf = root.optJSONArray("errorBuffer");
+        if (errBuf != null && errBuf.length() > 0) {
+            int startIdx = (!fullMode && errBuf.length() > 25) ? (errBuf.length() - 25) : 0;
+            sb.append("\n#### Go Engine Error Buffer (").append(errBuf.length() - startIdx).append(")\n```text\n");
+            for (int i = startIdx; i < errBuf.length(); i++) {
+                JSONObject o = errBuf.optJSONObject(i);
+                if (o != null) {
+                    sb.append(formatCompactGoDiagLine(o)).append("\n");
+                }
+            }
+            sb.append("```\n");
+        }
+    }
+
+    static String formatCompactGoDiagLine(JSONObject o) {
+        if (o == null) {
+            return "";
+        }
+        StringBuilder line = new StringBuilder();
+        line.append("[").append(o.optString("ts")).append("] [")
+                .append(o.optString("cat")).append("/").append(o.optString("code")).append("] ")
+                .append(WgDiagnosticsLog.sanitize(o.optString("msg")));
+        int count = o.optInt("count", 0);
+        if (count > 1) {
+            String lastTs = o.optString("lastTs", "");
+            int tIdx = lastTs.indexOf('T');
+            String hhmmss = (tIdx >= 0 && tIdx + 1 < lastTs.length()) ? lastTs.substring(tIdx + 1) : lastTs;
+            if (hhmmss.endsWith("Z")) {
+                hhmmss = hhmmss.substring(0, hhmmss.length() - 1);
+            }
+            line.append(" (x").append(count);
+            if (!hhmmss.isEmpty()) {
+                line.append(", last ").append(hhmmss);
+            }
+            line.append(")");
+        }
+        return line.toString();
     }
 }

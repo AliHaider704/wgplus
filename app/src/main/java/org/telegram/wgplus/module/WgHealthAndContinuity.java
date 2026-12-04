@@ -50,7 +50,124 @@ import wgbridge.Wgbridge;
  */
 final class WgHealthAndContinuity {
 
+    private static final long[] DESYNC_BACKOFF_STEPS_MS = new long[]{
+            60_000L, 180_000L, 450_000L, 900_000L
+    };
     private static volatile long sLastSocksDesyncTelemetryMs = 0L;
+    private static volatile int sDesyncConsecCount = 0;
+    private static volatile long sNextAllowedDesyncResetMs = 0L;
+    private static volatile long sLastExternalRejectLogMs = 0L;
+    private static volatile long sDesyncResetCount = 0L;
+    private static volatile long sDesyncSuppressedHealthyCount = 0L;
+    private static volatile long sExternalRejectEvents = 0L;
+    private static volatile long sLastDesyncBackoffMs = 0L;
+    private static volatile long sHealthySinceElapsedMs = 0L;
+
+    static synchronized void resetDesyncTrackingForTest() {
+        sLastSocksDesyncTelemetryMs = 0L;
+        sDesyncConsecCount = 0;
+        sNextAllowedDesyncResetMs = 0L;
+        sLastExternalRejectLogMs = 0L;
+        sDesyncResetCount = 0L;
+        sDesyncSuppressedHealthyCount = 0L;
+        sExternalRejectEvents = 0L;
+        sLastDesyncBackoffMs = 0L;
+        sHealthySinceElapsedMs = 0L;
+    }
+
+    static String getDesyncAuditSummary() {
+        return "resets=" + sDesyncResetCount
+                + ", suppressedHealthy=" + sDesyncSuppressedHealthyCount
+                + ", externalRejects=" + sExternalRejectEvents
+                + ", consec=" + sDesyncConsecCount
+                + ", backoffMs=" + sLastDesyncBackoffMs;
+    }
+
+    static boolean isTelegramProxySummaryDegraded(String tgState, int expectedPort) {
+        if (tgState == null || tgState.trim().isEmpty() || tgState.startsWith("n/a")) {
+            return false;
+        }
+        boolean hasConnected = tgState.contains("Connected(3)");
+        boolean hasActiveStuck = tgState.contains("ConnProxy(5)")
+                || tgState.contains("WaitNet(4)")
+                || tgState.contains("Connecting(1)")
+                || tgState.contains("Updating(2)");
+        boolean proxyEnabled = tgState.contains("enabled=true");
+        boolean addrOk = expectedPort > 0
+                ? tgState.contains("addr=127.0.0.1:" + expectedPort)
+                : tgState.contains("addr=127.0.0.1:");
+        if (!proxyEnabled || !addrOk) {
+            return true;
+        }
+        if (!hasConnected) {
+            return hasActiveStuck || tgState.contains("no_activated_slots");
+        }
+        return false;
+    }
+
+    static boolean isLocalHostTelegramDegraded(Context appCtx) {
+        if (appCtx == null) {
+            return false;
+        }
+        String pkg = appCtx.getPackageName();
+        if ("org.telegram.wgplus.module".equals(pkg)) {
+            return false;
+        }
+        int activePort = 0;
+        try {
+            if (NativeBridgeLoader.isLoaded() && Wgbridge.isRunning()) {
+                activePort = (int) Wgbridge.getActivePort();
+            }
+        } catch (Throwable ignored) {
+        }
+        String tgState = WireGuardManager.inspectTelegramProxyHealthSummary(appCtx);
+        return isTelegramProxySummaryDegraded(tgState, activePort);
+    }
+
+    /**
+     * Evaluates SOCKS5 auth rejection spikes so unapproved external clients hammering :48729
+     * never force disruptive resets or Firebase DESYNC spam when the local host client is healthy.
+     *
+     * @return {@code 1} to execute desync reset, {@code 0} suppressed (healthy host), {@code -1} backoff active.
+     */
+    static synchronized int evaluateDesyncRecoveryAction(boolean hostDegraded, long rejectCount, long nowElapsedMs) {
+        if (rejectCount <= 0L) {
+            return 0;
+        }
+        if (!hostDegraded) {
+            sDesyncSuppressedHealthyCount++;
+            sExternalRejectEvents += rejectCount;
+            return 0;
+        }
+        sHealthySinceElapsedMs = 0L;
+        if (sNextAllowedDesyncResetMs > 0L && nowElapsedMs < sNextAllowedDesyncResetMs) {
+            sExternalRejectEvents += rejectCount;
+            return -1;
+        }
+        int step = Math.min(DESYNC_BACKOFF_STEPS_MS.length - 1, Math.max(0, sDesyncConsecCount));
+        long backoffMs = DESYNC_BACKOFF_STEPS_MS[step];
+        sDesyncConsecCount = Math.min(DESYNC_BACKOFF_STEPS_MS.length, sDesyncConsecCount + 1);
+        sLastDesyncBackoffMs = backoffMs;
+        sNextAllowedDesyncResetMs = nowElapsedMs + backoffMs;
+        sDesyncResetCount++;
+        return 1;
+    }
+
+    static synchronized void noteHealthyDesyncResetIfElapsed(long nowElapsedMs) {
+        if (sDesyncConsecCount <= 0) {
+            return;
+        }
+        if (sHealthySinceElapsedMs == 0L) {
+            sHealthySinceElapsedMs = nowElapsedMs;
+            return;
+        }
+        if ((nowElapsedMs - sHealthySinceElapsedMs) >= 300_000L) {
+            sDesyncConsecCount = 0;
+            sLastDesyncBackoffMs = 0L;
+            sNextAllowedDesyncResetMs = 0L;
+            sHealthySinceElapsedMs = 0L;
+        }
+    }
 
     private WgHealthAndContinuity() {
     }
@@ -103,7 +220,8 @@ final class WgHealthAndContinuity {
         if (context == null || !hasActiveOsNetwork(context)) {
             return false;
         }
-        if (WireGuardManager.sUserManuallyStopped && !WireGuardManager.isKillSwitchEnabled(context)) {
+        if ((WireGuardManager.sUserManuallyStopped || WireGuardManager.isExplicitlyDisconnectedLocally(context))
+                && !WireGuardManager.isKillSwitchEnabled(context)) {
             return false;
         }
         if (!WireGuardManager.sConnectedProfileId.isEmpty()) {
@@ -971,7 +1089,7 @@ final class WgHealthAndContinuity {
             final String moduleApkPath,
             final ClassLoader telegramClassLoader
     ) {
-        if (WireGuardManager.sUserManuallyStopped) {
+        if (WireGuardManager.sUserManuallyStopped || WireGuardManager.isExplicitlyDisconnectedLocally(appCtx)) {
             return;
         }
         try {
@@ -982,21 +1100,14 @@ final class WgHealthAndContinuity {
 
         if (WgSyncAndCreds.syncPullSharedStateFromProvider(appCtx, false) && Wgbridge.isRunning()) {
             WgSyncAndCreds.syncAllowedProfilePasswordsToNative(appCtx);
-            String syncedActiveId = WireGuardManager.getPrefs(appCtx).getString(WireGuardManager.KEY_ACTIVE_PROFILE_ID, "");
-            if (!syncedActiveId.isEmpty() && !syncedActiveId.equals(WireGuardManager.sConnectedProfileId)) {
-                WireGuardManager.TunnelConfig nextCfg = WireGuardManager.loadConfig(appCtx);
-                if (nextCfg != null && nextCfg.hasPeerConfigured()) {
-                    try {
-                        WireGuardManager.startAndBindProfile(appCtx, nextCfg, moduleApkPath, telegramClassLoader);
-                        return;
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
         }
 
         // 1. Self-heal if tunnel unexpectedly stopped while supposed to be active 24/7
         if (!Wgbridge.isRunning()) {
+            if (WireGuardManager.sSharedHub.isOwner) {
+                WireGuardManager.clearSharedHubState();
+                WireGuardManager.sConsecutiveHealthFailures = 0;
+            }
             if (WgSharedHubAndVoip.isUsingSharedHub()) {
                 if (WireGuardManager.sAppInForeground && WgSharedHubAndVoip.ensureSharedHubResponsiveOrTakeOver(appCtx, moduleApkPath, telegramClassLoader, "health_monitor_foreground")) {
                     return;
@@ -1021,6 +1132,19 @@ final class WgHealthAndContinuity {
                 return;
             }
             WireGuardManager.clearSharedHubState();
+            WireGuardManager.sLastSharedHubCheckMs = 0L;
+            int liveSharedPort = WgSharedHubAndVoip.queryAnyLiveSharedTunnelPort(appCtx);
+            if (liveSharedPort > 0) {
+                WireGuardManager.SharedHubSnapshot snap = WireGuardManager.sSharedHub;
+                WireGuardManager.updateSharedHubClient(liveSharedPort, snap.user, snap.pass, snap.lastHsSec, snap.hsHealthy);
+                WireGuardManager.sConsecutiveHealthFailures = 0;
+                if (telegramClassLoader != null) {
+                    WgProxyBinder.postBindTelegramProxy(appCtx, telegramClassLoader, true, liveSharedPort, WireGuardManager.isRouteCallsEnabled(appCtx), false);
+                    XposedProxyReflector.nudgeTelegramConnections(telegramClassLoader, false);
+                }
+                WgSyncAndCreds.scheduleHookHeartbeatThrottled(appCtx);
+                return;
+            }
             if (!hasActiveOsNetwork(appCtx)) {
                 WireGuardManager.sConsecutiveHealthFailures = 0;
                 return;
@@ -1099,33 +1223,68 @@ final class WgHealthAndContinuity {
                         }, 250L);
                     }
                     WgDiagnosticsLog.record("TUNNEL", "CONVERGE_SHARED", "yielded port=" + myPort + " -> 48729");
+                    WgSyncAndCreds.scheduleHookHeartbeatImmediate(appCtx);
                     return;
                 }
             }
         } catch (Throwable ignored) {
         }
 
-        // 1b. Self-heal if SOCKS5 auth rejections spiked (stale Telegram mainconfig / SharedConfig creds)
+        // 1b. Self-heal if SOCKS5 auth rejections spiked, without disrupting a healthy host client
+        // when external unapproved clients probe the local loopback hub port.
         try {
             long rejectCount = Wgbridge.getSocksAuthRejectCount();
+            long nowElapsedDesync = SystemClock.elapsedRealtime();
             if (rejectCount >= 3L) {
                 Wgbridge.resetSocksAuthRejectCount();
                 WgSyncAndCreds.ensureSessionSocksCredentials(appCtx);
                 WireGuardManager.SocksCredsSnapshot creds = WireGuardManager.sSocksCreds;
                 Wgbridge.setSocksAuth(creds.user, creds.pass);
                 WgSyncAndCreds.syncAllowedProfilePasswordsToNative(appCtx);
-                ModuleHygieneManager.triggerDesyncRecoveryHygiene(appCtx, telegramClassLoader, "socks_auth_reject_3x");
-                long nowElapsedDesync = SystemClock.elapsedRealtime();
-                if (sLastSocksDesyncTelemetryMs == 0L || (nowElapsedDesync - sLastSocksDesyncTelemetryMs) >= 1_800_000L || rejectCount >= 10L) {
-                    sLastSocksDesyncTelemetryMs = nowElapsedDesync;
-                    WgTelemetryReporter.reportAnomalyAsync(appCtx, moduleApkPath, "SOCKS_AUTH_DESYNC", "rejects=" + rejectCount);
-                }
-                if (telegramClassLoader != null) {
-                    int p = (int) Wgbridge.getActivePort();
-                    if (p > 0) {
-                        WgProxyBinder.postBindTelegramProxy(appCtx, telegramClassLoader, true, p, WireGuardManager.isRouteCallsEnabled(appCtx), true);
+                boolean hostDegraded = isLocalHostTelegramDegraded(appCtx);
+                int action = evaluateDesyncRecoveryAction(hostDegraded, rejectCount, nowElapsedDesync);
+                if (action == 1) {
+                    ModuleHygieneManager.triggerDesyncRecoveryHygiene(appCtx, telegramClassLoader, "socks_auth_reject_3x");
+                    if (sLastSocksDesyncTelemetryMs == 0L
+                            || (nowElapsedDesync - sLastSocksDesyncTelemetryMs) >= 1_800_000L
+                            || rejectCount >= 10L) {
+                        sLastSocksDesyncTelemetryMs = nowElapsedDesync;
+                        WgTelemetryReporter.reportAnomalyAsync(
+                                appCtx,
+                                moduleApkPath,
+                                "SOCKS_AUTH_DESYNC",
+                                "rejects=" + rejectCount + " backoffMs=" + sLastDesyncBackoffMs
+                        );
+                    }
+                    if (telegramClassLoader != null) {
+                        int p = (int) Wgbridge.getActivePort();
+                        if (p > 0) {
+                            WgProxyBinder.postBindTelegramProxy(
+                                    appCtx,
+                                    telegramClassLoader,
+                                    true,
+                                    p,
+                                    WireGuardManager.isRouteCallsEnabled(appCtx),
+                                    true
+                            );
+                        }
+                    }
+                } else if (action == 0) {
+                    if (sLastExternalRejectLogMs == 0L || (nowElapsedDesync - sLastExternalRejectLogMs) >= 300_000L) {
+                        sLastExternalRejectLogMs = nowElapsedDesync;
+                        String tgSummary = WireGuardManager.inspectTelegramProxyHealthSummary(appCtx);
+                        WgDiagnosticsLog.record(
+                                "HYGIENE",
+                                "EXTERNAL_REJECT",
+                                "externalRejectCount=" + sExternalRejectEvents
+                                        + " delta=" + rejectCount
+                                        + " hostState=" + tgSummary
+                                        + " action=skipped_host_healthy"
+                        );
                     }
                 }
+            } else if (rejectCount == 0L && !isLocalHostTelegramDegraded(appCtx)) {
+                noteHealthyDesyncResetIfElapsed(nowElapsedDesync);
             }
         } catch (Throwable ignored) {
         }
@@ -1164,7 +1323,7 @@ final class WgHealthAndContinuity {
                             creds.pass
                     );
                     if (!wasReportedHealthy && telegramClassLoader != null) {
-                        WgProxyBinder.postBindTelegramProxy(appCtx, telegramClassLoader, true, activePort, WireGuardManager.isRouteCallsEnabled(appCtx), true);
+                        WgProxyBinder.postBindTelegramProxy(appCtx, telegramClassLoader, true, activePort, WireGuardManager.isRouteCallsEnabled(appCtx), false);
                     }
                 }
             } else if (telegramClassLoader != null) {
@@ -1197,7 +1356,7 @@ final class WgHealthAndContinuity {
                         creds.pass
                 );
                 if (telegramClassLoader != null) {
-                    WgProxyBinder.postBindTelegramProxy(appCtx, telegramClassLoader, true, activePort, WireGuardManager.isRouteCallsEnabled(appCtx), true);
+                    WgProxyBinder.postBindTelegramProxy(appCtx, telegramClassLoader, true, activePort, WireGuardManager.isRouteCallsEnabled(appCtx), false);
                 }
             }
         }

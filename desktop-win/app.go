@@ -211,12 +211,40 @@ func (a *App) RunSelfCheck() (string, error) {
 	return string(b), nil
 }
 
+func (a *App) loadWarmEndpoints() {
+	if a.store == nil {
+		return
+	}
+	p := filepath.Join(a.store.DataDir(), "warm_endpoints.json")
+	raw, err := os.ReadFile(p)
+	if err == nil && len(raw) > 0 {
+		wgbridge.ImportWarmEndpointPoolJSON(string(raw))
+	}
+}
+
+func (a *App) persistWarmEndpoints() {
+	if a.store == nil {
+		return
+	}
+	raw := wgbridge.ExportWarmEndpointPoolJSON()
+	if strings.TrimSpace(raw) == "" || raw == "[]" || raw == "null" {
+		return
+	}
+	dir := a.store.DataDir()
+	tmp := filepath.Join(dir, "warm_endpoints.json.tmp")
+	dst := filepath.Join(dir, "warm_endpoints.json")
+	if err := os.WriteFile(tmp, []byte(raw), 0600); err == nil {
+		_ = os.Rename(tmp, dst)
+	}
+}
+
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.bgCtx, a.bgCancel = context.WithCancel(context.Background())
 
 	syswin.DisableProcessPowerThrottling()
 	wgbridge.SetDesktopMode(true)
+	a.loadWarmEndpoints()
 	a.runVersionHygiene()
 	a.applyCoreSettings()
 
@@ -412,6 +440,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 }
 
 func (a *App) shutdown(_ context.Context) {
+	a.persistWarmEndpoints()
 	if a.bgCancel != nil {
 		a.bgCancel()
 	}
@@ -1095,8 +1124,9 @@ func (a *App) Connect(profileID string) error {
 	a.mu.Unlock()
 
 	a.emitStateChanged()
-	if wasConnected || ks {
-		wgbridge.SetTunnelStartupPending(true)
+	wgbridge.SetTunnelStartupPending(true)
+	if wasConnected {
+		wgbridge.StopWindowsVoipTun()
 	}
 
 	wgbridge.ResetSocksAuthRejectCount()
@@ -1160,6 +1190,7 @@ func (a *App) Connect(profileID string) error {
 	a.refreshTray()
 	a.emitStateChanged()
 	a.flushPendingTelemetryAsync()
+	go a.persistWarmEndpoints()
 	go a.refreshActiveProfileLiveTelemetry(prof.ID)
 	return nil
 }

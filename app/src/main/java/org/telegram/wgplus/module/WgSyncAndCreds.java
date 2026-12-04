@@ -53,7 +53,92 @@ import wgbridge.Wgbridge;
  */
 final class WgSyncAndCreds {
 
+    static final String KEY_SHARED_SYNC_HASH = "wg_shared_sync_hash";
+    private static volatile long sLastSyncPullElapsedMs = 0L;
+    private static volatile long sLastSyncPushElapsedMs = 0L;
+    private static volatile String sLastSyncPullSource = "none";
+    private static volatile long sSyncPushOk = 0L;
+    private static volatile long sSyncPushFail = 0L;
+    private static volatile long sSyncPullOk = 0L;
+    private static volatile long sSyncPullFail = 0L;
+
+    static String getSyncDiagnosticsSummary(Context ctx) {
+        long nowEl = 0L;
+        try {
+            nowEl = SystemClock.elapsedRealtime();
+        } catch (Throwable ignored) {
+        }
+        long pullAge = sLastSyncPullElapsedMs > 0L && nowEl >= sLastSyncPullElapsedMs
+                ? (nowEl - sLastSyncPullElapsedMs) / 1000L : -1L;
+        long pushAge = sLastSyncPushElapsedMs > 0L && nowEl >= sLastSyncPushElapsedMs
+                ? (nowEl - sLastSyncPushElapsedMs) / 1000L : -1L;
+        long rev = 0L;
+        String syncHash = "";
+        if (ctx != null) {
+            try {
+                SharedPreferences prefs = WireGuardManager.getPrefs(ctx);
+                rev = prefs.getLong(WireGuardManager.KEY_SHARED_STATE_REV, 0L);
+                syncHash = prefs.getString(KEY_SHARED_SYNC_HASH, "");
+            } catch (Throwable ignored) {
+            }
+        }
+        WireGuardManager.SocksCredsSnapshot creds = WireGuardManager.sSocksCreds;
+        return "rev=" + rev
+                + ", syncHash=" + (syncHash.isEmpty() ? "none" : syncHash)
+                + ", pullSrc=" + sLastSyncPullSource
+                + ", pullAgeSec=" + pullAge
+                + ", pushAgeSec=" + pushAge
+                + ", pullOkFail=" + sSyncPullOk + "/" + sSyncPullFail
+                + ", pushOkFail=" + sSyncPushOk + "/" + sSyncPushFail
+                + ", credsLoaded=" + (creds.pass != null && !creds.pass.isEmpty())
+                + ", xsharedUnavail=" + sXSharedPrefsUnavailable;
+    }
+
     private WgSyncAndCreds() {
+    }
+
+    static String computeSyncContentHash(JSONObject root) {
+        if (root == null) {
+            return "";
+        }
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append("a=").append(root.optString("activeProfileId", "").trim())
+                    .append("|en=").append(root.optBoolean("enabled", false))
+                    .append("|rc=").append(root.optBoolean("routeCalls", true))
+                    .append("|ks=").append(root.optBoolean("killSwitch", false))
+                    .append("|af=").append(root.optBoolean("autoFailover", false))
+                    .append("|doh=").append(root.optBoolean("dohEnabled", true))
+                    .append("|sk=").append(root.optBoolean("smartKeepalive", false))
+                    .append("|sb=").append(root.optBoolean("telegramSpeedBoost", true))
+                    .append("|lg=").append(root.optString("uiLang", "").trim())
+                    .append("|dk=").append(root.optInt("uiDark", -1));
+            JSONArray arr = root.optJSONArray("profiles");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject p = arr.optJSONObject(i);
+                    if (p == null) {
+                        continue;
+                    }
+                    sb.append(";p=").append(p.optString("id", "").trim())
+                            .append('|').append(p.optString("name", "").trim())
+                            .append('|').append(p.optString("endpoint", "").trim())
+                            .append('|').append(p.optString("publicKey", "").trim())
+                            .append('|').append(p.optInt("mtu", 1280))
+                            .append('|').append(p.optString("transportMode", "").trim())
+                            .append('|').append(p.optString("stripingMode", "").trim());
+                }
+            }
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(sb.toString().getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(16);
+            for (int i = 0; i < 8 && i < digest.length; i++) {
+                hex.append(String.format(Locale.US, "%02x", digest[i] & 0xff));
+            }
+            return hex.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     static Context getSocksPrefsContext() {
@@ -634,6 +719,7 @@ final class WgSyncAndCreds {
                     arr.put(obj);
                 }
                 root.put("profiles", arr);
+                root.put("syncHash", computeSyncContentHash(root));
             } catch (Throwable t) {
                 WgDiagnosticsLog.handleCriticalCatch("SYNC", "EXPORT_BUNDLE_ERR", t);
             }
@@ -653,9 +739,17 @@ final class WgSyncAndCreds {
                 long incomingRev = root.optLong("stateRev", 0L);
                 String localActiveId = prefs.getString(WireGuardManager.KEY_ACTIVE_PROFILE_ID, "").trim();
                 String incomingActiveId = root.optString("activeProfileId", "").trim();
+                String localSyncHash = prefs.getString(KEY_SHARED_SYNC_HASH, "").trim();
+                String incomingSyncHash = root.optString("syncHash", "").trim();
+                if (incomingSyncHash.isEmpty()) {
+                    incomingSyncHash = computeSyncContentHash(root);
+                }
                 boolean equalRevProfileDrift = (incomingRev == localRev)
                         && !incomingActiveId.isEmpty() && !incomingActiveId.equals(localActiveId);
-                if (keepIncomingRev && incomingRev <= localRev && !equalRevProfileDrift && WireGuardManager.hasAnyConfiguredProfile(context)) {
+                boolean equalRevContentDrift = (incomingRev == localRev)
+                        && !incomingSyncHash.isEmpty() && !incomingSyncHash.equals(localSyncHash);
+                if (keepIncomingRev && incomingRev <= localRev && !equalRevProfileDrift && !equalRevContentDrift
+                        && WireGuardManager.hasAnyConfiguredProfile(context)) {
                     return localRev;
                 }
                 JSONArray arr = root.optJSONArray("profiles");
@@ -677,6 +771,54 @@ final class WgSyncAndCreds {
                 }
                 boolean hasSecrets = root.optBoolean("hasSecrets", hasKeyedProfile);
                 if (keepIncomingRev && !hasSecrets && !profiles.isEmpty() && WireGuardManager.hasAnyConfiguredProfile(context)) {
+                    // Preserve local profile keys while syncing non-secret settings and metadata
+                    WireGuardManager.sSuppressSyncPush = true;
+                    try {
+                        List<WireGuardManager.TunnelConfig> existing = WireGuardManager.loadProfiles(context);
+                        java.util.HashMap<String, WireGuardManager.TunnelConfig> byId = new java.util.HashMap<>();
+                        for (WireGuardManager.TunnelConfig loc : existing) {
+                            if (loc != null && loc.id != null) {
+                                byId.put(loc.id, loc);
+                            }
+                        }
+                        for (WireGuardManager.TunnelConfig inc : profiles) {
+                            WireGuardManager.TunnelConfig loc = inc != null ? byId.get(inc.id) : null;
+                            if (loc != null) {
+                                if (inc.name != null && !inc.name.isEmpty()) loc.name = inc.name;
+                                if (inc.endpoint != null && !inc.endpoint.isEmpty()) loc.endpoint = inc.endpoint;
+                                if (inc.publicKey != null && !inc.publicKey.isEmpty()) loc.publicKey = inc.publicKey;
+                                if (inc.mtu >= 1100) loc.mtu = inc.mtu;
+                                if (inc.transportMode != null && !inc.transportMode.isEmpty()) loc.transportMode = inc.transportMode;
+                                if (inc.stripingMode != null && !inc.stripingMode.isEmpty()) loc.stripingMode = inc.stripingMode;
+                            }
+                        }
+                        boolean enabled = root.optBoolean("enabled", WireGuardManager.isAutoConnectEnabled(context));
+                        boolean routeCalls = root.optBoolean("routeCalls", WireGuardManager.isRouteCallsEnabled(context));
+                        String nextActive = (!incomingActiveId.isEmpty() && byId.containsKey(incomingActiveId))
+                                ? incomingActiveId : localActiveId;
+                        WireGuardManager.persistProfilesLocked(prefs, existing, nextActive, enabled, routeCalls);
+                        SharedPreferences.Editor ed = prefs.edit()
+                                .putBoolean(WireGuardManager.KEY_ROUTE_CALLS, routeCalls)
+                                .putBoolean(WireGuardManager.KEY_KILL_SWITCH, root.optBoolean("killSwitch", false))
+                                .putBoolean(WireGuardManager.KEY_AUTO_FAILOVER, root.optBoolean("autoFailover", false))
+                                .putBoolean(WireGuardManager.KEY_DOH_ENABLED, root.optBoolean("dohEnabled", true))
+                                .putBoolean(WireGuardManager.KEY_SMART_KEEPALIVE, root.optBoolean("smartKeepalive", false))
+                                .putBoolean(WgSpeedBooster.KEY_SPEED_BOOST_ENABLED, root.optBoolean("telegramSpeedBoost", true));
+                        if (!incomingSyncHash.isEmpty()) {
+                            ed.putString(KEY_SHARED_SYNC_HASH, incomingSyncHash);
+                        }
+                        String uiLang = root.optString("uiLang", "");
+                        if (!uiLang.isEmpty()) {
+                            ed.putString(WireGuardManager.KEY_UI_LANG, uiLang);
+                        }
+                        int uiDark = root.optInt("uiDark", -1);
+                        if (uiDark == 0 || uiDark == 1) {
+                            ed.putBoolean(WireGuardManager.KEY_UI_DARK, uiDark == 1);
+                        }
+                        ed.commit();
+                    } finally {
+                        WireGuardManager.sSuppressSyncPush = false;
+                    }
                     return localRev;
                 }
                 long nextRev = keepIncomingRev ? incomingRev : Math.max(localRev + 1L, incomingRev + 1L);
@@ -700,6 +842,9 @@ final class WgSyncAndCreds {
                             .putBoolean(WireGuardManager.KEY_SMART_KEEPALIVE, root.optBoolean("smartKeepalive", false))
                             .putBoolean(WgSpeedBooster.KEY_SPEED_BOOST_ENABLED, root.optBoolean("telegramSpeedBoost", true))
                             .putBoolean(WireGuardManager.KEY_MIGRATED_FORCED_CONTINUITY_V1, true);
+                    if (!incomingSyncHash.isEmpty()) {
+                        ed.putString(KEY_SHARED_SYNC_HASH, incomingSyncHash);
+                    }
                     if (!keepIncomingRev || hasSecrets || profiles.isEmpty()) {
                         ed.putLong(WireGuardManager.KEY_SHARED_STATE_REV, nextRev);
                     }
@@ -747,6 +892,12 @@ final class WgSyncAndCreds {
                         }
                     }
                     ed.commit();
+                    try {
+                        if (NativeBridgeLoader.isLoaded() && Wgbridge.isRunning()) {
+                            syncAllowedProfilePasswordsToNative(context);
+                        }
+                    } catch (Throwable ignored) {
+                    }
                 } finally {
                     WireGuardManager.sSuppressSyncPush = false;
                 }
@@ -771,6 +922,7 @@ final class WgSyncAndCreds {
         try {
             Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
             String json = null;
+            String src = "none";
             try {
                 Bundle res = appCtx.getContentResolver().call(
                         WireGuardManager.STATUS_PROVIDER_URI,
@@ -780,26 +932,46 @@ final class WgSyncAndCreds {
                 );
                 if (res != null) {
                     json = res.getString(KeepaliveStatusProvider.RESULT_JSON, "");
+                    if (json != null && !json.isEmpty()) {
+                        src = "provider";
+                    }
                 }
             } catch (Throwable ignored) {
             }
             // Prefer full-secret local root mirror BEFORE XSharedPreferences (which strips keys).
             if (json == null || json.isEmpty()) {
                 json = readSyncBundleFromLocalMirrorFile(appCtx);
+                if (json != null && !json.isEmpty()) {
+                    src = "mirror_file";
+                }
             }
             if (json == null || json.isEmpty()) {
                 json = readSyncBundleFromXSharedPrefs();
+                if (json != null && !json.isEmpty()) {
+                    src = "xshared";
+                }
             }
             if (json == null || json.isEmpty()) {
+                sSyncPullFail++;
                 return false;
             }
+            sLastSyncPullSource = src;
+            sLastSyncPullElapsedMs = SystemClock.elapsedRealtime();
+            sSyncPullOk++;
             JSONObject obj = new JSONObject(json);
             long remoteRev = obj.optLong("stateRev", 0L);
             long localRev = WireGuardManager.getPrefs(appCtx).getLong(WireGuardManager.KEY_SHARED_STATE_REV, 0L);
             String remoteActiveId = obj.optString("activeProfileId", "").trim();
             String localActiveId = WireGuardManager.getPrefs(appCtx).getString(WireGuardManager.KEY_ACTIVE_PROFILE_ID, "").trim();
+            String remoteSyncHash = obj.optString("syncHash", "").trim();
+            if (remoteSyncHash.isEmpty()) {
+                remoteSyncHash = computeSyncContentHash(obj);
+            }
+            String localSyncHash = WireGuardManager.getPrefs(appCtx).getString(KEY_SHARED_SYNC_HASH, "").trim();
             boolean equalRevProfileDrift = (remoteRev == localRev)
                     && !remoteActiveId.isEmpty() && !remoteActiveId.equals(localActiveId);
+            boolean equalRevContentDrift = (remoteRev == localRev)
+                    && !remoteSyncHash.isEmpty() && !remoteSyncHash.equals(localSyncHash);
             JSONArray remoteProfiles = obj.optJSONArray("profiles");
             boolean remoteHasPeer = false;
             if (remoteProfiles != null) {
@@ -811,7 +983,8 @@ final class WgSyncAndCreds {
                     }
                 }
             }
-            if (remoteRev > localRev || equalRevProfileDrift || (remoteHasPeer && !WireGuardManager.hasAnyConfiguredProfile(appCtx))) {
+            if (remoteRev > localRev || equalRevProfileDrift || equalRevContentDrift
+                    || (remoteHasPeer && !WireGuardManager.hasAnyConfiguredProfile(appCtx))) {
                 long applied = importSharedSyncBundleJson(appCtx, json, true);
                 return applied >= 0L;
             }
@@ -821,6 +994,7 @@ final class WgSyncAndCreds {
                 scheduleSyncPushToProvider(appCtx);
             }
         } catch (Throwable t) {
+            sSyncPullFail++;
             WgDiagnosticsLog.handleCriticalCatch("SYNC", "PULL_STATE_ERR", t);
         }
         return false;
@@ -841,6 +1015,9 @@ final class WgSyncAndCreds {
         prefs.edit().putLong(WireGuardManager.KEY_SHARED_STATE_REV, nextRev).apply();
         if ("org.telegram.wgplus.module".equals(appCtx.getPackageName())) {
             publishWorldReadableSyncBundle(appCtx);
+            KeepaliveStatusProvider.notifySyncChanged(appCtx);
+            sLastSyncPushElapsedMs = SystemClock.elapsedRealtime();
+            sSyncPushOk++;
             return;
         }
         WireGuardManager.SYNC_EXEC.execute(() -> {
@@ -854,21 +1031,25 @@ final class WgSyncAndCreds {
                         extras
                 );
                 if (res != null) {
+                    sLastSyncPushElapsedMs = SystemClock.elapsedRealtime();
+                    sSyncPushOk++;
                     long canonicalRev = res.getLong("stateRev", -1L);
                     if (canonicalRev > 0L) {
                         WireGuardManager.getPrefs(appCtx).edit().putLong(WireGuardManager.KEY_SHARED_STATE_REV, canonicalRev).apply();
                     }
+                } else {
+                    sSyncPushFail++;
                 }
             } catch (Throwable t) {
+                sSyncPushFail++;
                 WgDiagnosticsLog.handleCriticalCatch("SYNC", "PUSH_STATE_ERR", t);
             }
-            publishWorldReadableSyncBundle(appCtx);
         });
     }
 
     @SuppressWarnings("deprecation")
     static void publishWorldReadableSyncBundle(Context appCtx) {
-        if (appCtx == null) {
+        if (appCtx == null || !"org.telegram.wgplus.module".equals(appCtx.getPackageName())) {
             return;
         }
         final String fullJson = exportSharedSyncBundleJson(appCtx, true);
@@ -886,7 +1067,7 @@ final class WgSyncAndCreds {
     }
 
     private static void mirrorSyncBundleToClientsAsync(final Context appCtx, final String json) {
-        if (appCtx == null || json == null || json.isEmpty()) {
+        if (appCtx == null || json == null || json.isEmpty() || !"org.telegram.wgplus.module".equals(appCtx.getPackageName())) {
             return;
         }
         WireGuardManager.SYNC_EXEC.execute(() -> {
@@ -1074,6 +1255,19 @@ final class WgSyncAndCreds {
             return;
         }
         WireGuardManager.sLastHookHeartbeatMs = now;
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        WireGuardManager.SYNC_EXEC.execute(() -> reportHookActiveToProvider(appCtx, pkg));
+    }
+
+    static void scheduleHookHeartbeatImmediate(Context context) {
+        if (context == null) {
+            return;
+        }
+        String pkg = context.getPackageName();
+        if (pkg == null || pkg.isEmpty() || "org.telegram.wgplus.module".equals(pkg)) {
+            return;
+        }
+        WireGuardManager.sLastHookHeartbeatMs = SystemClock.elapsedRealtime();
         final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         WireGuardManager.SYNC_EXEC.execute(() -> reportHookActiveToProvider(appCtx, pkg));
     }

@@ -26,19 +26,19 @@
 
 <div dir="rtl">
 
-[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml/badge.svg?branch=qa/v2.1.1-cloud-verify)](https://github.com/AliHaider704/wgplus/actions/runs/47057363739) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
+[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml/badge.svg?branch=qa/v2.1.2-cloud-verify)](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
 
-> **حالة Firebase Test Lab (`v2.1.1`):** **ناجح (`8/8` اختبارات) على أجهزة حقيقية** (`houji` شاومي أندرويد 15 / API 35 و`b8q` سامسونج أندرويد 17 / API 37) في [التشغيل #47057363739](https://github.com/AliHaider704/wgplus/actions/runs/47057363739)، مع نجاح كامل `7/7` في [تشغيل CI #47057363796](https://github.com/AliHaider704/wgplus/actions/runs/47057363796).
+> **حالة الإصدار المرشح (`v2.1.2`):** تم التحقق محليًا عبر ويندوز (`10/10` حزم اختبار، `--self-check`، توقيع Ed25519 `.sig`) ومحرك Go (`79/79` اختبارًا محليًا واختبارات Cloudflare الحية حتى `107.98 Mbps` للرفع) وأندرويد (`52/52` Debug+Release وتدقيق APK و`apksigner`) وجهازَي `SM-S918B` و`Redmi K30`. يجري تشغيل فحوصات السحابة CI وFirebase Test Lab على فرع `qa/v2.1.2-cloud-verify`.
 
-## التحميل (`v2.1.1`)
+## التحميل (`v2.1.2`)
 
 | المنصة | رابط التحميل | المتطلبات | الملاحظات |
 |--------|--------------|-----------|-----------|
-| **ويندوز (ملف `.exe` مفرد، `20.91 MB`)** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) | ويندوز 10/11 (x64) | تشغيل مباشر، تشفير DPAPI، أيقونة شريط النظام، توجيه معزول للمكالمات |
-| **ويندوز المحمول (`.zip`، `8.03 MB`)** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) | ويندوز 10/11 (x64)، فلاش/مجلد | يحتوي `portable.flag`، حفظ محلي كامل بدون AppData |
-| **أندرويد ARM64 (`6.17 MB` - موصى به)** | [`WireGuardPlus-2.1.1-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.1-arm64-v8a.apk) | أندرويد 5.0+ (arm64-v8a) | بدون روت عبر LSPatch أو التطبيق المستقل، أو بالروت عبر LSPosed / Vector |
-| **أندرويد ARMv7 (`6.19 MB`)** | [`WireGuardPlus-2.1.1-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.1-armeabi-v7a.apk) | أندرويد 5.0+ (armeabi-v7a) | للأجهزة ذات معمارية 32 بت |
-| **أندرويد الشاملة (`13.37 MB`)** | [`WireGuardPlus-2.1.1.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.1.apk) | أندرويد 5.0+ (arm64 + armv7a) | نسخة شاملة متوافقة مع التحديثات التلقائية |
+| **ويندوز (ملف `.exe` مفرد، `20.99 MB`)** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) | ويندوز 10/11 (x64) | تشغيل مباشر، تشفير DPAPI، أيقونة شريط النظام، توجيه معزول للمكالمات |
+| **ويندوز المحمول (`.zip`، `8.06 MB`)** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) | ويندوز 10/11 (x64)، فلاش/مجلد | يحتوي `portable.flag`، حفظ محلي كامل بدون AppData |
+| **أندرويد ARM64 (`6.21 MB` - موصى به)** | [`WireGuardPlus-2.1.2-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.2-arm64-v8a.apk) | أندرويد 5.0+ (arm64-v8a) | بدون روت عبر LSPatch أو التطبيق المستقل، أو بالروت عبر LSPosed / Vector |
+| **أندرويد ARMv7 (`6.24 MB`)** | [`WireGuardPlus-2.1.2-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.2-armeabi-v7a.apk) | أندرويد 5.0+ (armeabi-v7a) | للأجهزة ذات معمارية 32 بت |
+| **أندرويد الشاملة (`13.44 MB`)** | [`WireGuardPlus-2.1.2.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.2.apk) | أندرويد 5.0+ (arm64 + armv7a) | نسخة شاملة متوافقة مع التحديثات التلقائية |
 
 تحقق من تطابق الملفات عبر [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([توقيع Ed25519 `.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig))، أو شاهد [فيديو الشرح (`MP4`)](https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4)، أو انضم إلى [قناة تيليجرام الرسمية](https://t.me/wgplus_official).
 
@@ -129,8 +129,8 @@ flowchart LR
 ## المميزات الأساسية
 
 - **عزل حقيقي داخل تيليجرام (بدون خانة VPN أو تعارض الشبكات):** يشغّل `wireguard-go` و`gVisor` في مساحة المستخدم (`desktopMode` يرفع طوابير النفق إلى `8192` وتجميع `128` حزمة ونوافذ TCP حتى `16 MB` على الكمبيوتر) بحيث لا يمر أي تطبيق آخر عبر النفق.
-- **تمويه AmneziaWG 1.0 / 1.5 (`I1`-`I5`) ومحرك Cloudflare الذكي (`MASQUE` + `WARP`، `v2.1.1`):** دعم كامل لقيم `Jc`/`Jmin`/`Jmax` و`S1`-`S4` و`H1`-`H4` وحزم التوقيع `I1`-`I5` (محاكاة QUIC)، وتسجيل MASQUE بخطوة واحدة (`HTTP/3 QUIC` عبر `443`/`8095`/`8443` مع سقف `MTU 1180` وخط رجعة تلقائي عبر `HTTP/2 TCP`)، واختيار تلقائي ذكي غير منحاز بين MASQUE و WARP، وتعدد قنوات 4x لكسر تقييد السرعة.
-- **مسرّع تيليجرام، كاشف التضارب الدقيق، وتبديل الحسابات (`v2.1.1`):** يرفع كفاءة تنزيل ورفع MTProto مع تهيئة مسبقة لمراكز بيانات الوسائط، وكاشف تضارب ذكي لإضافات التسريع الخارجية فقط دون إنذارات كاذبة عند إطفائها في TeleVip، ودعم كامل لتعدد الحسابات (`switchToAccount`) والنسخ المعتمة R8 بدون تعليق «جاري الاتصال بالخادم الوكيل».
+- **تمويه AmneziaWG 1.0 / 1.5 (`I1`-`I5`) ومحرك Cloudflare الذكي (`MASQUE` + `WARP`، `v2.1.2`):** دعم كامل لقيم `Jc`/`Jmin`/`Jmax` و`S1`-`S4` و`H1`-`H4` وحزم التوقيع `I1`-`I5` (محاكاة QUIC)، وتسجيل MASQUE بخطوة واحدة (`HTTP/3 QUIC` عبر `443`/`8095`/`8443` مع سقف `1280` وتفعيل PMTUD عند عدم التداخل وحد `<= 1240` عند التداخل وخط رجعة تلقائي عبر `HTTP/2 TCP`)، وتعطيل `TCPRecovery(0)` مع `NewReno` لرفع سرعة الرفع الأحادي، وعناوين Cloudflare احتياطية مدمجة في DoH، واختيار تلقائي ذكي غير منحاز مع تحويل فوري عند انقطاع طلبات TCP وتعدد قنوات 4x لكسر التقييد.
+- **مسرّع تيليجرام، كاشف التضارب الدقيق، واستمرارية النسخ المتعددة (`v2.1.2`):** يرفع كفاءة تنزيل ورفع MTProto مع تهيئة مسبقة لمراكز بيانات الوسائط، وكاشف تضارب ذكي لإضافات التسريع الخارجية فقط دون إنذارات كاذبة عند إطفائها في TeleVip، وفرض نسخة وحيدة فقط من خدمة `wgplus_daemon`، ودعم كامل لتعدد الحسابات (`switchToAccount`) والنسخ المعتمة R8، وسجلات تشخيصية شاملة ومعمّاة عبر أندرويد وويندوز ومحرك Go.
 - **حماية مدرعة لمنفذ التوجيه والمفاتيح (`v1.9.0`):** على ويندوز، يجمع بين جدار `iphlpapi` والتحقق من توقيع Authenticode (`WinVerifyTrust`) ومصادقة RFC 1929 ومانع التسريب الصارم. وعلى أندرويد، يفرض مصادقة SOCKS5 محليًا، ويتحقق من شهادة توقيع التطبيقات المستدعية في `KeepaliveStatusProvider`، ويلغي التخزين النصي في `WgKeystoreCrypto` (`AndroidKeyStore` أو `0600` AES-256-GCM)، ويفرض منفذ الإغلاق `9` عند تفعيل مانع التسريب، ويشفّر النسخ الاحتياطي المصدّر بكلمة مرور (`wgplus-backup-v1`).
 - **منظومة المستشعرات السيادية 24/7 والفتح الفوري `0ms` (`v2.0.3`):** يجدد مصافحة النفق استباقيًا في الخلفية عند `115` ثانية مع سبات ذكي `0% CPU` عند انقطاع الإنترنت، ويستعد مسبقًا فور إضاءة الشاشة على أندرويد وويندوز (`GUID_CONSOLE_DISPLAY_STATE`)، ويعطل خنق الطاقة `EcoQoS` على ويندوز 11، ويُلغي ومضة «في انتظار الشبكة» عند العودة للنفق الساخن، ويضبط تلقائيًا سقف `MTU 1200` فوق شبكات الـ VPN الخارجية، مع زر ربط `tg://socks` مباشر بضغطة واحدة بدون روت للنسخة المستقلة.
 - **مكالمات صوتية ومرئية مستقرة (`v2.0.3`):** على أندرويد، ينشئ ممرّات محلية مخصصة على `127.0.0.1` (`UDP`/`TCP` عبر `voip_relay.go`) مع جسر STUN/TURN TCP-إلى-UDP ونسخ بديلة متزامنة لكل خادم مكالمة مع تعطيل P2P تلقائيًا. وعلى ويندوز، ينقل محول `WireGuardPlusCalls` (`Wintun v0.14.1`) حزم مكالمات تيليجرام فقط ضمن 9 نطاقات `IPv4` رسمية (مع حظر ضجيج الشبكة المحلية NetBIOS) وإبقاء **نظير لنظير: لا أحد** داخل تيليجرام لحماية عنوانك.
@@ -157,7 +157,7 @@ flowchart LR
 
 يتطلب **أندرويد 5.0+** (**أندرويد 11+** للتفعيل الصامت عبر التصحيح اللاسلكي).
 
-1. حمّل [`WireGuardPlus-2.1.1-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.1-arm64-v8a.apk) (`6.17 MB`) أو [`WireGuardPlus-2.1.1-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.1-armeabi-v7a.apk) (`6.19 MB`) أو [`WireGuardPlus-2.1.1.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.1.apk) (الشاملة).
+1. حمّل [`WireGuardPlus-2.1.2-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.2-arm64-v8a.apk) (`6.21 MB`) أو [`WireGuardPlus-2.1.2-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.2-armeabi-v7a.apk) (`6.24 MB`) أو [`WireGuardPlus-2.1.2.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.2.apk) (الشاملة).
 2. **بدون روت (LSPatch):** ادمج أي نسخة مدعومة (**Telegram** أو **Telegram Plus** أو **Nagram** أو **AyuGram** أو **Telegraph** أو **Telegram Gold** أو **Telegram X**) عبر [JingMatrix LSPatch](https://github.com/JingMatrix/LSPatch) بوضع **Portable** أو **Local**، ثم ثبّت تيليجرام وافتح تطبيق **نفق وايرجارد بلس** لإكمال ربط التصحيح اللاسلكي ذي الـ 6 أرقام لمرة واحدة.
    - **مع روت (LSPosed / Vector):** فعّل **WireGuard Plus** في **LSPosed / Vector -> Modules** وحدد تطبيقات تيليجرام ثم امنح الروت داخل التطبيق لحماية صامتة.
 3. داخل تيليجرام افتح **الإعدادات -> البيانات والتخزين -> إعدادات البروكسي -> نفق وايرجارد** وأضف ملفك واتصل.
@@ -168,7 +168,7 @@ flowchart LR
 
 ## التحقق من الملفات و SmartScreen وشفافية الشبكة (ويندوز)
 
-للتحقق من سلامة ملف ويندوز ومطابقته لملف [`SHA256SUMS.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS.txt) عبر PowerShell:
+للتحقق من سلامة ملف ويندوز ومطابقته لملف [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([توقيع Ed25519 `.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig)) عبر PowerShell:
 
 ```powershell
 Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256

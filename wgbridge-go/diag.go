@@ -9,6 +9,8 @@ import (
 	"errors"
 	"net"
 	"regexp"
+	goruntime "runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,8 +21,9 @@ import (
 )
 
 const (
-	diagMaxEntries = 512
-	backupFormatV1 = "wgplus-backup-v1"
+	diagMaxEntries      = 512
+	diagErrorMaxEntries = 256
+	backupFormatV1      = "wgplus-backup-v1"
 )
 
 type diagEntry struct {
@@ -30,9 +33,32 @@ type diagEntry struct {
 	Message   string `json:"msg"`
 }
 
+type compactDiagEntry struct {
+	Timestamp string `json:"ts"`
+	LastTs    string `json:"lastTs,omitempty"`
+	Count     int    `json:"count,omitempty"`
+	Category  string `json:"cat"`
+	Code      string `json:"code"`
+	Message   string `json:"msg"`
+}
+
+type endpointScoreEntry struct {
+	Transport string `json:"transport"`
+	Port      int    `json:"port"`
+	Attempts  uint64 `json:"attempts"`
+	Ok        uint64 `json:"ok"`
+	Fails     uint64 `json:"fails"`
+	LastRttMs int64  `json:"lastRttMs"`
+	LastErr   string `json:"lastErr,omitempty"`
+}
+
 var (
-	diagMu      sync.Mutex
-	diagEntries []diagEntry
+	diagMu           sync.Mutex
+	diagEntries      []diagEntry
+	diagErrorEntries []diagEntry
+
+	endpointScoreMu  sync.Mutex
+	endpointScoreMap = make(map[string]*endpointScoreEntry)
 
 	udpSocketsOpened     atomic.Uint64
 	udpPacketsTx         atomic.Uint64
@@ -42,7 +68,7 @@ var (
 	udpIpv6DialFastFails atomic.Uint64
 	watchdogRecoveries   atomic.Uint64
 
-	diagSecretKVRe     = regexp.MustCompile(`(?i)\b((?:socks_?|proxy_?|shared_?)?(?:private_?key|preshared_?key|pass(?:word|phrase)?|secret|auth|token))\s*[:=]\s*([^\s,;]+)`)
+	diagSecretKVRe     = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])((?:private_?key|preshared_?key|(?:(?:socks|proxy|shared)_?)?(?:pass(?:word|phrase)?|secret|token)|(?:proxy|shared)_?auth|auth)\s*[:=]\s*)([^\s,;]+)`)
 	diagB64KeyRe       = regexp.MustCompile(`[A-Za-z0-9+/]{42,44}=`)
 	diagHexKeyRe       = regexp.MustCompile(`\b[0-9a-fA-F]{64}\b`)
 	diagPublicIpPortRe = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}:\d{1,5}\b`)
@@ -53,7 +79,7 @@ func sanitizeDiagMessage(msg string) string {
 	if s == "" {
 		return ""
 	}
-	s = diagSecretKVRe.ReplaceAllString(s, "$1=[REDACTED]")
+	s = diagSecretKVRe.ReplaceAllString(s, "${1}${2}[REDACTED]")
 	s = diagPublicIpPortRe.ReplaceAllStringFunc(s, func(m string) string {
 		if strings.HasPrefix(m, "127.") {
 			return m
@@ -68,20 +94,133 @@ func sanitizeDiagMessage(msg string) string {
 	return s
 }
 
-// RecordDiag appends a sanitized diagnostic event into the bounded in-memory ring buffer.
+func isDiagErrorOrWarn(category, code string) bool {
+	u := strings.ToUpper(category + "/" + code)
+	for _, tok := range []string{
+		"ERR", "FAIL", "WARN", "REJECT", "STALL", "DROP",
+		"BLACKHOLE", "TIMEOUT", "DENY", "MISMATCH", "EXHAUSTED",
+		"PANIC", "CRASH", "CLAMP", "ABORT", "THROTTLED", "FALLBACK",
+	} {
+		if strings.Contains(u, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func compactDiagEntries(entries []diagEntry, maxOut int) []compactDiagEntry {
+	if len(entries) == 0 {
+		return []compactDiagEntry{}
+	}
+	out := make([]compactDiagEntry, 0, len(entries))
+	for _, e := range entries {
+		if n := len(out); n > 0 && out[n-1].Category == e.Category && out[n-1].Code == e.Code && out[n-1].Message == e.Message {
+			if out[n-1].Count == 0 {
+				out[n-1].Count = 1
+			}
+			out[n-1].Count++
+			out[n-1].LastTs = e.Timestamp
+			continue
+		}
+		out = append(out, compactDiagEntry{
+			Timestamp: e.Timestamp,
+			Count:     1,
+			Category:  e.Category,
+			Code:      e.Code,
+			Message:   sanitizeDiagMessage(e.Message),
+		})
+	}
+	if maxOut > 0 && len(out) > maxOut {
+		out = out[len(out)-maxOut:]
+	}
+	return out
+}
+
+// RecordEndpointScore records privacy-safe per-transport/port dial metrics (never stores raw IPs).
+func RecordEndpointScore(transport, endpoint string, ok bool, rttMs int64, errMsg string) {
+	tr := strings.TrimSpace(transport)
+	if tr == "" {
+		tr = "unknown"
+	}
+	port := 0
+	if _, portStr, err := net.SplitHostPort(strings.TrimSpace(endpoint)); err == nil {
+		if p, pErr := strconv.Atoi(portStr); pErr == nil && p > 0 {
+			port = p
+		}
+	}
+	key := tr + "|" + strconv.Itoa(port)
+	endpointScoreMu.Lock()
+	ent, exists := endpointScoreMap[key]
+	if !exists {
+		if len(endpointScoreMap) >= 32 {
+			clear(endpointScoreMap)
+		}
+		ent = &endpointScoreEntry{Transport: tr, Port: port}
+		endpointScoreMap[key] = ent
+	}
+	ent.Attempts++
+	if ok {
+		ent.Ok++
+		if rttMs > 0 {
+			ent.LastRttMs = rttMs
+		}
+	} else {
+		ent.Fails++
+		if strings.TrimSpace(errMsg) != "" {
+			ent.LastErr = sanitizeDiagMessage(errMsg)
+		}
+	}
+	endpointScoreMu.Unlock()
+}
+
+func snapshotEndpointScoreboard() []endpointScoreEntry {
+	endpointScoreMu.Lock()
+	out := make([]endpointScoreEntry, 0, len(endpointScoreMap))
+	for _, ent := range endpointScoreMap {
+		out = append(out, *ent)
+	}
+	endpointScoreMu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Attempts != out[j].Attempts {
+			return out[i].Attempts > out[j].Attempts
+		}
+		if out[i].Transport != out[j].Transport {
+			return out[i].Transport < out[j].Transport
+		}
+		return out[i].Port < out[j].Port
+	})
+	if len(out) > 16 {
+		out = out[:16]
+	}
+	return out
+}
+
+// RecordDiag appends a sanitized diagnostic event into the bounded in-memory ring buffer
+// and mirrors error/warning/anomaly events into the dedicated error ring buffer.
 func RecordDiag(category, code, message string) {
+	cat := strings.TrimSpace(category)
+	cd := strings.TrimSpace(code)
 	entry := diagEntry{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
-		Category:  strings.TrimSpace(category),
-		Code:      strings.TrimSpace(code),
+		Category:  cat,
+		Code:      cd,
 		Message:   sanitizeDiagMessage(message),
 	}
+	isErr := isDiagErrorOrWarn(cat, cd)
 	diagMu.Lock()
 	if len(diagEntries) >= diagMaxEntries {
 		copy(diagEntries, diagEntries[1:])
 		diagEntries[len(diagEntries)-1] = entry
 	} else {
 		diagEntries = append(diagEntries, entry)
+	}
+	if isErr {
+		if len(diagErrorEntries) >= diagErrorMaxEntries {
+			copy(diagErrorEntries, diagErrorEntries[1:])
+			diagErrorEntries[len(diagErrorEntries)-1] = entry
+		} else {
+			diagErrorEntries = append(diagErrorEntries, entry)
+		}
 	}
 	diagMu.Unlock()
 }
@@ -100,15 +239,21 @@ func GetDiagnosticsJSON() string {
 	return string(raw)
 }
 
-// ClearDiagnostics clears the diagnostic ring buffer and resets error/drop telemetry counters.
+// ClearDiagnostics clears the diagnostic and error ring buffers and resets telemetry counters.
 func ClearDiagnostics() {
 	diagMu.Lock()
 	diagEntries = nil
+	diagErrorEntries = nil
 	diagMu.Unlock()
+	endpointScoreMu.Lock()
+	clear(endpointScoreMap)
+	endpointScoreMu.Unlock()
 	udpGuardDrops.Store(0)
 	udpSendErrors.Store(0)
 	udpIpv6DialFastFails.Store(0)
 	watchdogRecoveries.Store(0)
+	peakRxBps.Store(0)
+	peakTxBps.Store(0)
 }
 
 // GetUdpTelemetryJSON returns real-time Full-Cone UDP ASSOCIATE and watchdog counters as JSON.
@@ -251,20 +396,14 @@ func BuildEngineDiagnosticsBundleJSON() string {
 	clientStatsMu.RUnlock()
 
 	diagMu.Lock()
-	startIdx := 0
-	if len(diagEntries) > 120 {
-		startIdx = len(diagEntries) - 120
-	}
-	ringCopy := make([]diagEntry, 0, len(diagEntries)-startIdx)
-	for _, entry := range diagEntries[startIdx:] {
-		ringCopy = append(ringCopy, diagEntry{
-			Timestamp: entry.Timestamp,
-			Category:  entry.Category,
-			Code:      entry.Code,
-			Message:   sanitizeDiagMessage(entry.Message),
-		})
-	}
+	ringRaw := append([]diagEntry(nil), diagEntries...)
+	errRaw := append([]diagEntry(nil), diagErrorEntries...)
 	diagMu.Unlock()
+	ringCopy := compactDiagEntries(ringRaw, 240)
+	errCopy := compactDiagEntries(errRaw, 80)
+
+	var memStats goruntime.MemStats
+	goruntime.ReadMemStats(&memStats)
 
 	arb := getArbiterDecisionSnapshot()
 	var verifySummary map[string]any
@@ -312,6 +451,28 @@ func BuildEngineDiagnosticsBundleJSON() string {
 			"endpointPort":             epPort,
 			"clients":                  clients,
 		},
+		"tcpDialStats": getTcpDialTelemetrySnapshot(),
+		"throughput": map[string]any{
+			"curRxBps":      currentRxBps.Load(),
+			"curTxBps":      currentTxBps.Load(),
+			"peakRxBps":     peakRxBps.Load(),
+			"peakTxBps":     peakTxBps.Load(),
+			"h3TxErrs":      masqueH3TxErrs.Load(),
+			"h3RxErrs":      masqueH3RxErrs.Load(),
+			"h2TxErrs":      masqueH2TxErrs.Load(),
+			"h2RxErrs":      masqueH2RxErrs.Load(),
+			"dgramClamps":   masqueDgramClamps.Load(),
+			"warmEndpoints": getWarmEndpointCount(),
+		},
+		"dohStats":           getDohTelemetrySnapshot(),
+		"endpointScoreboard": snapshotEndpointScoreboard(),
+		"runtime": map[string]any{
+			"goVersion":   goruntime.Version(),
+			"goroutines":  goruntime.NumGoroutine(),
+			"heapAllocMB": float64(memStats.HeapAlloc) / (1024.0 * 1024.0),
+			"sysMB":       float64(memStats.Sys) / (1024.0 * 1024.0),
+			"numGC":       memStats.NumGC,
+		},
 		"udpTelemetry": map[string]any{
 			"activeTcpConns":       activeTcpConns.Load(),
 			"activeUdpAssocs":      activeUdpAssocs.Load(),
@@ -339,8 +500,9 @@ func BuildEngineDiagnosticsBundleJSON() string {
 			"masqueQuicErrors": masqueQuicErrCount.Load(),
 			"mtuStepDowns":     mtuStepDownCount.Load(),
 		},
-		"voipRelays": getVoipRelaysDiagSnapshot(),
-		"ringBuffer": ringCopy,
+		"voipRelays":  getVoipRelaysDiagSnapshot(),
+		"errorBuffer": errCopy,
+		"ringBuffer":  ringCopy,
 	}
 	if verifySummary != nil {
 		bundle["lastVerify"] = verifySummary

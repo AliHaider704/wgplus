@@ -8,6 +8,7 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Base64;
 import android.util.Log;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Fully independent Sovereign Privilege Bridge without any external Shizuku dependency.
@@ -66,6 +68,60 @@ public final class PrivilegeBridge {
     private static volatile boolean sLastDaemonAlive;
     private static volatile int sLastDaemonUid = -1;
     private static volatile long sLastDaemonLaunchMs;
+    private static final AtomicLong sSuInvocations = new AtomicLong(0L);
+    private static final AtomicLong sDaemonBootstrapCount = new AtomicLong(0L);
+    private static volatile String sLastSuReason = "none";
+    private static volatile long sLastSuElapsedMs = 0L;
+    private static volatile String sLastDaemonState = "unprobed";
+
+    private static long safeElapsedMs() {
+        try {
+            return SystemClock.elapsedRealtime();
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    private static String classifyRootReason(String command) {
+        if (command == null || command.trim().isEmpty()) {
+            return "empty";
+        }
+        String c = command.trim();
+        if ("id".equals(c)) return "probe_id";
+        if (c.contains("oom_score_adj")) return "oom_boost";
+        if (c.contains("wgplus_daemon") || c.contains("app_process")) return "daemon_or_exempt";
+        if (c.contains("appops") || c.contains("deviceidle")) return "exemptions";
+        return c.length() > 24 ? c.substring(0, 24) : c;
+    }
+
+    public static String getDiagnosticsSummary(Context ctx) {
+        long now = safeElapsedMs();
+        long suAge = (sLastSuElapsedMs > 0L && now >= sLastSuElapsedMs) ? (now - sLastSuElapsedMs) / 1000L : -1L;
+        boolean daemonAlive = sLastDaemonAlive;
+        boolean adbPaired = false;
+        boolean selfPriv = false;
+        boolean secSettings = false;
+        if (ctx != null) {
+            try {
+                daemonAlive = isStandaloneDaemonAlive(ctx);
+                adbPaired = BuiltinAdbKeyManager.isPaired(ctx);
+                selfPriv = hasSelfProcessLimitPermission(ctx);
+                secSettings = hasSelfWriteSecureSettingsPermission(ctx);
+            } catch (Throwable ignored) {
+            }
+        }
+        return "suCalls=" + sSuInvocations.get()
+                + ", lastSu=" + sLastSuReason
+                + ", lastSuAgeSec=" + suAge
+                + ", daemonBootstraps=" + sDaemonBootstrapCount.get()
+                + ", daemonAlive=" + daemonAlive
+                + ", daemonUid=" + sLastDaemonUid
+                + ", daemonState=" + sLastDaemonState
+                + ", rootAvail=" + sLastRootAvailable
+                + ", selfPriv=" + selfPriv
+                + ", secSettings=" + secSettings
+                + ", adbPaired=" + adbPaired;
+    }
 
     public static final class ShellResult {
         public final int exitCode;
@@ -249,6 +305,9 @@ public final class PrivilegeBridge {
     }
 
     public static ShellResult runRootCommand(String command, int timeoutMs) {
+        sSuInvocations.incrementAndGet();
+        sLastSuReason = classifyRootReason(command);
+        sLastSuElapsedMs = safeElapsedMs();
         return runLocalProcess(new String[]{"su", "-c", command + " 2>&1"}, timeoutMs);
     }
 
@@ -346,15 +405,30 @@ public final class PrivilegeBridge {
             int txCode,
             String explicitToken
     ) {
+        return mintOrUpdateDaemonEndpoint(context, port, pid, uid, txCode, explicitToken, false);
+    }
+
+    public static synchronized String mintOrUpdateDaemonEndpoint(
+            Context context,
+            int port,
+            int pid,
+            int uid,
+            int txCode,
+            String explicitToken,
+            boolean isRefresh
+    ) {
         if (context == null || port <= 0) {
+            return "";
+        }
+        SharedPreferences prefs = cachePrefs(context);
+        int prevPort = prefs.getInt(KEY_DAEMON_PORT, -1);
+        int prevPid = prefs.getInt(KEY_DAEMON_PID, -1);
+        String prevToken = prefs.getString(KEY_DAEMON_TOKEN, "");
+        if (isRefresh && prevPid > 0 && pid > 0 && prevPid != pid) {
             return "";
         }
         String resolved = explicitToken != null ? explicitToken.trim() : "";
         if (resolved.isEmpty()) {
-            SharedPreferences prefs = cachePrefs(context);
-            int prevPort = prefs.getInt(KEY_DAEMON_PORT, -1);
-            int prevPid = prefs.getInt(KEY_DAEMON_PID, -1);
-            String prevToken = prefs.getString(KEY_DAEMON_TOKEN, "");
             if (prevPort == port && pid > 0 && prevPid == pid && prevToken != null && prevToken.length() == 64) {
                 resolved = prevToken;
             } else {
@@ -367,8 +441,28 @@ public final class PrivilegeBridge {
                 resolved = sb.toString();
             }
         }
+        final int oldPortToStop = (!isRefresh && prevPort > 0 && prevPid > 0 && prevPid != pid
+                && prevToken != null && !prevToken.isEmpty() && prevPort != port)
+                ? prevPort : -1;
+        final String oldTokenToStop = oldPortToStop > 0 ? prevToken : "";
         registerDaemonEndpoint(context, port, pid, uid, txCode, resolved);
+        if (oldPortToStop > 0 && !oldTokenToStop.isEmpty()) {
+            DAEMON_EXEC.execute(() -> sendDirectDaemonStop(oldPortToStop, oldTokenToStop));
+        }
         return resolved;
+    }
+
+    private static void sendDirectDaemonStop(int port, String token) {
+        if (port <= 0 || token == null || token.isEmpty() || Looper.myLooper() == Looper.getMainLooper()) {
+            return;
+        }
+        try (Socket sock = new Socket()) {
+            sock.connect(new InetSocketAddress("127.0.0.1", port), 400);
+            sock.setSoTimeout(400);
+            PrintWriter w = new PrintWriter(new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8), true);
+            w.println(token + " STOP");
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void registerDaemonEndpoint(
@@ -513,7 +607,8 @@ public final class PrivilegeBridge {
         if (quotedApk.isEmpty() || !DaemonProcessHelper.isSafeToken(modulePkg)) {
             return "";
         }
-        return "setsid /system/bin/env CLASSPATH=" + quotedApk
+        return "for p in $(pidof wgplus_daemon 2>/dev/null); do [ \"$p\" != \"$$\" ] && kill -TERM \"$p\" 2>/dev/null || true; done; "
+                + "setsid /system/bin/env CLASSPATH=" + quotedApk
                 + " /system/bin/app_process /system/bin --nice-name=wgplus_daemon "
                 + DaemonProcessHelper.class.getName()
                 + " --daemon " + modulePkg + " " + targetArg
@@ -534,7 +629,7 @@ public final class PrivilegeBridge {
         long now = System.currentTimeMillis();
         long backoffMs;
         if (sDaemonFailCount <= 0) {
-            backoffMs = 20_000L;
+            backoffMs = 120_000L;
         } else if (sDaemonFailCount == 1) {
             backoffMs = 120_000L;
         } else if (sDaemonFailCount == 2) {
@@ -546,27 +641,33 @@ public final class PrivilegeBridge {
             return;
         }
         sLastDaemonLaunchMs = now;
+        sDaemonBootstrapCount.incrementAndGet();
         final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         DAEMON_EXEC.execute(() -> {
             try {
                 if (isStandaloneDaemonAlive(appCtx)) {
                     sDaemonFailCount = 0;
+                    sLastDaemonState = "alive";
                     return;
                 }
                 if (BuiltinAdbKeyManager.isPaired(appCtx)) {
                     boolean ok = WgAdbConnectionManager.getInstance(appCtx).bootstrapSovereignShell(true);
                     if (ok) {
                         sDaemonFailCount = 0;
+                        sLastDaemonState = "adb_boot";
                     } else {
                         sDaemonFailCount = Math.min(4, sDaemonFailCount + 1);
+                        sLastDaemonState = "adb_fail";
                     }
                     return;
                 }
                 String listenerComp = appCtx.getPackageName() + "/" + KeepaliveBridgeListenerService.class.getName();
                 boolean ok = bootstrapRootOncePerBoot(appCtx, targets, listenerComp, true);
                 sDaemonFailCount = ok ? 0 : Math.min(4, sDaemonFailCount + 1);
+                sLastDaemonState = ok ? "root_boot" : "root_fail";
             } catch (Throwable ignored) {
                 sDaemonFailCount = Math.min(4, sDaemonFailCount + 1);
+                sLastDaemonState = "exc";
             }
         });
     }
@@ -625,10 +726,10 @@ public final class PrivilegeBridge {
                 }
                 ed.apply();
                 sLastDaemonLaunchMs = System.currentTimeMillis();
-                // Wait briefly for the detached root daemon to register on 127.0.0.1
-                for (int i = 0; i < 6; i++) {
+                // Wait up to 3s for the detached root daemon to register on 127.0.0.1
+                for (int i = 0; i < 15; i++) {
                     try {
-                        Thread.sleep(120L);
+                        Thread.sleep(200L);
                     } catch (InterruptedException ignored) {
                         break;
                     }
@@ -690,11 +791,6 @@ public final class PrivilegeBridge {
         }
         if (binderOk) {
             return true;
-        }
-
-        // Tier 3: Fallback direct root boost ONLY when daemon is not alive yet
-        if (important && hasRootAccess()) {
-            return applyRootKernelBoost(pid);
         }
         return false;
     }

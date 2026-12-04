@@ -648,8 +648,8 @@ func (b *awgBind) Send(bufs [][]byte, ep conn.Endpoint) error {
 					}
 					_ = b.inner.Send([][]byte{sigPkt}, ep)
 					emittedPreBurst = true
-					if sIdx+1 < len(specs) || b.cfg.Jc > 0 {
-						time.Sleep(2 * time.Millisecond)
+					if !nestedLink && (sIdx+1 < len(specs) || b.cfg.Jc > 0) {
+						time.Sleep(1 * time.Millisecond)
 					}
 				}
 			}
@@ -676,13 +676,13 @@ func (b *awgBind) Send(bufs [][]byte, ep conn.Endpoint) error {
 					junk := make([]byte, jLen)
 					_, _ = rand.Read(junk)
 					_ = b.inner.Send([][]byte{junk}, ep)
-					if j+1 < jc {
-						time.Sleep(2 * time.Millisecond)
+					if !nestedLink && j+1 < jc {
+						time.Sleep(1 * time.Millisecond)
 					}
 				}
 			}
 			if emittedPreBurst {
-				time.Sleep(2 * time.Millisecond)
+				time.Sleep(1 * time.Millisecond)
 			}
 		}
 

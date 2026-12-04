@@ -195,7 +195,8 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                         NativeBridgeLoader.ensureLoaded(hostAppCtx, MODULE_PATH);
                                         ModuleHygieneManager.runStartupVersionHygieneIfNeeded(hostAppCtx, MODULE_PATH, lpparam.classLoader);
 
-                                        final boolean autoConnect = WireGuardManager.isAutoConnectEnabled(hostAppCtx);
+                                        final boolean autoConnect = WireGuardManager.isAutoConnectEnabled(hostAppCtx)
+                                                && !WireGuardManager.isExplicitlyDisconnectedLocally(hostAppCtx);
                                         if (autoConnect && NativeBridgeLoader.isLoaded()) {
                                             try {
                                                 wgbridge.Wgbridge.setTunnelStartupPending(true);
@@ -441,8 +442,8 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                             String userArg = param.args[3] instanceof String ? (String) param.args[3] : "";
                             String passArg = param.args[4] instanceof String ? (String) param.args[4] : "";
                             boolean isLoopback = "127.0.0.1".equals(addr);
-                            if (ks || (enabled && isLoopback)) {
-                                int effPort = WireGuardManager.getFastCachedProxyPortForHook(ctx);
+                            int effPort = WireGuardManager.getFastCachedProxyPortForHook(ctx);
+                            if (ks || (effPort > 0 && enabled && isLoopback)) {
                                 int wantPort = effPort > 0 ? effPort : 9;
                                 String wantUser = WireGuardManager.getClientSocksUser(ctx);
                                 String wantPass = WireGuardManager.getFastCachedSocksPassForHook(ctx);
@@ -473,8 +474,8 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                 }
                             }
                             boolean isLoopback = "127.0.0.1".equals(addr);
-                            if (ks || isLoopback || (enabled && settingsObj != null && addr.isEmpty() && portArg <= 0)) {
-                                int effPort = WireGuardManager.getFastCachedProxyPortForHook(ctx);
+                            int effPort = WireGuardManager.getFastCachedProxyPortForHook(ctx);
+                            if (ks || (effPort > 0 && enabled && (isLoopback || (settingsObj != null && addr.isEmpty() && portArg <= 0)))) {
                                 int wantPort = effPort > 0 ? effPort : 9;
                                 String wantUser = WireGuardManager.getClientSocksUser(ctx);
                                 String wantPass = WireGuardManager.getFastCachedSocksPassForHook(ctx);
@@ -511,8 +512,8 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                         String userArg = param.args[3] instanceof String ? (String) param.args[3] : "";
                         String passArg = param.args[4] instanceof String ? (String) param.args[4] : "";
                         boolean isLoopback = "127.0.0.1".equals(addr);
-                        if (ks || isLoopback) {
-                            int effPort = WireGuardManager.getFastCachedProxyPortForHook(ctx);
+                        int effPort = WireGuardManager.getFastCachedProxyPortForHook(ctx);
+                        if (ks || (effPort > 0 && isLoopback)) {
                             int wantPort = effPort > 0 ? effPort : 9;
                             String wantUser = WireGuardManager.getClientSocksUser(ctx);
                             String wantPass = WireGuardManager.getFastCachedSocksPassForHook(ctx);
@@ -523,6 +524,9 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                 param.args[3] = wantUser;
                                 param.args[4] = wantPass;
                                 param.args[5] = "";
+                                if (wantPort == 9) {
+                                    WgProxyBinder.recordPort9Rewrite();
+                                }
                             }
                         }
                     } catch (Throwable ignored) {
@@ -550,8 +554,12 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                             param.args[3] = WireGuardManager.getClientSocksUser(ctx);
                             param.args[4] = WireGuardManager.getFastCachedSocksPassForHook(ctx);
                             param.args[5] = "";
+                            if (effPort == 9) {
+                                WgProxyBinder.recordPort9Rewrite();
+                            }
                         } else if (ks && isLoopback && portArg <= 0) {
                             param.args[2] = 9;
+                            WgProxyBinder.recordPort9Rewrite();
                         }
                     } catch (Throwable ignored) {
                     }
@@ -575,7 +583,7 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                             try {
                                 Thread.sleep(250L);
                                 if (NativeBridgeLoader.isLoaded() && !WireGuardManager.isApplyingProxyBindings()) {
-                                    WireGuardManager.reapplyProxyToAccountIfActive(ctx, lpparam.classLoader, 0, true);
+                                    WireGuardManager.reapplyProxyToAccountIfActive(ctx, lpparam.classLoader, 0, false);
                                 }
                             } catch (Throwable ignored) {
                             }

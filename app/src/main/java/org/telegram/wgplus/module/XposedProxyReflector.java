@@ -611,9 +611,17 @@ final class XposedProxyReflector {
                         } catch (Throwable ignored) {
                         }
                         if (state == 3) {
+                            WgProxyBinder.recordResetDecision(true);
+                            continue;
+                        }
+                        long startedAtMs = WireGuardManager.getTunnelStartedAtMs();
+                        if (state == 5 && startedAtMs > 0L
+                                && (SystemClock.elapsedRealtime() - startedAtMs) < 4_000L) {
+                            WgProxyBinder.recordResetDecision(true);
                             continue;
                         }
                         try {
+                            WgProxyBinder.recordResetDecision(false);
                             XposedHelpers.callStaticMethod(
                                     cmCls,
                                     "native_setNetworkAvailable",
@@ -682,9 +690,17 @@ final class XposedProxyReflector {
                         state = (Integer) XposedHelpers.callMethod(curInst, "getConnectionState");
                     }
                     if (state == 3) {
+                        WgProxyBinder.recordResetDecision(true);
+                        return;
+                    }
+                    long startedAtMs = WireGuardManager.getTunnelStartedAtMs();
+                    if (state == 5 && startedAtMs > 0L
+                            && (SystemClock.elapsedRealtime() - startedAtMs) < 4_000L) {
+                        WgProxyBinder.recordResetDecision(true);
                         return;
                     }
                     try {
+                        WgProxyBinder.recordResetDecision(false);
                         XposedHelpers.callStaticMethod(
                                 cmCls,
                                 "native_setNetworkAvailable",

@@ -6,6 +6,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.ColorStateList;
+import android.database.ContentObserver;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Handler;
@@ -178,6 +179,38 @@ final class WgDialogWidgets {
 
         void focusProfileName() {
             profileNameInput.requestFocus();
+        }
+
+        void attachDirtyListener(final Runnable onDirty) {
+            if (onDirty == null) {
+                return;
+            }
+            TextWatcher watcher = new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                }
+
+                @Override
+                public void afterTextChanged(Editable s) {
+                    onDirty.run();
+                }
+            };
+            EditText[] fields = new EditText[]{
+                    profileNameInput, privateKeyInput, presharedKeyInput,
+                    addressInput, dnsInput, publicKeyInput, endpointInput,
+                    keepAliveInput, mtuInput, jcInput, jminInput, jmaxInput,
+                    s1Input, s2Input, s3Input, s4Input,
+                    h1Input, h2Input, h3Input, h4Input, i1Input, reservedInput
+            };
+            for (EditText f : fields) {
+                if (f != null) {
+                    f.addTextChangedListener(watcher);
+                }
+            }
         }
 
         void appendExpandedView(
@@ -1072,6 +1105,49 @@ final class WgDialogWidgets {
             return Integer.parseInt(raw);
         } catch (NumberFormatException ignored) {
             return fallback;
+        }
+    }
+
+    static ContentObserver registerDebouncedSyncObserver(
+            final Context ctx,
+            final Handler mainHandler,
+            final Runnable onSyncChanged
+    ) {
+        if (ctx == null || mainHandler == null || onSyncChanged == null) {
+            return null;
+        }
+        final Runnable debouncedTask = () -> {
+            if ("org.telegram.wgplus.module".equals(ctx.getPackageName())) {
+                mainHandler.post(onSyncChanged);
+            } else {
+                WireGuardManager.SYNC_EXEC.execute(() -> {
+                    WireGuardManager.syncPullSharedStateFromProvider(ctx, true);
+                    mainHandler.post(onSyncChanged);
+                });
+            }
+        };
+        ContentObserver observer = new ContentObserver(mainHandler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                mainHandler.removeCallbacks(debouncedTask);
+                mainHandler.postDelayed(debouncedTask, 150L);
+            }
+        };
+        try {
+            ctx.getContentResolver().registerContentObserver(KeepaliveStatusProvider.SYNC_NOTIFY_URI, true, observer);
+            return observer;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static void unregisterSyncObserver(Context ctx, ContentObserver observer) {
+        if (ctx == null || observer == null) {
+            return;
+        }
+        try {
+            ctx.getContentResolver().unregisterContentObserver(observer);
+        } catch (Throwable ignored) {
         }
     }
 

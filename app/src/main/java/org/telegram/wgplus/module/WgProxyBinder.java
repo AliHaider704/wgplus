@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.File;
@@ -11,6 +12,7 @@ import java.io.InputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.concurrent.atomic.AtomicLong;
 
 import de.robv.android.xposed.XposedHelpers;
 import wgbridge.Wgbridge;
@@ -20,6 +22,42 @@ import wgbridge.Wgbridge;
  * version-upgrade rebind, and host proxy health diagnostics extracted from {@link WireGuardManager}.
  */
 final class WgProxyBinder {
+
+    private static final AtomicLong sBindCalls = new AtomicLong(0L);
+    private static final AtomicLong sForcedBinds = new AtomicLong(0L);
+    private static final AtomicLong sPort9Rewrites = new AtomicLong(0L);
+    private static final AtomicLong sResetSuppressed = new AtomicLong(0L);
+    private static final AtomicLong sResetExecuted = new AtomicLong(0L);
+    private static volatile String sLastBindResult = "none";
+    private static volatile long sLastBindElapsedMs = 0L;
+
+    static void recordPort9Rewrite() {
+        sPort9Rewrites.incrementAndGet();
+    }
+
+    static void recordResetDecision(boolean suppressed) {
+        if (suppressed) {
+            sResetSuppressed.incrementAndGet();
+        } else {
+            sResetExecuted.incrementAndGet();
+        }
+    }
+
+    static String getDiagnosticsSummary() {
+        long now = 0L;
+        try {
+            now = SystemClock.elapsedRealtime();
+        } catch (Throwable ignored) {
+        }
+        long ageSec = (sLastBindElapsedMs > 0L && now >= sLastBindElapsedMs)
+                ? (now - sLastBindElapsedMs) / 1000L : -1L;
+        return "binds=" + sBindCalls.get()
+                + ", forced=" + sForcedBinds.get()
+                + ", port9Rewrites=" + sPort9Rewrites.get()
+                + ", resetSuppressed/Exec=" + sResetSuppressed.get() + "/" + sResetExecuted.get()
+                + ", lastBindAgeSec=" + ageSec
+                + ", lastResult=" + sLastBindResult;
+    }
 
     private WgProxyBinder() {
     }
@@ -200,15 +238,20 @@ final class WgProxyBinder {
             }
         } catch (Throwable ignored) {
         }
-        int hubPort = WireGuardManager.sSharedHub.port;
-        if (hubPort > 0) {
-            return hubPort;
+        boolean stoppedLocally = WireGuardManager.sUserManuallyStopped
+                || WireGuardManager.isExplicitlyDisconnectedLocally(context);
+        boolean ks = context != null && WireGuardManager.isKillSwitchEnabled(context);
+        if (!stoppedLocally) {
+            int hubPort = WireGuardManager.sSharedHub.port;
+            if (hubPort > 0) {
+                return hubPort;
+            }
+            int cachedExt = WireGuardManager.sCachedExternalSharedPort;
+            if (cachedExt > 0) {
+                return cachedExt;
+            }
         }
-        int cachedExt = WireGuardManager.sCachedExternalSharedPort;
-        if (cachedExt > 0) {
-            return cachedExt;
-        }
-        if (context != null && WireGuardManager.isKillSwitchEnabled(context)) {
+        if (ks) {
             try {
                 if (NativeBridgeLoader.isLoaded()) {
                     int kp = (int) Wgbridge.getKillSwitchPort();
@@ -218,8 +261,9 @@ final class WgProxyBinder {
                 }
             } catch (Throwable ignored) {
             }
+            return 9;
         }
-        return 9;
+        return 0;
     }
 
     static String getFastCachedSocksPassForHook(Context context) {
@@ -558,6 +602,10 @@ final class WgProxyBinder {
                 return;
             }
             WireGuardManager.sApplyingProxyBindings = true;
+            sBindCalls.incrementAndGet();
+            if (force) {
+                sForcedBinds.incrementAndGet();
+            }
             try {
                 XposedProxyReflector.apply(classLoader, enabled, localPort, socksUser, socksPass, hsHealthy, true);
             } finally {
@@ -569,10 +617,16 @@ final class WgProxyBinder {
             WireGuardManager.sLastBoundUser = socksUser;
             WireGuardManager.sLastBoundPass = socksPass;
             WireGuardManager.sLastBoundHsHealthy = hsHealthy;
+            sLastBindResult = "ok(en=" + enabled + ",port=" + localPort + ",hs=" + hsHealthy + ")";
+            try {
+                sLastBindElapsedMs = SystemClock.elapsedRealtime();
+            } catch (Throwable ignored) {
+            }
             WgSyncAndCreds.scheduleHookHeartbeatThrottled(context);
             Log.i(WireGuardManager.TAG, "Applied Telegram proxy & call settings (enabled=" + enabled
                     + ", port=" + localPort + ", routeCalls=" + routeCalls + ", hsHealthy=" + hsHealthy + ")");
         } catch (Throwable t) {
+            sLastBindResult = "err:" + t.getClass().getSimpleName();
             Log.e(WireGuardManager.TAG, "Failed applying Telegram proxy settings", t);
         }
     }

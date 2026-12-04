@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -41,7 +42,7 @@ const (
 	masqueRegBaseURL     = "https://api.cloudflareclient.com/v0a4471/reg"
 	masqueConnectSNI     = "consumer-masque.cloudflareclient.com"
 	masqueConnectURI     = "https://cloudflareaccess.com"
-	masqueMaxInnerMTU    = 1220
+	masqueMaxInnerMTU    = 1180
 	masqueNestedInnerMTU = 1120
 	masqueH2InnerMTU     = 1380
 	maxStripedConns      = 4
@@ -50,49 +51,58 @@ const (
 var (
 	errMasqueRaceLost = errors.New("masque race lost before connect-ip")
 
+	// Wave-ordered Cloudflare MASQUE H3 anycast endpoints (.2 avoids .1 CDN-cert mismatches),
+	// grouped in 2-endpoint port-family waves: :8095, :4500, :443, :8443.
 	masqueH3Candidates = []string{
-		"162.159.198.2:443",
-		"162.159.199.1:443",
-		"162.159.198.2:8443",
-		"162.159.198.1:443",
-		"162.159.199.2:443",
-		"162.159.198.1:8443",
+		"162.159.198.2:8095",
+		"162.159.199.2:8095",
 		"162.159.198.2:4500",
-		"162.159.199.1:8095",
-	}
-
-	masqueH2Candidates = []string{
+		"162.159.199.2:4500",
 		"162.159.198.2:443",
 		"162.159.199.2:443",
 		"162.159.198.2:8443",
 		"162.159.199.2:8443",
-		"162.159.198.2:8095",
-		"162.159.199.2:8095",
 	}
 
+	// Prioritize empirically fastest endpoints (.199.2:4500 and :8095) before .198.2:4500 and :443.
+	masqueH2Candidates = []string{
+		"162.159.199.2:4500",
+		"162.159.198.2:8095",
+		"162.159.199.2:8095",
+		"162.159.198.2:4500",
+		"162.159.198.2:443",
+		"162.159.199.2:443",
+		"162.159.198.2:8443",
+		"162.159.199.2:8443",
+	}
+
+	// Diverse top-8 Cloudflare anycast IPs & UDP ports across 162.159.x and 188.114.x ranges.
 	warpCleanIpCandidates = []string{
+		"162.159.192.1:4500",
 		"162.159.192.1:2408",
-		"162.159.192.150:2408",
-		"162.159.192.7:2408",
-		"162.159.193.10:2408",
-		"162.159.193.100:2408",
+		"188.114.96.1:2408",
+		"162.159.192.1:500",
+		"188.114.97.66:4500",
+		"162.159.192.1:854",
+		"162.159.193.10:1701",
+		"188.114.98.224:890",
 		"162.159.192.110:4500",
 		"162.159.193.1:4500",
-		"162.159.195.1:2408",
-		"162.159.192.1:854",
+		"188.114.98.224:4500",
 		"162.159.192.7:500",
-		"162.159.193.10:1701",
+		"188.114.97.66:500",
+		"188.114.96.1:854",
 		"162.159.195.1:859",
 		"162.159.192.150:890",
 		"162.159.193.100:939",
 		"162.159.192.110:1074",
-		"188.114.96.1:2408",
-		"188.114.96.1:854",
-		"188.114.97.66:2408",
-		"188.114.97.66:500",
-		"188.114.98.224:4500",
-		"188.114.98.224:890",
 		"188.114.99.1:3138",
+		"162.159.192.150:2408",
+		"162.159.192.7:2408",
+		"162.159.193.10:2408",
+		"162.159.193.100:2408",
+		"188.114.97.66:2408",
+		"162.159.195.1:2408",
 		"188.114.96.150:4177",
 		"188.114.97.100:7156",
 		"188.114.98.1:8854",
@@ -172,20 +182,78 @@ var (
 	arbiterCacheByLocal  = make(map[string]cachedRouteDecision)
 	lastArbiterMu        sync.Mutex
 	lastArbiterDecision  arbiterDecisionSnapshot
-	masqueTlsSessionCache = tls.NewLRUClientSessionCache(64)
-	masqueQuicTokenStore  = quic.NewLRUTokenStore(16, 4)
-	masqueQuicErrCount    atomic.Uint64
-	evictedAuxCount       atomic.Uint64
-	autoFailoverCount     atomic.Uint64
-	mtuStepDownCount      atomic.Uint64
-	cfRegMu               sync.Mutex
-	lastCfRegAt           time.Time
-	cfRegVersionURLs      = []string{
+	masqueTlsCacheMu     sync.Mutex
+	masqueTlsCacheByKey  = make(map[string]tls.ClientSessionCache)
+	masqueLastGoodEpMu   sync.Mutex
+	masqueLastGoodH3Ep   string
+	masqueLastGoodH2Ep   string
+	masqueQuicTokenStore = quic.NewLRUTokenStore(16, 4)
+	masqueQuicErrCount   atomic.Uint64
+	masqueH3TxErrs       atomic.Uint64
+	masqueH3RxErrs       atomic.Uint64
+	masqueH2TxErrs       atomic.Uint64
+	masqueH2RxErrs       atomic.Uint64
+	masqueDgramClamps    atomic.Uint64
+	evictedAuxCount      atomic.Uint64
+	autoFailoverCount    atomic.Uint64
+	mtuStepDownCount     atomic.Uint64
+	cfRegMu              sync.Mutex
+	lastCfRegAt          time.Time
+	cfRegVersionURLs     = []string{
 		"https://api.cloudflareclient.com/v0a4471/reg",
 		"https://api.cloudflareclient.com/v0a2158/reg",
 		"https://api.cloudflareclient.com/v0a3922/reg",
 	}
 )
+
+// getMasqueTlsSessionCache isolates TLS session tickets per EC credential and protocol
+// so H3/H2 or auxiliary sessions never resume mismatched tickets or overwrite edge routes.
+func getMasqueTlsSessionCache(privKeyB64 string, useH2 bool) tls.ClientSessionCache {
+	trimmed := strings.TrimSpace(privKeyB64)
+	if trimmed == "" {
+		return nil
+	}
+	sum := sha256.Sum256([]byte(trimmed))
+	protoTag := "h3"
+	if useH2 {
+		protoTag = "h2"
+	}
+	key := hex.EncodeToString(sum[:8]) + "|" + protoTag
+	masqueTlsCacheMu.Lock()
+	defer masqueTlsCacheMu.Unlock()
+	if c, ok := masqueTlsCacheByKey[key]; ok {
+		return c
+	}
+	if len(masqueTlsCacheByKey) >= 64 {
+		clear(masqueTlsCacheByKey)
+	}
+	c := tls.NewLRUClientSessionCache(16)
+	masqueTlsCacheByKey[key] = c
+	return c
+}
+
+func recordLastGoodMasqueEndpoint(useH2 bool, ep string) {
+	ep = strings.TrimSpace(ep)
+	if ep == "" {
+		return
+	}
+	masqueLastGoodEpMu.Lock()
+	if useH2 {
+		masqueLastGoodH2Ep = ep
+	} else {
+		masqueLastGoodH3Ep = ep
+	}
+	masqueLastGoodEpMu.Unlock()
+}
+
+func getLastGoodMasqueEndpoint(useH2 bool) string {
+	masqueLastGoodEpMu.Lock()
+	defer masqueLastGoodEpMu.Unlock()
+	if useH2 {
+		return masqueLastGoodH2Ep
+	}
+	return masqueLastGoodH3Ep
+}
 
 func recordArbiterDecision(mode, chosen string, warpRtt, masqueRtt int64, reason string) {
 	lastArbiterMu.Lock()
@@ -216,14 +284,23 @@ func buildMasqueH3EndpointList(creds masqueCredentials) []string {
 			list = append(list, ep)
 		}
 	}
-	if ip := strings.TrimSpace(creds.EndpointV4); ip != "" {
-		add(net.JoinHostPort(ip, "8443"))
-		add(net.JoinHostPort(ip, "443"))
-		add(net.JoinHostPort(ip, "4500"))
-		add(net.JoinHostPort(ip, "8095"))
+	if cached := getLastGoodMasqueEndpoint(false); cached != "" {
+		add(cached)
 	}
-	for _, ep := range masqueH3Candidates {
+	epV4 := strings.TrimSpace(creds.EndpointV4)
+	epV4IsDot1 := strings.HasSuffix(epV4, ".1")
+	if epV4 != "" && !epV4IsDot1 {
+		add(net.JoinHostPort(epV4, "8095"))
+		add(net.JoinHostPort(epV4, "4500"))
+	}
+	for i, ep := range masqueH3Candidates {
 		add(ep)
+		if i == 3 && epV4 != "" {
+			add(net.JoinHostPort(epV4, "8095"))
+			add(net.JoinHostPort(epV4, "4500"))
+			add(net.JoinHostPort(epV4, "443"))
+			add(net.JoinHostPort(epV4, "8443"))
+		}
 	}
 	return list
 }
@@ -238,13 +315,22 @@ func buildMasqueH2EndpointList(creds masqueCredentials) []string {
 			list = append(list, ep)
 		}
 	}
-	if ip := strings.TrimSpace(creds.EndpointV4); ip != "" {
-		add(net.JoinHostPort(ip, "443"))
-		add(net.JoinHostPort(ip, "8443"))
-		add(net.JoinHostPort(ip, "8095"))
+	if cached := getLastGoodMasqueEndpoint(true); cached != "" {
+		add(cached)
+	}
+	epV4 := strings.TrimSpace(creds.EndpointV4)
+	if epV4 != "" && !strings.HasSuffix(epV4, ".1") {
+		add(net.JoinHostPort(epV4, "8095"))
+		add(net.JoinHostPort(epV4, "4500"))
 	}
 	for _, ep := range masqueH2Candidates {
 		add(ep)
+	}
+	if epV4 != "" {
+		add(net.JoinHostPort(epV4, "8095"))
+		add(net.JoinHostPort(epV4, "4500"))
+		add(net.JoinHostPort(epV4, "443"))
+		add(net.JoinHostPort(epV4, "8443"))
 	}
 	return list
 }
@@ -563,7 +649,8 @@ func getMasqueCredsPool(ctx context.Context, primary masqueCredentials, count in
 
 	// Enroll up to `count` fresh credentials sequentially across URLs to unlock 4-channel striping.
 	httpClient := &http.Client{Timeout: 8 * time.Second}
-	for attempt := 0; len(result) < count && attempt < 3 && ctx.Err() == nil && !isCfReg429CoolingDown(); attempt++ {
+	maxEnrollAttempts := count + 2
+	for attempt := 0; len(result) < count && attempt < maxEnrollAttempts && ctx.Err() == nil && !isCfReg429CoolingDown(); attempt++ {
 		regURL := cfRegVersionURLs[attempt%len(cfRegVersionURLs)]
 		cCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		c, statusCode, err := enrollMasqueAccountOnce(cCtx, regURL, httpClient)
@@ -780,7 +867,7 @@ func prepareMasqueTlsConfig(creds masqueCredentials, nextProtos []string) (*tls.
 				PrivateKey:  privKey,
 			},
 		},
-		ClientSessionCache: masqueTlsSessionCache,
+		ClientSessionCache: getMasqueTlsSessionCache(creds.PrivKeyB64, len(nextProtos) > 0 && nextProtos[0] == "h2"),
 		ServerName:         masqueConnectSNI,
 		NextProtos:         nextProtos,
 		InsecureSkipVerify: true, // Hostname is anycast IP; verified strictly via pinned ECDSA pubkey below.
@@ -836,7 +923,7 @@ type h2CapsulePipeReader struct {
 
 func newH2CapsulePipeReader() *h2CapsulePipeReader {
 	return &h2CapsulePipeReader{
-		ch:      make(chan h2CapsuleFrame, 2048),
+		ch:      make(chan h2CapsuleFrame, 512),
 		closeCh: make(chan struct{}),
 	}
 }
@@ -852,24 +939,26 @@ func (r *h2CapsulePipeReader) recycleCurLocked() {
 	r.cur = nil
 }
 
-func (r *h2CapsulePipeReader) Enqueue(frame h2CapsuleFrame) error {
-	recycle := func() {
-		if frame.poolBuf != nil && cap(*frame.poolBuf) <= 4096 {
-			*frame.poolBuf = (*frame.poolBuf)[:0]
-			h2CapsuleBufPool.Put(frame.poolBuf)
-		}
+func recycleH2Frame(frame h2CapsuleFrame) {
+	if frame.poolBuf != nil && cap(*frame.poolBuf) <= 4096 {
+		*frame.poolBuf = (*frame.poolBuf)[:0]
+		h2CapsuleBufPool.Put(frame.poolBuf)
 	}
+}
+
+func (r *h2CapsulePipeReader) Enqueue(frame h2CapsuleFrame) error {
 	select {
 	case <-r.closeCh:
-		recycle()
+		recycleH2Frame(frame)
 		return net.ErrClosed
 	default:
 	}
+	// Apply blocking backpressure to gVisor TUN instead of dropping TCP segments and triggering RTO collapse.
 	select {
 	case r.ch <- frame:
 		return nil
 	case <-r.closeCh:
-		recycle()
+		recycleH2Frame(frame)
 		return net.ErrClosed
 	}
 }
@@ -1133,27 +1222,31 @@ func (c *bufferedH2MasqueConn) Close() error {
 }
 
 type masqueSession struct {
-	ctx             context.Context
-	cancel          context.CancelFunc
-	creds           masqueCredentials
-	endpoint        string
-	useH2           bool
-	udpConn         *net.UDPConn
-	quicConn        *quic.Conn
-	h3Tr            *http3.Transport
-	ipConn          masquePacketConn
-	tun             *fastNetTun
-	tnet            *fastNet
-	rxBytes         atomic.Uint64
-	txBytes         atomic.Uint64
-	lastRxNano      atomic.Int64
-	lastHsSec       atomic.Int64
-	connected       atomic.Bool
-	closed          atomic.Bool
-	closeOnce       sync.Once
-	handshakeRttMs  int64
-	dialedMtu       int
-	dgramClamped    atomic.Bool
+	ctx            context.Context
+	cancel         context.CancelFunc
+	creds          masqueCredentials
+	endpoint       string
+	useH2          bool
+	h2StartedAt    time.Time
+	udpConn        *net.UDPConn
+	quicConn       *quic.Conn
+	h3Tr           *http3.Transport
+	h2Tr           *http2.Transport
+	ipConn         masquePacketConn
+	tun            *fastNetTun
+	tnet           *fastNet
+	rxBytes        atomic.Uint64
+	txBytes        atomic.Uint64
+	lastRxNano     atomic.Int64
+	lastHsSec      atomic.Int64
+	connected      atomic.Bool
+	closed         atomic.Bool
+	closeOnce      sync.Once
+	handshakeRttMs int64
+	dialedMtu      int
+	dgramClamped   atomic.Bool
+	txErrLogged    atomic.Bool
+	rxErrLogged    atomic.Bool
 }
 
 func (m *masqueSession) stats() (rx uint64, tx uint64, hsSec int64) {
@@ -1178,6 +1271,9 @@ func (m *masqueSession) close() {
 		}
 		if m.h3Tr != nil {
 			_ = m.h3Tr.Close()
+		}
+		if m.h2Tr != nil {
+			m.h2Tr.CloseIdleConnections()
 		}
 		if m.quicConn != nil {
 			_ = m.quicConn.CloseWithError(0, "tunnel_stop")
@@ -1218,8 +1314,10 @@ func dialMasqueSessionInternal(
 		dialCtx = parentCtx
 	}
 	protos := []string{http3.NextProtoH3}
+	transName := "masque-h3"
 	if useH2 {
 		protos = []string{"h2"}
+		transName = "masque-h2"
 	}
 	tlsCfg, err := prepareMasqueTlsConfig(creds, protos)
 	if err != nil {
@@ -1248,7 +1346,7 @@ func dialMasqueSessionInternal(
 		dnsAddrs = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
 	}
 
-	tunDev, fnet, err := createFastNetTUN(localAddrs, dnsAddrs, mtu)
+	tunDev, fnet, err := createFastNetTUNForTransport(localAddrs, dnsAddrs, mtu, transName)
 	if err != nil {
 		return nil, err
 	}
@@ -1266,6 +1364,7 @@ func dialMasqueSessionInternal(
 		udpConn  *net.UDPConn
 		quicConn *quic.Conn
 		h3Tr     *http3.Transport
+		h2Tr     *http2.Transport
 		ipConn   masquePacketConn
 	)
 
@@ -1284,33 +1383,33 @@ func dialMasqueSessionInternal(
 		if desktopModeFlag.Load() {
 			sockBuf = desktopUdpSocketBufSize
 		}
-		h2Client := &http.Client{
-			Transport: &http2.Transport{
-				MaxReadFrameSize: 262144,
-				ReadIdleTimeout:  30 * time.Second,
-				PingTimeout:      10 * time.Second,
-				DialTLSContext: func(ctx context.Context, network, _ string, _ *tls.Config) (net.Conn, error) {
-					d := &net.Dialer{Timeout: 3 * time.Second}
-					rawConn, dErr := d.DialContext(ctx, network, tcpAddr.String())
-					if dErr != nil {
-						return nil, dErr
-					}
-					if tc, ok := rawConn.(*net.TCPConn); ok {
-						_ = tc.SetNoDelay(true)
-						_ = tc.SetReadBuffer(sockBuf)
-						_ = tc.SetWriteBuffer(sockBuf)
-					}
-					tConn := tls.Client(rawConn, tlsCfg)
-					if hErr := tConn.HandshakeContext(ctx); hErr != nil {
-						_ = rawConn.Close()
-						return nil, hErr
-					}
-					return tConn, nil
-				},
+		h2Tr = &http2.Transport{
+			MaxReadFrameSize: 262144,
+			ReadIdleTimeout:  25 * time.Second,
+			PingTimeout:      8 * time.Second,
+			WriteByteTimeout: 10 * time.Second,
+			DialTLSContext: func(ctx context.Context, network, _ string, _ *tls.Config) (net.Conn, error) {
+				d := &net.Dialer{Timeout: 2600 * time.Millisecond}
+				rawConn, dErr := d.DialContext(ctx, network, tcpAddr.String())
+				if dErr != nil {
+					return nil, dErr
+				}
+				if tc, ok := rawConn.(*net.TCPConn); ok {
+					_ = tc.SetNoDelay(true)
+					_ = tc.SetReadBuffer(sockBuf)
+					_ = tc.SetWriteBuffer(sockBuf)
+				}
+				tConn := tls.Client(rawConn, tlsCfg)
+				if hErr := tConn.HandshakeContext(ctx); hErr != nil {
+					_ = rawConn.Close()
+					return nil, hErr
+				}
+				return tConn, nil
 			},
 		}
+		h2Client := &http.Client{Transport: h2Tr}
 		var connectDone atomic.Bool
-		dialTimer := time.AfterFunc(3500*time.Millisecond, func() {
+		dialTimer := time.AfterFunc(3200*time.Millisecond, func() {
 			if !connectDone.Load() {
 				cancel()
 			}
@@ -1319,6 +1418,7 @@ func dialMasqueSessionInternal(
 		connectDone.Store(true)
 		dialTimer.Stop()
 		if dErr != nil {
+			h2Tr.CloseIdleConnections()
 			cancel()
 			_ = tunDev.Close()
 			return nil, dErr
@@ -1350,20 +1450,34 @@ func dialMasqueSessionInternal(
 		_ = udpConn.SetReadBuffer(sockBuf)
 		_ = udpConn.SetWriteBuffer(sockBuf)
 
-		initPktSize := uint16(1200)
-		disablePmtud := true
+		nestedLowMtu := isNestedOrLowMtuLink() || mtu <= masqueNestedInnerMTU
+		pktSize := mtu + 44
+		if pktSize < 1200 {
+			pktSize = 1200
+		}
+		if nestedLowMtu {
+			if pktSize > 1240 {
+				pktSize = 1240
+			}
+		} else {
+			pktSize = 1280
+		}
+		kaPeriod := 15 * time.Second
+		if desktopModeFlag.Load() {
+			kaPeriod = 20 * time.Second
+		}
 		qtr := &quic.Transport{Conn: udpConn, ConnectionIDLength: 8}
 		qCfg := &quic.Config{
 			EnableDatagrams:                true,
 			TokenStore:                     masqueQuicTokenStore,
-			KeepAlivePeriod:                25 * time.Second,
+			KeepAlivePeriod:                kaPeriod,
 			MaxIdleTimeout:                 120 * time.Second,
-			InitialStreamReceiveWindow:     16 * 1024 * 1024,
-			MaxStreamReceiveWindow:         32 * 1024 * 1024,
-			InitialConnectionReceiveWindow: 32 * 1024 * 1024,
-			MaxConnectionReceiveWindow:     64 * 1024 * 1024,
-			InitialPacketSize:              initPktSize,
-			DisablePathMTUDiscovery:        disablePmtud,
+			InitialStreamReceiveWindow:     4 * 1024 * 1024,
+			MaxStreamReceiveWindow:         16 * 1024 * 1024,
+			InitialConnectionReceiveWindow: 8 * 1024 * 1024,
+			MaxConnectionReceiveWindow:     32 * 1024 * 1024,
+			InitialPacketSize:              uint16(pktSize),
+			DisablePathMTUDiscovery:        nestedLowMtu,
 		}
 		quicDialCtx, quicCancel := context.WithTimeout(dialCtx, 3200*time.Millisecond)
 		quicConn, err = qtr.Dial(quicDialCtx, udpAddr, tlsCfg, qCfg)
@@ -1396,12 +1510,14 @@ func dialMasqueSessionInternal(
 		}
 		hconn := h3Tr.NewClientConn(quicConn)
 		var connectDone atomic.Bool
-		dialTimer := time.AfterFunc(3500*time.Millisecond, func() {
+		dialTimer := time.AfterFunc(3200*time.Millisecond, func() {
 			if !connectDone.Load() {
 				cancel()
 			}
 		})
-		c, _, dErr := connectip.Dial(sessCtx, hconn, template, "cf-connect-ip", extraHdr, true)
+		h3Hdr := extraHdr.Clone()
+		h3Hdr.Set("pq-enabled", "false")
+		c, _, dErr := connectip.Dial(sessCtx, hconn, template, "cf-connect-ip", h3Hdr, true)
 		connectDone.Store(true)
 		dialTimer.Stop()
 		if dErr != nil {
@@ -1420,15 +1536,21 @@ func dialMasqueSessionInternal(
 		rttMs = 1
 	}
 	now := time.Now()
+	var h2Start time.Time
+	if useH2 {
+		h2Start = now
+	}
 	sess := &masqueSession{
 		ctx:            sessCtx,
 		cancel:         cancel,
 		creds:          creds,
 		endpoint:       endpoint,
 		useH2:          useH2,
+		h2StartedAt:    h2Start,
 		udpConn:        udpConn,
 		quicConn:       quicConn,
 		h3Tr:           h3Tr,
+		h2Tr:           h2Tr,
 		ipConn:         ipConn,
 		tun:            ftun,
 		tnet:           fnet,
@@ -1473,6 +1595,7 @@ func (m *masqueSession) pumpTunToMasque() {
 				_, _ = m.tun.Write([][]byte{icmpReply}, 0)
 				if !m.useH2 && n > masqueNestedInnerMTU && m.dgramClamped.CompareAndSwap(false, true) {
 					m.tun.SetDynamicMTU(masqueNestedInnerMTU)
+					masqueDgramClamps.Add(1)
 					RecordDiag("MASQUE", "DGRAM_MTU_CLAMP", fmt.Sprintf("icmp_pkt=%d->mtu=%d", n, masqueNestedInnerMTU))
 				}
 			}
@@ -1480,10 +1603,23 @@ func (m *masqueSession) pumpTunToMasque() {
 				if errors.Is(wErr, context.Canceled) || errors.Is(wErr, net.ErrClosed) {
 					return
 				}
+				if m.useH2 {
+					masqueH2TxErrs.Add(1)
+				} else {
+					masqueH3TxErrs.Add(1)
+				}
+				if m.txErrLogged.CompareAndSwap(false, true) {
+					tag := "H3_TX_ERR"
+					if m.useH2 {
+						tag = "H2_TX_ERR"
+					}
+					RecordDiag("MASQUE", tag, fmt.Sprintf("ep=%s pkt=%d err=%v", m.endpoint, n, wErr))
+				}
 				errMsg := strings.ToLower(wErr.Error())
 				if !m.useH2 && (n > masqueNestedInnerMTU || strings.Contains(errMsg, "too large") || strings.Contains(errMsg, "datagram")) {
 					if m.dgramClamped.CompareAndSwap(false, true) {
 						m.tun.SetDynamicMTU(masqueNestedInnerMTU)
+						masqueDgramClamps.Add(1)
 						RecordDiag("MASQUE", "DGRAM_MTU_CLAMP", fmt.Sprintf("pkt=%d->mtu=%d", n, masqueNestedInnerMTU))
 					}
 				}
@@ -1496,55 +1632,26 @@ func (m *masqueSession) pumpTunToMasque() {
 
 func (m *masqueSession) pumpMasqueToTun() {
 	defer m.close()
-	rxCh := make(chan *buffer.View, 4096)
-	injDone := make(chan struct{})
-	go func() {
-		defer close(injDone)
-		for v := range rxCh {
-			if m.closed.Load() || m.ctx.Err() != nil {
-				v.Release()
-				continue
-			}
-			batchBytes := uint64(v.Size())
-			_ = m.tun.injectInboundView(v)
-
-			drained := 1
-		drainLoop:
-			for drained < 64 {
-				select {
-				case nextV, ok := <-rxCh:
-					if !ok {
-						break drainLoop
-					}
-					if m.closed.Load() || m.ctx.Err() != nil {
-						nextV.Release()
-						drained++
-						continue
-					}
-					batchBytes += uint64(nextV.Size())
-					_ = m.tun.injectInboundView(nextV)
-					drained++
-				default:
-					break drainLoop
-				}
-			}
-			now := time.Now()
-			m.rxBytes.Add(batchBytes)
-			m.lastRxNano.Store(now.UnixNano())
-			m.lastHsSec.Store(now.Unix())
-		}
-	}()
-	defer func() {
-		close(rxCh)
-		<-injDone
-	}()
-
 	for {
 		if m.closed.Load() || m.ctx.Err() != nil {
 			return
 		}
 		pkt, err := m.ipConn.ReadPacketZeroCopy(true)
 		if err != nil {
+			if !m.closed.Load() && !errors.Is(err, context.Canceled) && !errors.Is(err, net.ErrClosed) {
+				if m.useH2 {
+					masqueH2RxErrs.Add(1)
+				} else {
+					masqueH3RxErrs.Add(1)
+				}
+				if m.rxErrLogged.CompareAndSwap(false, true) {
+					tag := "H3_RX_ERR"
+					if m.useH2 {
+						tag = "H2_RX_ERR"
+					}
+					RecordDiag("MASQUE", tag, fmt.Sprintf("ep=%s err=%v", m.endpoint, err))
+				}
+			}
 			return
 		}
 		n := len(pkt)
@@ -1556,12 +1663,11 @@ func (m *masqueSession) pumpMasqueToTun() {
 		}
 		v := buffer.NewView(n)
 		_, _ = v.Write(pkt)
-		select {
-		case rxCh <- v:
-		case <-m.ctx.Done():
-			v.Release()
-			return
-		}
+		_ = m.tun.injectInboundView(v)
+		now := time.Now()
+		m.rxBytes.Add(uint64(n))
+		m.lastRxNano.Store(now.UnixNano())
+		m.lastHsSec.Store(now.Unix())
 	}
 }
 
@@ -1621,6 +1727,86 @@ func probeFastestWarpCleanEndpoints(ctx context.Context, privHex, pubHex string,
 	return valid
 }
 
+func probeMasqueSessionData(parentCtx context.Context, s *masqueSession, useH2 bool) (int64, error) {
+	if s == nil || s.tnet == nil {
+		return 0, errors.New("nil masque session")
+	}
+	t0 := time.Now()
+	maxTimeout := 1700 * time.Millisecond
+	tlsTimeout := 1700 * time.Millisecond
+	if useH2 {
+		maxTimeout = 2400 * time.Millisecond
+		tlsTimeout = 2200 * time.Millisecond
+	}
+	probeCtx, probeCancel := context.WithTimeout(parentCtx, maxTimeout)
+	defer probeCancel()
+
+	type probeRes struct {
+		isTls bool
+		rtt   int64
+		err   error
+	}
+	ch := make(chan probeRes, 2)
+	go func() {
+		pCtx, pCancel := context.WithTimeout(probeCtx, tlsTimeout)
+		defer pCancel()
+		c, err := s.tnet.DialContext(pCtx, "tcp", "1.1.1.1:443")
+		if err != nil || c == nil {
+			ch <- probeRes{isTls: true, err: err}
+			return
+		}
+		tc := tls.Client(c, &tls.Config{ServerName: "1.1.1.1", MinVersion: tls.VersionTLS12})
+		hErr := tc.HandshakeContext(pCtx)
+		_ = tc.Close()
+		if hErr != nil {
+			ch <- probeRes{isTls: true, err: hErr}
+			return
+		}
+		rtt := time.Since(t0).Milliseconds()
+		if rtt < 1 {
+			rtt = 1
+		}
+		ch <- probeRes{isTls: true, rtt: rtt}
+	}()
+	go func() {
+		pCtx, pCancel := context.WithTimeout(probeCtx, 1400*time.Millisecond)
+		defer pCancel()
+		c, err := s.tnet.DialContext(pCtx, "tcp", "149.154.167.51:443")
+		if err != nil || c == nil {
+			ch <- probeRes{err: err}
+			return
+		}
+		_ = c.Close()
+		rtt := time.Since(t0).Milliseconds()
+		if rtt < 1 {
+			rtt = 1
+		}
+		ch <- probeRes{rtt: rtt}
+	}()
+
+	var dcFallbackRtt int64
+	var lastErr error
+	for i := 0; i < 2; i++ {
+		r := <-ch
+		if r.err == nil && r.rtt > 0 {
+			if r.isTls {
+				probeCancel()
+				return r.rtt, nil
+			}
+			dcFallbackRtt = r.rtt
+		} else if r.err != nil {
+			lastErr = r.err
+		}
+	}
+	if dcFallbackRtt > 0 {
+		return dcFallbackRtt, nil
+	}
+	if lastErr != nil {
+		return 0, lastErr
+	}
+	return 0, context.DeadlineExceeded
+}
+
 // raceMasqueSession attempts MASQUE connections concurrently across ranked endpoints,
 func dialMasqueH2Sequential(
 	parentCtx context.Context,
@@ -1634,12 +1820,18 @@ func dialMasqueH2Sequential(
 		return nil, errors.New("no MASQUE H2 endpoints")
 	}
 	limit := len(endpoints)
-	if limit > 6 {
-		limit = 6
+	if limit > 4 {
+		limit = 4
 	}
-	var lastErr error
+	var (
+		lastErr           error
+		connectedFallback *masqueSession
+	)
 	for _, target := range endpoints[:limit] {
 		if parentCtx.Err() != nil {
+			if connectedFallback != nil {
+				connectedFallback.close()
+			}
 			if lastErr != nil {
 				return nil, lastErr
 			}
@@ -1649,23 +1841,43 @@ func dialMasqueH2Sequential(
 		if err != nil || s == nil {
 			if err != nil {
 				lastErr = err
+				RecordEndpointScore("masque-h2", target, false, 0, err.Error())
+				RecordDiag("MASQUE", "DIAL_FAIL", fmt.Sprintf("h2=true ep=%s err=%v", target, err))
 			}
 			continue
 		}
-		pCtx1, pCancel1 := context.WithTimeout(parentCtx, 1500*time.Millisecond)
-		c, pErr := s.tnet.DialContext(pCtx1, "tcp", "149.154.167.51:443")
-		pCancel1()
-		if pErr != nil && parentCtx.Err() == nil {
-			pCtx2, pCancel2 := context.WithTimeout(parentCtx, 1500*time.Millisecond)
-			c, pErr = s.tnet.DialContext(pCtx2, "tcp", "1.1.1.1:443")
-			pCancel2()
-		}
-		if pErr == nil && c != nil {
-			_ = c.Close()
+		if probeRtt, pErr := probeMasqueSessionData(parentCtx, s, true); pErr == nil {
+			RecordEndpointScore("masque-h2", target, true, probeRtt, "")
+			if connectedFallback != nil && connectedFallback != s {
+				connectedFallback.close()
+			}
+			recordLastGoodMasqueEndpoint(true, s.endpoint)
 			return s, nil
+		} else {
+			lastErr = pErr
+			RecordEndpointScore("masque-h2", target, false, 0, "probe:"+pErr.Error())
+			RecordDiag("MASQUE", "DIAL_FAIL", fmt.Sprintf("h2=true ep=%s err=probe:%v", target, pErr))
 		}
-		lastErr = pErr
-		s.close()
+		if connectedFallback == nil {
+			// Retain the first authenticated HTTP 200 CONNECT-IP session in case a freshly enrolled
+			// key is still propagating across Cloudflare's routing plane (~15-95s).
+			connectedFallback = s
+		} else {
+			s.close()
+		}
+	}
+	if connectedFallback != nil {
+		select {
+		case <-parentCtx.Done():
+			connectedFallback.close()
+			return nil, parentCtx.Err()
+		case <-time.After(1500 * time.Millisecond):
+		}
+		if _, pErr := probeMasqueSessionData(parentCtx, connectedFallback, true); pErr != nil {
+			RecordDiag("MASQUE", "H2_FALLBACK_HTTP200", connectedFallback.endpoint)
+		}
+		recordLastGoodMasqueEndpoint(true, connectedFallback.endpoint)
+		return connectedFallback, nil
 	}
 	if lastErr != nil {
 		return nil, lastErr
@@ -1673,7 +1885,7 @@ func dialMasqueH2Sequential(
 	return nil, errors.New("all MASQUE H2 endpoints failed")
 }
 
-// raceMasqueSession races wave-1 H3 endpoints (single-claimant before connectip.Dial)
+// raceMasqueSession races 2-endpoint port-family H3 waves (single-claimant before connectip.Dial)
 // or dials H2 endpoints sequentially so one EC credential never overwrites its own edge route.
 func raceMasqueSession(
 	parentCtx context.Context,
@@ -1695,33 +1907,64 @@ func raceMasqueSession(
 		}
 		return dialMasqueH2Sequential(parentCtx, creds, endpoints, localAddrs, dnsAddrs, mtu)
 	}
-	maxInner = masqueNestedInnerMTU
 	if mtu <= 0 || mtu > maxInner {
 		mtu = maxInner
 	}
-	dialWaves := func(tryMtu int, singleWave bool) (*masqueSession, error) {
-		if len(endpoints) > 3 {
-			s, err := raceMasqueSessionOnce(parentCtx, creds, endpoints[:3], false, localAddrs, dnsAddrs, tryMtu)
-			if err == nil || singleWave || parentCtx.Err() != nil {
-				return s, err
+	dialWaves := func(tryMtu int, maxWaves int) (*masqueSession, bool, error) {
+		const waveSize = 2
+		var lastErr error
+		waveCount := 0
+		zeroRxWaves := 0
+		for start := 0; start < len(endpoints) && waveCount < maxWaves; start += waveSize {
+			if parentCtx.Err() != nil {
+				if lastErr != nil {
+					return nil, false, lastErr
+				}
+				return nil, false, parentCtx.Err()
 			}
-			return raceMasqueSessionOnce(parentCtx, creds, endpoints[3:], false, localAddrs, dnsAddrs, tryMtu)
+			end := start + waveSize
+			if end > len(endpoints) {
+				end = len(endpoints)
+			}
+			s, zeroRx, err := raceMasqueSessionOnce(parentCtx, creds, endpoints[start:end], false, localAddrs, dnsAddrs, tryMtu)
+			if err == nil && s != nil {
+				recordLastGoodMasqueEndpoint(false, s.endpoint)
+				return s, false, nil
+			}
+			if err != nil {
+				lastErr = err
+			}
+			if zeroRx {
+				zeroRxWaves++
+				if zeroRxWaves >= 2 {
+					RecordDiag("MASQUE", "H3_DATAGRAM_BLACKHOLE", "2 consecutive waves had HTTP 200 CONNECT-IP with 0 RX datagrams; aborting H3")
+					return nil, true, lastErr
+				}
+			}
+			waveCount++
 		}
-		return raceMasqueSessionOnce(parentCtx, creds, endpoints, false, localAddrs, dnsAddrs, tryMtu)
+		if lastErr != nil {
+			return nil, false, lastErr
+		}
+		return nil, false, errors.New("all MASQUE H3 waves failed")
 	}
-	sess, err := dialWaves(mtu, mtu > masqueNestedInnerMTU)
-	if err != nil && parentCtx.Err() == nil && strings.Contains(strings.ToLower(err.Error()), "unknown certificate") {
+	sess, zeroRxAbort, err := dialWaves(mtu, 4)
+	if err != nil && !zeroRxAbort && parentCtx.Err() == nil && strings.Contains(strings.ToLower(err.Error()), "unknown certificate") {
 		// Retry once after brief key-activation propagation window right after enrollment.
 		select {
 		case <-parentCtx.Done():
 			return nil, parentCtx.Err()
 		case <-time.After(550 * time.Millisecond):
 		}
-		sess, err = dialWaves(mtu, mtu > masqueNestedInnerMTU)
+		sess, zeroRxAbort, err = dialWaves(mtu, 4)
 	}
-	if err != nil && mtu > masqueNestedInnerMTU && parentCtx.Err() == nil {
+	if err != nil && !zeroRxAbort && mtu > masqueNestedInnerMTU && parentCtx.Err() == nil {
 		RecordDiag("MASQUE", "RETRY_COMPACT_MTU", fmt.Sprintf("mtu=%d->%d", mtu, masqueNestedInnerMTU))
-		return dialWaves(masqueNestedInnerMTU, false)
+		var err2 error
+		sess, _, err2 = dialWaves(masqueNestedInnerMTU, 2)
+		if err2 != nil {
+			err = err2
+		}
 	}
 	return sess, err
 }
@@ -1734,41 +1977,47 @@ func raceMasqueSessionOnce(
 	localAddrs []netip.Addr,
 	dnsAddrs []netip.Addr,
 	mtu int,
-) (*masqueSession, error) {
+) (*masqueSession, bool, error) {
 	if len(endpoints) == 0 {
-		return nil, errors.New("no MASQUE endpoints")
+		return nil, false, errors.New("no MASQUE endpoints")
 	}
-	raceCtx, raceCancel := context.WithTimeout(parentCtx, 8500*time.Millisecond)
+	raceCtx, raceCancel := context.WithTimeout(parentCtx, 3600*time.Millisecond)
 	defer raceCancel()
 
 	type dialOutcome struct {
-		sess *masqueSession
-		err  error
+		ep       string
+		sess     *masqueSession
+		dialedOk bool
+		txBytes  uint64
+		rxBytes  uint64
+		err      error
 	}
 	var dialClaimed atomic.Bool
 	ch := make(chan dialOutcome, len(endpoints))
 	for _, ep := range endpoints {
 		go func(target string) {
 			s, err := dialMasqueSessionInternal(parentCtx, raceCtx, creds, target, false, localAddrs, dnsAddrs, mtu, &dialClaimed)
+			var dialedOk bool
+			var txB, rxB uint64
+			var probeRtt int64
 			if err == nil && s != nil {
-				pCtx1, pCancel1 := context.WithTimeout(raceCtx, 1500*time.Millisecond)
-				c, pErr := s.tnet.DialContext(pCtx1, "tcp", "149.154.167.51:443")
-				pCancel1()
-				if pErr != nil {
-					pCtx2, pCancel2 := context.WithTimeout(raceCtx, 1500*time.Millisecond)
-					c, pErr = s.tnet.DialContext(pCtx2, "tcp", "1.1.1.1:443")
-					pCancel2()
-				}
-				if pErr != nil {
+				dialedOk = true
+				var pErr error
+				if probeRtt, pErr = probeMasqueSessionData(raceCtx, s, false); pErr != nil {
+					txB = s.txBytes.Load()
+					rxB = s.rxBytes.Load()
 					s.close()
 					s = nil
-					err = pErr
-				} else {
-					_ = c.Close()
+					err = fmt.Errorf("probe:%w", pErr)
 				}
 			}
+			if err == nil && s != nil {
+				RecordEndpointScore("masque-h3", target, true, probeRtt, "")
+			} else if err != nil && !errors.Is(err, errMasqueRaceLost) {
+				RecordEndpointScore("masque-h3", target, false, 0, err.Error())
+			}
 			select {
-			case ch <- dialOutcome{sess: s, err: err}:
+			case ch <- dialOutcome{ep: target, sess: s, dialedOk: dialedOk, txBytes: txB, rxBytes: rxB, err: err}:
 			default:
 				if s != nil {
 					s.close()
@@ -1778,6 +2027,7 @@ func raceMasqueSessionOnce(
 	}
 
 	var lastErr error
+	var sawZeroRx bool
 	pending := len(endpoints)
 	drainRemaining := func(rem int) {
 		if rem <= 0 {
@@ -1798,21 +2048,28 @@ func raceMasqueSessionOnce(
 			pending--
 			if res.err == nil && res.sess != nil {
 				drainRemaining(pending)
-				return res.sess, nil
+				return res.sess, false, nil
 			} else if res.err != nil && !errors.Is(res.err, errMasqueRaceLost) {
 				lastErr = res.err
+				if res.dialedOk && res.rxBytes == 0 {
+					sawZeroRx = true
+					RecordDiag("MASQUE", "DIAL_FAIL", fmt.Sprintf("h2=false ep=%s err=%v tx=%d rx=0", res.ep, res.err, res.txBytes))
+				} else {
+					RecordDiag("MASQUE", "DIAL_FAIL", fmt.Sprintf("h2=false ep=%s err=%v", res.ep, res.err))
+				}
 			}
 		case <-raceCtx.Done():
+			drainRemaining(pending)
 			if lastErr != nil {
-				return nil, lastErr
+				return nil, sawZeroRx, lastErr
 			}
-			return nil, raceCtx.Err()
+			return nil, sawZeroRx, raceCtx.Err()
 		}
 	}
 	if lastErr != nil {
-		return nil, lastErr
+		return nil, sawZeroRx, lastErr
 	}
-	return nil, errors.New("all MASQUE endpoints failed")
+	return nil, sawZeroRx, errors.New("all MASQUE endpoints failed")
 }
 
 // distinctAuxMasqueCreds returns up to maxAux unique credentials distinct from primary
@@ -1853,6 +2110,20 @@ func buildMasqueStripedWorkers(
 	mtu int,
 	targetTotal int,
 ) []*masqueSession {
+	return buildMasqueStripedWorkersStream(ctx, primaryCreds, rankedEndpoints, useH2, localAddrs, dnsAddrs, mtu, targetTotal, nil)
+}
+
+func buildMasqueStripedWorkersStream(
+	ctx context.Context,
+	primaryCreds masqueCredentials,
+	rankedEndpoints []string,
+	useH2 bool,
+	localAddrs []netip.Addr,
+	dnsAddrs []netip.Addr,
+	mtu int,
+	targetTotal int,
+	onWorkerReady func(*masqueSession),
+) []*masqueSession {
 	if targetTotal <= 1 || len(rankedEndpoints) == 0 || strings.TrimSpace(primaryCreds.PrivKeyB64) == "" {
 		return nil
 	}
@@ -1877,23 +2148,38 @@ func buildMasqueStripedWorkers(
 	if len(epPool) == 0 {
 		return nil
 	}
-	if !useH2 && len(epPool) > 4 {
+	if len(epPool) > 4 {
 		epPool = epPool[:4]
 	}
 
-	auxCtx, auxCancel := context.WithTimeout(ctx, 9*time.Second)
+	auxCtx, auxCancel := context.WithTimeout(ctx, 45*time.Second)
 	defer auxCancel()
 
-	ch := make(chan *masqueSession, len(auxCreds))
+	var ch chan *masqueSession
+	if onWorkerReady == nil {
+		ch = make(chan *masqueSession, len(auxCreds))
+	}
 	var wg sync.WaitGroup
 	for idx, cred := range auxCreds {
-		altEp := epPool[(idx+1)%len(epPool)]
+		targetEp := epPool[idx%len(epPool)]
+		fallbackEp := epPool[0]
+		if targetEp == fallbackEp && len(epPool) > 1 {
+			fallbackEp = epPool[(idx+1)%len(epPool)]
+		}
 		wg.Add(1)
 		go func(c masqueCredentials, primaryTarget string, fallbackTarget string) {
 			defer wg.Done()
 			sessAddrs := localAddrs
 			if parsed, pErr := parseAddresses(c.ClientIP); pErr == nil && len(parsed) > 0 {
 				sessAddrs = parsed
+			}
+			probeBackoffs := []time.Duration{
+				0,
+				1 * time.Second,
+				2 * time.Second,
+				3 * time.Second,
+				5 * time.Second,
+				7 * time.Second,
 			}
 			tryAuxTarget := func(target string) (*masqueSession, error) {
 				if auxCtx.Err() != nil {
@@ -1904,41 +2190,29 @@ func buildMasqueStripedWorkers(
 					RecordDiag("MASQUE", "AUX_DIAL_ERR", target+" "+err.Error())
 					return nil, err
 				}
-				var probeConn net.Conn
 				var pErr error
-				for attempt := 0; attempt < 2 && auxCtx.Err() == nil; attempt++ {
-					if attempt > 0 {
+				for _, waitDur := range probeBackoffs {
+					if auxCtx.Err() != nil {
+						pErr = auxCtx.Err()
+						break
+					}
+					if waitDur > 0 {
 						select {
 						case <-auxCtx.Done():
 							pErr = auxCtx.Err()
-						case <-time.After(550 * time.Millisecond):
+						case <-time.After(waitDur):
 						}
 						if auxCtx.Err() != nil {
 							break
 						}
 					}
-					pCtx1, pCancel1 := context.WithTimeout(auxCtx, 1500*time.Millisecond)
-					probeConn, pErr = s.tnet.DialContext(pCtx1, "tcp", "149.154.167.51:443")
-					pCancel1()
-					if pErr == nil {
-						break
-					}
-					if auxCtx.Err() == nil {
-						pCtx2, pCancel2 := context.WithTimeout(auxCtx, 1500*time.Millisecond)
-						probeConn, pErr = s.tnet.DialContext(pCtx2, "tcp", "1.1.1.1:443")
-						pCancel2()
-						if pErr == nil {
-							break
-						}
+					if _, pErr = probeMasqueSessionData(auxCtx, s, useH2); pErr == nil {
+						return s, nil
 					}
 				}
-				if pErr != nil {
-					RecordDiag("MASQUE", "AUX_PROBE_ERR", target+" "+pErr.Error())
-					s.close()
-					return nil, pErr
-				}
-				_ = probeConn.Close()
-				return s, nil
+				RecordDiag("MASQUE", "AUX_PROBE_ERR", target+" "+pErr.Error())
+				s.close()
+				return nil, pErr
 			}
 			s, err := tryAuxTarget(primaryTarget)
 			usedEp := primaryTarget
@@ -1949,14 +2223,21 @@ func buildMasqueStripedWorkers(
 					usedEp = fallbackTarget
 				}
 			}
-			if err != nil {
+			if err != nil || s == nil {
 				return
 			}
 			RecordDiag("MASQUE", "AUX_READY", usedEp)
+			if onWorkerReady != nil {
+				onWorkerReady(s)
+				return
+			}
 			ch <- s
-		}(cred, epPool[0], altEp)
+		}(cred, targetEp, fallbackEp)
 	}
 	wg.Wait()
+	if onWorkerReady != nil {
+		return nil
+	}
 	close(ch)
 	var out []*masqueSession
 	for s := range ch {

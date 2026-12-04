@@ -61,7 +61,7 @@ final class UpdateGate {
             }
         } catch (Throwable ignored) {
         }
-        return "2.1.1";
+        return "2.1.2";
     }
 
     private static Activity unwrapActivity(Context ctx) {

@@ -19,6 +19,7 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicLong;
 
 import wgbridge.Wgbridge;
 
@@ -36,6 +37,40 @@ final class WgSpeedBooster {
     private static final int STOCK_MAX_CHUNK_BIG = 512 * 1024;
     private static final int STOCK_MAX_REQS = 8;
     private static final int STOCK_CONN_MAX = 8;
+
+    static final AtomicLong sBoostedDownloads = new AtomicLong(0L);
+    static final AtomicLong sBoostedUploads = new AtomicLong(0L);
+    static final AtomicLong sSkippedByConflict = new AtomicLong(0L);
+    static final AtomicLong sUpdateParamsHookCount = new AtomicLong(0L);
+    static final AtomicLong sStartHookCount = new AtomicLong(0L);
+    static final AtomicLong sUploadHookCount = new AtomicLong(0L);
+    static volatile boolean sHooksInstalled = false;
+    static volatile boolean sFloFound = false;
+    static volatile boolean sFuoFound = false;
+    static volatile String sLastSpeedProfile = "uninitialized";
+
+    static void resetSkippedConflictCounter() {
+        sSkippedByConflict.set(0L);
+    }
+
+    static String getHookStatsSummary() {
+        return "dl=" + sBoostedDownloads.get()
+                + ",ul=" + sBoostedUploads.get()
+                + ",skipped=" + sSkippedByConflict.get();
+    }
+
+    static String getDetailedHookDiagSummary() {
+        return "installed=" + sHooksInstalled
+                + ", floFound=" + sFloFound
+                + ", fuoFound=" + sFuoFound
+                + ", updateParamsHooks=" + sUpdateParamsHookCount.get()
+                + ", startHooks=" + sStartHookCount.get()
+                + ", uploadHooks=" + sUploadHookCount.get()
+                + ", dlOps=" + sBoostedDownloads.get()
+                + ", ulOps=" + sBoostedUploads.get()
+                + ", skippedConflict=" + sSkippedByConflict.get()
+                + ", lastTier=" + sLastSpeedProfile;
+    }
 
     static final class SpeedTierProfile {
         final boolean isPremium;
@@ -101,6 +136,9 @@ final class WgSpeedBooster {
     private static volatile boolean sExternalPrefConflict = false;
     private static volatile String sExternalConflictSource = "";
     private static final String KEY_LAST_CONFLICT_ACTIVE = "wg_last_speed_conflict_active";
+    private static final long CONFLICT_PREF_TTL_MS = 60_000L;
+    private static volatile long sLastPrefScanElapsedMs = 0L;
+    private static volatile boolean sCachedSingleChannelCloudflare = false;
     private static volatile int sLastConflictState = -1;
     private static volatile long sLastReminderShownMs = 0L;
     private static WeakReference<AlertDialog> sActiveReminderDialog = new WeakReference<>(null);
@@ -202,7 +240,7 @@ final class WgSpeedBooster {
 
     private static void onExternalConflictResolved(Context appCtx, String reason) {
         dismissReminderDialog();
-        WgSpeedHooks.resetSkippedConflictCounter();
+        resetSkippedConflictCounter();
         setEnabled(appCtx, true);
         syncConflictLockToEngine(false);
         String pkg = appCtx.getPackageName();
@@ -245,6 +283,32 @@ final class WgSpeedBooster {
     }
 
     static SpeedTierProfile resolveTierProfile(boolean isPremium, boolean caughtFloodWait) {
+        return resolveTierProfile(isPremium, caughtFloodWait, false);
+    }
+
+    static SpeedTierProfile resolveTierProfile(
+            boolean isPremium,
+            boolean caughtFloodWait,
+            boolean singleChannelCloudflare
+    ) {
+        if (singleChannelCloudflare) {
+            return new SpeedTierProfile(
+                    isPremium,
+                    isPremium ? 512 * 1024 : 256 * 1024,
+                    512 * 1024,
+                    512 * 1024,
+                    256 * 1024,
+                    6,
+                    12,
+                    6,
+                    2,
+                    12 * 1024 * 1024,
+                    false,
+                    512 * 1024,
+                    6,
+                    2
+            );
+        }
         if (isPremium) {
             return new SpeedTierProfile(
                     true,
@@ -343,7 +407,46 @@ final class WgSpeedBooster {
         return new ConflictCheckResult(report.conflict, report.sourceLabel);
     }
 
+    static void refreshHostPrefConflictIfStale(Context ctx) {
+        long now = SystemClock.elapsedRealtime();
+        long prev = sLastPrefScanElapsedMs;
+        if (prev > 0L && (now - prev) < CONFLICT_PREF_TTL_MS) {
+            return;
+        }
+        sLastPrefScanElapsedMs = now;
+        final Context appCtx = ctx != null ? ctx : sAppContext;
+        WireGuardManager.getGuardianExecutor().execute(() -> {
+            refreshHostPrefConflict(appCtx);
+            updateCachedSingleChannelCloudflare(appCtx);
+        });
+    }
+
+    static boolean isSingleChannelCloudflareFast() {
+        return sCachedSingleChannelCloudflare;
+    }
+
+    private static void updateCachedSingleChannelCloudflare(Context ctx) {
+        boolean singleCf = false;
+        try {
+            if (NativeBridgeLoader.isLoaded() && Wgbridge.isRunning()) {
+                String json = Wgbridge.getDetailedStatsJSON();
+                if (json != null && json.startsWith("{")) {
+                    JSONObject o = new JSONObject(json);
+                    String activeTr = o.optString("activeTransport", "").toLowerCase();
+                    int activeCh = o.optInt("activeChannels", 0);
+                    if ((activeTr.contains("masque") || activeTr.contains("warp"))
+                            && activeCh == 1) {
+                        singleCf = true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        sCachedSingleChannelCloudflare = singleCf;
+    }
+
     static void refreshHostPrefConflict(Context ctx) {
+        sLastPrefScanElapsedMs = SystemClock.elapsedRealtime();
         boolean wasPrefConflict = sExternalPrefConflict;
         ConflictCheckResult res = evaluateHostPreferences(ctx);
         sExternalPrefConflict = res.conflict;

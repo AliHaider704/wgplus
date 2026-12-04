@@ -2,6 +2,18 @@
 
 All notable changes to **WireGuard Plus** (`Windows Desktop` & `Android org.telegram.wgplus.module`) are documented in this file following the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [2.1.2] - 2026-12-04
+
+### Added
+- **Comprehensive Cross-Platform Forensic Diagnostics (`wgbridge-go/diag.go`, `socks5.go`, `doh.go`, `telemetry.go`, `app/.../WgDiagnosticsLog.java`, `WgDiagRichSections.java`, `desktop-win/telemetry.go`)**: Expanded Go/Android/Windows ring and error buffers, added `tcpDialStats`, `dohStats`, `throughput`, `endpointScoreboard`, Go runtime metrics, `Profile Inventory`, `Desync/Sync/IPC/Daemon/Proxy/Hook` audits, burst(3)+30s SOCKS auth throttling, `InvocationTargetException` unwrapping, uncapped local reports, and prioritized `<= 15800` byte Firestore payloads preserving zero-secret redaction and the 12-field Cloud schema.
+- **Built-In Cloudflare DoH Fallback & Dial-Blackhole Failover (`wgbridge-go/doh.go`, `bridge.go`)**: Added offline built-in Cloudflare DNS fallback (`162.159.192.1`, `162.159.198.2`) and immediate WARP-to-MASQUE failover when `tcpDialConsecFails >= 4` with zero proxy RX progress.
+- **Expanded Verification Suite**: Added Go forensics tests (`diag_forensics_test.go`), Windows enriched diagnostics tests (`telemetry_test.go`), and Android desync/diagnostics/daemon-singleton tests (`WgSyncAndIsolationTest.java`), bringing totals to `79` non-live Go tests, `52` Debug + `52` Release Android JUnit tests, and `10` Windows test packages.
+
+### Fixed
+- **15x Single-Stream Upload Bottleneck in `gVisor` (`wgbridge-go/fast_netstack.go`, `masque.go`)**: Disabled RACK (`TCPRecovery(0)`) while preserving `SACK`, `NoDelay`, and `NewReno`, preventing false fast-retransmits triggered by UDP/QUIC/ChaCha20 arrival jitter; enabled `InitialPacketSize=1280` + PMTUD on non-nested MASQUE H3 sessions (while keeping `<= 1240` + disabled PMTUD when nested). Measured live speeds improved from `4.10-6.28 Mbps` single-stream upload to `48.80-65.42 Mbps` (`107.98 Mbps` on 4-stream Smart Auto).
+- **Windows WinNAT Excluded Port Collisions in VoIP Relays (`wgbridge-go/voip_relay.go`)**: Updated `bindVoipRelayLoopback` to bind `tcp4 127.0.0.1:0` first across 8 attempts before pairing `udp4`, eliminating intermittent `tcpLn == nil` failures on Windows hosts with WinNAT/Hyper-V excluded TCP ranges.
+- **`wgplus_daemon` Process Accumulation & Stale `hookPackages` (`PrivilegeBridge.java`, `KeepaliveStatusProvider.java`, `DaemonProcessHelper.java`, `WgHealthAndContinuity.java`)**: Enforced a 3-layer daemon singleton lifecycle (eliminating leaked `root wgplus_daemon` processes observed on Xiaomi hardware), pruned uninstalled packages from `hookPackages`, and gated `SOCKS_AUTH_DESYNC`/`DESYNC_RESET` behind degraded host checks with `60s->900s` exponential backoff.
+
 ## [2.1.1] - 2026-12-03
 
 ### Added

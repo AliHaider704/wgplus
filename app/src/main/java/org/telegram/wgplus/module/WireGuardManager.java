@@ -48,6 +48,8 @@ public final class WireGuardManager {
     public static final String KEY_PROFILES_JSON = "wg_profiles_v2_json";
     public static final String KEY_ACTIVE_PROFILE_ID = "wg_active_profile_id";
     public static final String KEY_CONNECTED_PROFILE_ID = "wg_connected_profile_id";
+    // Strictly per-app local desired connection state; never synced across Telegram clients.
+    static final String KEY_APP_CONNECTED_DESIRED = "wg_app_connected_desired";
     static final String KEY_DNS_LKG_CACHE_JSON = "wg_dns_lkg_cache_json";
     static final String KEY_MIGRATED_FORCED_CONTINUITY_V1 = "wg_migrated_forced_continuity_v1";
 
@@ -1156,6 +1158,7 @@ public final class WireGuardManager {
         }
 
         sUserManuallyStopped = false;
+        setAppConnectedDesired(context, true);
         final SharedHubSnapshot hubBefore = sSharedHub;
         final boolean hadExistingSession = hubBefore.isOwner
                 || hubBefore.port > 0
@@ -1207,6 +1210,7 @@ public final class WireGuardManager {
                 postBindTelegramProxy(context, telegramClassLoader, true, sharedPort, isRouteCallsEnabled(context), true);
                 maybeForceReconnectTelegramOnRebind(telegramClassLoader, hadExistingSession || sNetworkLostAtElapsedMs > 0L);
             }
+            WgSyncAndCreds.scheduleHookHeartbeatImmediate(context);
             return sharedPort;
         }
 
@@ -1348,6 +1352,7 @@ public final class WireGuardManager {
         }
         // Always start the 24/7 Forced Continuity & Auto-Failover Guardian while connected
         WgHealthAndContinuity.startFailoverMonitor(context, moduleApkPath, telegramClassLoader);
+        WgSyncAndCreds.scheduleHookHeartbeatImmediate(context);
         return localPort;
     }
 
@@ -1376,8 +1381,35 @@ public final class WireGuardManager {
         return sActiveTunnelMtu;
     }
 
+    static void setAppConnectedDesired(Context ctx, boolean desired) {
+        if (ctx == null) {
+            return;
+        }
+        try {
+            getPrefs(ctx).edit().putBoolean(KEY_APP_CONNECTED_DESIRED, desired).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static boolean isExplicitlyDisconnectedLocally(Context ctx) {
+        if (ctx == null) {
+            return false;
+        }
+        try {
+            if ("org.telegram.wgplus.module".equals(ctx.getPackageName())) {
+                return false;
+            }
+            SharedPreferences prefs = getPrefs(ctx);
+            return prefs.contains(KEY_APP_CONNECTED_DESIRED)
+                    && !prefs.getBoolean(KEY_APP_CONNECTED_DESIRED, true);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static void stopAndUnbind(Context context, String moduleApkPath, ClassLoader telegramClassLoader) {
         sUserManuallyStopped = true;
+        setAppConnectedDesired(context, false);
         WgHealthAndContinuity.stopFailoverMonitor();
         WgHealthAndContinuity.unregisterNetworkWatchdog(context);
         WgHealthAndContinuity.releaseForcedContinuityLocks();
@@ -1417,6 +1449,7 @@ public final class WireGuardManager {
                 postBindTelegramProxy(context, telegramClassLoader, false, 1080, false, true);
             }
         }
+        WgSyncAndCreds.scheduleHookHeartbeatImmediate(context);
     }
 
     public static TunnelStats getLiveStats(Context context, String moduleApkPath) {
@@ -1450,8 +1483,17 @@ public final class WireGuardManager {
             if (Wgbridge.isRunning()) {
                 return true;
             }
+            if (sSharedHub.isOwner) {
+                clearSharedHubState();
+            }
+            if (sUserManuallyStopped || isExplicitlyDisconnectedLocally(context)) {
+                return false;
+            }
             return isUsingSharedHub() || queryAnyLiveSharedTunnelPort(context) > 0;
         } catch (Throwable t) {
+            if (sUserManuallyStopped || isExplicitlyDisconnectedLocally(context)) {
+                return false;
+            }
             return isUsingSharedHub() || queryAnyLiveSharedTunnelPort(context) > 0;
         }
     }
@@ -1462,12 +1504,21 @@ public final class WireGuardManager {
             if (Wgbridge.isRunning()) {
                 return (int) Wgbridge.getActivePort();
             }
+            if (sSharedHub.isOwner) {
+                clearSharedHubState();
+            }
+            if (sUserManuallyStopped || isExplicitlyDisconnectedLocally(context)) {
+                return 0;
+            }
             if (isUsingSharedHub()) {
                 return sSharedHub.port;
             }
             int extPort = queryAnyLiveSharedTunnelPort(context);
             return extPort > 0 ? extPort : 0;
         } catch (Throwable t) {
+            if (sUserManuallyStopped || isExplicitlyDisconnectedLocally(context)) {
+                return 0;
+            }
             if (isUsingSharedHub()) {
                 return sSharedHub.port;
             }

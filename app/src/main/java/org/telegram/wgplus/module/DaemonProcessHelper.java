@@ -28,6 +28,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -179,11 +181,12 @@ public final class DaemonProcessHelper {
         );
 
         ServerSocket server = null;
+        final ExecutorService clientPool = Executors.newFixedThreadPool(4);
         try {
             server = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
             final int localPort = server.getLocalPort();
 
-            registerWithModuleProvider(localPort, myPid, myUid, finalTxCode, secretBytesRef);
+            registerWithModuleProvider(localPort, myPid, myUid, finalTxCode, secretBytesRef, false);
 
             Thread exemptionsInit = new Thread(() -> {
                 try {
@@ -196,15 +199,15 @@ public final class DaemonProcessHelper {
 
             final ServerSocket finalServer = server;
             Thread watchdog = new Thread(() -> runWatchdogLoop(
-                    modulePkg, targets, myPid, myUid, localPort, finalTxCode, secretBytesRef
+                    modulePkg, targets, myPid, myUid, localPort, finalTxCode, secretBytesRef, finalServer
             ), "wgplus-daemon-watchdog");
             watchdog.setDaemon(true);
             watchdog.start();
 
             while (sRunning) {
                 try {
-                    Socket client = finalServer.accept();
-                    handleClient(client, secretBytesRef, modulePkg, targets, myPid, myUid, finalTxCode, finalServer);
+                    final Socket client = finalServer.accept();
+                    clientPool.execute(() -> handleClient(client, secretBytesRef, modulePkg, targets, myPid, myUid, finalTxCode, finalServer));
                 } catch (Throwable t) {
                     if (!sRunning) {
                         break;
@@ -215,6 +218,7 @@ public final class DaemonProcessHelper {
             System.err.println("DAEMON_ERR=" + t);
             System.exit(2);
         } finally {
+            clientPool.shutdownNow();
             if (server != null) {
                 try {
                     server.close();
@@ -313,7 +317,8 @@ public final class DaemonProcessHelper {
             int myUid,
             int localPort,
             int txCode,
-            AtomicReference<byte[]> secretBytesRef
+            AtomicReference<byte[]> secretBytesRef,
+            ServerSocket server
     ) {
         HashMap<String, Integer> lastPids = new HashMap<>();
         int tick = 0;
@@ -353,8 +358,18 @@ public final class DaemonProcessHelper {
                 } else {
                     lastPids.remove(modulePkg);
                 }
-                if (tick % 10 == 0) {
-                    registerWithModuleProvider(localPort, myPid, myUid, txCode, secretBytesRef);
+                if (tick > 0 && tick % 10 == 0) {
+                    boolean active = registerWithModuleProvider(localPort, myPid, myUid, txCode, secretBytesRef, true);
+                    if (!active) {
+                        sRunning = false;
+                        if (server != null) {
+                            try {
+                                server.close();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        break;
+                    }
                 }
                 tick++;
                 Thread.sleep(45000L);
@@ -452,12 +467,17 @@ public final class DaemonProcessHelper {
         return stdout.substring(start, end).toLowerCase(java.util.Locale.US);
     }
 
-    private static void registerWithModuleProvider(
+    static boolean isSupersededContentCallOutput(String stdout) {
+        return stdout != null && stdout.contains("superseded=true");
+    }
+
+    private static boolean registerWithModuleProvider(
             int port,
             int pid,
             int uid,
             int txCode,
-            AtomicReference<byte[]> secretBytesRef
+            AtomicReference<byte[]> secretBytesRef,
+            boolean isRefresh
     ) {
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
@@ -468,7 +488,8 @@ public final class DaemonProcessHelper {
                         "--extra", "port:i:" + port,
                         "--extra", "pid:i:" + pid,
                         "--extra", "uid:i:" + uid,
-                        "--extra", "tx:i:" + txCode
+                        "--extra", "tx:i:" + txCode,
+                        "--extra", "refresh:b:" + isRefresh
                 );
                 pb.redirectErrorStream(true);
                 java.lang.Process p = pb.start();
@@ -490,12 +511,15 @@ public final class DaemonProcessHelper {
                 } else {
                     reader.join(350);
                     String stdout = new String(outBuf.toByteArray(), StandardCharsets.UTF_8);
+                    if (isSupersededContentCallOutput(stdout)) {
+                        return false;
+                    }
                     String mintedToken = extractTokenFromContentCallOutput(stdout);
                     if (!mintedToken.isEmpty() && secretBytesRef != null) {
                         secretBytesRef.set(mintedToken.getBytes(StandardCharsets.UTF_8));
                     }
                     if (p.exitValue() == 0 && !mintedToken.isEmpty()) {
-                        return;
+                        return true;
                     }
                 }
             } catch (Throwable ignored) {
@@ -503,9 +527,10 @@ public final class DaemonProcessHelper {
             try {
                 Thread.sleep(600L);
             } catch (InterruptedException ignored) {
-                return;
+                return false;
             }
         }
+        return true;
     }
 
     private static void applyDeepPermissionsAndExemptions(String modulePkg, List<String> targets, int myUid) {

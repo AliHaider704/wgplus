@@ -57,10 +57,24 @@ var (
 	blockedLocalAttempts atomic.Uint64
 	currentRxBps         atomic.Uint64
 	currentTxBps         atomic.Uint64
+	peakRxBps            atomic.Uint64
+	peakTxBps            atomic.Uint64
 
 	clientStatsMu  sync.RWMutex
 	clientStatsMap = make(map[string]*clientStatEntry)
 )
+
+func updatePeakAtomic(target *atomic.Uint64, val uint64) {
+	for {
+		cur := target.Load()
+		if val <= cur {
+			return
+		}
+		if target.CompareAndSwap(cur, val) {
+			return
+		}
+	}
+}
 
 func normalizeClientLabel(label string) string {
 	trimmed := strings.TrimSpace(label)
@@ -195,6 +209,8 @@ func tunnelBandwidthSamplerLoop(ctx context.Context, dev *device.Device, masque 
 				}
 				currentRxBps.Store(rBps)
 				currentTxBps.Store(tBps)
+				updatePeakAtomic(&peakRxBps, rBps)
+				updatePeakAtomic(&peakTxBps, tBps)
 			}
 			lastRx, lastTx = rx, tx
 			lastTick = now

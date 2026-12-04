@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/sys/windows"
+	"wgbridge"
 	"wgplus-win/internal/config"
 	"wgplus-win/internal/guard"
 	"wgplus-win/internal/vault"
@@ -279,5 +280,113 @@ func TestWebviewDirElevationSeparationAndAlwaysAdminPersistence(t *testing.T) {
 	}
 	if !reloaded.Settings.AlwaysRunAsAdmin {
 		t.Fatal("AlwaysRunAsAdmin must persist across restarts")
+	}
+}
+
+func TestWindowsDiagPreservesNonSecretTelemetryFields(t *testing.T) {
+	raw := "badPass=0 socksBadPassword=0 socksAuth=true socksAuthReject=4 socksPass=topSecret77 auth=bearerTok99 PrivateKey=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \"token\":\"tokVal88\""
+	clean := sanitizeWindowsDiagText(raw)
+	for _, keep := range []string{"badPass=0", "socksBadPassword=0", "socksAuth=true", "socksAuthReject=4"} {
+		if !strings.Contains(clean, keep) {
+			t.Fatalf("expected non-secret field %q preserved, got %q", keep, clean)
+		}
+	}
+	for _, scrub := range []string{"topSecret77", "bearerTok99", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "tokVal88"} {
+		if strings.Contains(clean, scrub) {
+			t.Fatalf("secret %q leaked in %q", scrub, clean)
+		}
+	}
+}
+
+func TestWindowsDiagnosticReportIncludesEnrichedForensicsWithinCloudCap(t *testing.T) {
+	wgbridge.ClearDiagnostics()
+	defer wgbridge.ClearDiagnostics()
+
+	wgbridge.RecordDiag("TUNNEL", "DIAL_FAIL", "connect timeout")
+	wgbridge.RecordDiag("TUNNEL", "DIAL_FAIL", "connect timeout")
+
+	app := &App{
+		activeID: "cf-1",
+		state: config.PersistedState{
+			Settings: config.DefaultSettings(),
+			Profiles: []config.ServerProfile{
+				{
+					ID:            "cf-1",
+					Name:          "Cloudflare Smart",
+					PrivateKey:    "uG8wJ5n0Y2pL9zQ3rK7mP1xV4sB6nH8jF0dM2qR5tWk=",
+					PeerPublicKey: "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+					Endpoint:      "162.159.193.10:2408",
+					MTU:           1280,
+					KeepAlive:     25,
+				},
+				{
+					ID:            "wg-2",
+					Name:          "Standard WG",
+					PrivateKey:    "uG8wJ5n0Y2pL9zQ3rK7mP1xV4sB6nH8jF0dM2qR5tWk=",
+					PeerPublicKey: "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+					Endpoint:      "198.51.100.55:51820",
+					MTU:           1420,
+					KeepAlive:     25,
+				},
+			},
+		},
+	}
+	app.recordAppAnomaly("SOCKS_AUTH_DESYNC", "repeated mismatch")
+	app.recordAppAnomaly("SOCKS_AUTH_DESYNC", "repeated mismatch")
+
+	fullReport := app.GetDiagnosticReport()
+	for _, want := range []string{
+		"Windows Runtime & Guard Audit",
+		"Profile Inventory (2)",
+		"`Cloudflare Smart`",
+		"`Standard WG`",
+		"Throughput & MASQUE Counters",
+		"TCP Dial Stats",
+		"DoH Resolution Audit",
+		"Go Engine Runtime",
+		"Go Engine Error Buffer",
+		"Windows App Anomaly Log",
+		"(x2, last",
+		"DIAL_FAIL",
+		"SOCKS_AUTH_DESYNC",
+	} {
+		if !strings.Contains(fullReport, want) {
+			t.Fatalf("missing expected section/token %q in report:\n%s", want, fullReport)
+		}
+	}
+	for _, secret := range []string{"uG8wJ5n0Y2pL9zQ3rK7mP1xV4sB6nH8jF0dM2qR5tWk=", "162.159.193.10", "198.51.100.55"} {
+		if strings.Contains(fullReport, secret) {
+			t.Fatalf("secret %q leaked in Windows diagnostic report", secret)
+		}
+	}
+
+	payload, err := buildFirestoreTelemetryPayload(
+		"WireGuardPlus-Windows",
+		AppVersion,
+		"Windows PC (amd64)",
+		"Windows 11",
+		26100,
+		"MANUAL_USER_REPORT",
+		"WINDOWS_SOCKS",
+		fullReport,
+	)
+	if err != nil {
+		t.Fatalf("buildFirestoreTelemetryPayload: %v", err)
+	}
+	var parsed struct {
+		Fields map[string]map[string]string `json:"fields"`
+	}
+	if err := json.Unmarshal(payload, &parsed); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if len(parsed.Fields) != 12 {
+		t.Fatalf("expected 12 fields, got %d", len(parsed.Fields))
+	}
+	md := parsed.Fields["reportMarkdown"]["stringValue"]
+	if len(md) > maxTelemetryReportUTF8Bytes {
+		t.Fatalf("cloud reportMarkdown %d exceeds %d bytes", len(md), maxTelemetryReportUTF8Bytes)
+	}
+	if !strings.Contains(md, "Go Engine Error Buffer") {
+		t.Fatalf("expected Go Engine Error Buffer prioritized inside cloud reportMarkdown")
 	}
 }

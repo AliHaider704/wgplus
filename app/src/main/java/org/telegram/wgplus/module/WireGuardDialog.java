@@ -86,6 +86,7 @@ public final class WireGuardDialog {
         boolean rawAwgFieldsExpanded = false;
         boolean showPrivateKey = false;
         boolean showPresharedKey = false;
+        boolean draftDirty = false;
         boolean connecting = false;
         boolean pingingAll = false;
         boolean discoveringMtu = false;
@@ -278,7 +279,22 @@ public final class WireGuardDialog {
             mainHandler.postDelayed(statsTickerRef[0], 2000L);
         };
 
+        final android.database.ContentObserver syncObserver = WgDialogWidgets.registerDebouncedSyncObserver(
+                activityContext,
+                mainHandler,
+                () -> {
+                    if (!dialog.isShowing()) {
+                        return;
+                    }
+                    if (!state.draftDirty) {
+                        state.draft = WireGuardManager.loadConfig(activityContext);
+                    }
+                    renderRef[0].run();
+                }
+        );
+
         dialog.setOnDismissListener(d -> {
+            WgDialogWidgets.unregisterSyncObserver(activityContext, syncObserver);
             TelemetryConsentDialog.dismissActiveIfShowing();
             mainHandler.removeCallbacksAndMessages(null);
             if (onUiPreferenceChanged != null) {
@@ -552,11 +568,19 @@ public final class WireGuardDialog {
 
         // Pre-create editor inputs (including AmneziaWG fields) so captureDraftInputs works from any action
         final WgDialogWidgets.EditorForm editorForm = new WgDialogWidgets.EditorForm(ctx, state, isAr, theme);
+        editorForm.attachDirtyListener(() -> state.draftDirty = true);
         final Runnable captureDraftInputs = () -> state.draft = editorForm.captureInto(
                 state.draft,
                 autoStartSwitch.isChecked(),
                 routeCallsSwitch.isChecked()
         );
+        final Runnable saveDraftIfDirty = () -> {
+            if (state.draftDirty) {
+                captureDraftInputs.run();
+                WireGuardManager.saveConfig(ctx, state.draft);
+                state.draftDirty = false;
+            }
+        };
 
         final Runnable[] reconnectLiveRef = new Runnable[1];
         if (state.networkOptionsExpanded) {
@@ -843,8 +867,7 @@ public final class WireGuardDialog {
         Button channelBtn = createSecondaryButton(ctx, WgStrings.officialChannelBtn(isAr), theme);
         channelBtn.setContentDescription("wgplus_dlg_channel");
         channelBtn.setOnClickListener(v -> {
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             WireGuardManager.openOfficialChannel(ctx, dialog::dismiss);
         });
         LinearLayout.LayoutParams chBtnLp = new LinearLayout.LayoutParams(
@@ -864,8 +887,7 @@ public final class WireGuardDialog {
 
         Button closeBtn = createSecondaryButton(ctx, WgStrings.closeBtn(isAr), theme);
         closeBtn.setOnClickListener(v -> {
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             dialog.dismiss();
         });
         footerBtnRow.addView(diagBtn, dBtnLp);
@@ -1228,11 +1250,11 @@ public final class WireGuardDialog {
                 if (state.connecting) {
                     return;
                 }
-                captureDraftInputs.run();
-                WireGuardManager.saveConfig(ctx, state.draft);
+                saveDraftIfDirty.run();
 
                 boolean wasAlreadySelected = item.id.equals(state.draft.id);
                 state.draft = WireGuardManager.selectProfile(ctx, item.id);
+                state.draftDirty = false;
                 state.advancedExpanded = state.draft.hasAwgConfigured();
 
                 if (!state.draft.hasPeerConfigured()) {
@@ -1270,9 +1292,9 @@ public final class WireGuardDialog {
                 if (state.connecting) {
                     return;
                 }
-                captureDraftInputs.run();
-                WireGuardManager.saveConfig(ctx, state.draft);
+                saveDraftIfDirty.run();
                 state.draft = WireGuardManager.selectProfile(ctx, item.id);
+                state.draftDirty = false;
                 state.configExpanded = true;
                 state.advancedExpanded = state.draft.hasAwgConfigured();
                 state.scrollToEditorNextRender = true;
@@ -1371,29 +1393,25 @@ public final class WireGuardDialog {
 
         // Toolbar & preference handlers
         themeBtn.setOnClickListener(v -> {
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             WireGuardManager.setDarkTheme(ctx, !theme.isDark);
             rebuildUi.run();
         });
 
         langBtn.setOnClickListener(v -> {
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             WireGuardManager.setArabic(ctx, !isAr);
             rebuildUi.run();
         });
 
         netBatteryToggleBtn.setOnClickListener(v -> {
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             state.networkOptionsExpanded = !state.networkOptionsExpanded;
             rebuildUi.run();
         });
 
         toggleConfigBtn.setOnClickListener(v -> {
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             state.configExpanded = !state.configExpanded;
             if (state.configExpanded) {
                 state.scrollToEditorNextRender = true;
@@ -1402,8 +1420,7 @@ public final class WireGuardDialog {
         });
 
         pingFastestBtn.setOnClickListener(v -> {
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             state.pingingAll = true;
             rebuildUi.run();
 
@@ -1414,6 +1431,7 @@ public final class WireGuardDialog {
                     mainHandler.post(() -> {
                         state.pingingAll = false;
                         state.draft = winner.winner;
+                        state.draftDirty = false;
                         state.advancedExpanded = state.draft.hasAwgConfigured();
                         Toast.makeText(
                                 ctx,
@@ -1436,9 +1454,9 @@ public final class WireGuardDialog {
         });
 
         newProfileBtn.setOnClickListener(v -> {
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             state.draft = WireGuardManager.createNewProfile(ctx);
+            state.draftDirty = false;
             state.configExpanded = true;
             state.advancedExpanded = false;
             state.scrollToEditorNextRender = true;
@@ -1449,8 +1467,7 @@ public final class WireGuardDialog {
         final ConfFileSelectedCallback applyImportedConf = (fileNameHint, confText) -> {
             try {
                 if (dialog.isShowing()) {
-                    captureDraftInputs.run();
-                    WireGuardManager.saveConfig(ctx, state.draft);
+                    saveDraftIfDirty.run();
                 }
                 WireGuardManager.TunnelConfig imported = WireGuardManager.importConfAsProfile(
                         ctx,
@@ -1460,6 +1477,7 @@ public final class WireGuardDialog {
                         routeCallsSwitch.isChecked()
                 );
                 state.draft = imported;
+                state.draftDirty = false;
                 state.configExpanded = false;
                 state.advancedExpanded = imported.hasAwgConfigured();
                 Toast.makeText(ctx, WgStrings.toastImportedNamedProfile(isAr, imported.name), Toast.LENGTH_SHORT).show();
@@ -1509,8 +1527,7 @@ public final class WireGuardDialog {
         });
 
         importFileBtn.setOnClickListener(v -> {
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             Activity hostAct = unwrapActivity(ctx);
             if (hostAct == null) {
                 pasteClipBtn.performClick();
@@ -1529,8 +1546,7 @@ public final class WireGuardDialog {
         });
 
         importQrBtn.setOnClickListener(v -> {
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             Activity hostAct = unwrapActivity(ctx);
             if (hostAct == null) {
                 Toast.makeText(
@@ -1553,8 +1569,7 @@ public final class WireGuardDialog {
         });
 
         backupAllBtn.setOnClickListener(v -> {
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             promptBackupPassphraseModal(ctx, isAr, theme, true, pass -> {
                 try {
                     String encrypted = WireGuardManager.exportEncryptedBackupV1(ctx, moduleApkPath, pass);
@@ -1578,8 +1593,7 @@ public final class WireGuardDialog {
 
         restoreAllBtn.setOnClickListener(v -> {
             try {
-                captureDraftInputs.run();
-                WireGuardManager.saveConfig(ctx, state.draft);
+                saveDraftIfDirty.run();
                 ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
                 if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip() == null || cm.getPrimaryClip().getItemCount() == 0) {
                     throw new WgStrings.WgException(WgStrings.ErrorCode.EMPTY_CLIPBOARD);
@@ -1591,6 +1605,7 @@ public final class WireGuardDialog {
                         try {
                             int count = WireGuardManager.importEncryptedBackupV1(ctx, moduleApkPath, payload, pass);
                             state.draft = WireGuardManager.loadConfig(ctx);
+                            state.draftDirty = false;
                             state.configExpanded = false;
                             state.advancedExpanded = state.draft.hasAwgConfigured();
                             Toast.makeText(ctx, WgStrings.toastRestoredBackup(isAr, count), Toast.LENGTH_SHORT).show();
@@ -1602,6 +1617,7 @@ public final class WireGuardDialog {
                 } else {
                     int count = WireGuardManager.importProfilesBackupJson(ctx, payload);
                     state.draft = WireGuardManager.loadConfig(ctx);
+                    state.draftDirty = false;
                     state.configExpanded = false;
                     state.advancedExpanded = state.draft.hasAwgConfigured();
                     Toast.makeText(ctx, WgStrings.toastRestoredBackup(isAr, count), Toast.LENGTH_SHORT).show();
@@ -1654,8 +1670,7 @@ public final class WireGuardDialog {
             if (state.generatingWarp || state.connecting) {
                 return;
             }
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             state.generatingWarp = true;
             state.connecting = true;
             refreshStatusVisuals.run();
@@ -1673,6 +1688,7 @@ public final class WireGuardDialog {
                         state.generatingWarp = false;
                         state.connecting = false;
                         state.draft = res.profile;
+                        state.draftDirty = false;
                         state.configExpanded = false;
                         state.advancedExpanded = state.draft.hasAwgConfigured();
                         Toast.makeText(
@@ -1778,8 +1794,7 @@ public final class WireGuardDialog {
         newWarpBtn.setOnClickListener(v -> startQuickWarpFresh.run());
 
         connectBtn.setOnClickListener(v -> {
-            captureDraftInputs.run();
-            WireGuardManager.saveConfig(ctx, state.draft);
+            saveDraftIfDirty.run();
             WireGuardManager.selectProfile(ctx, state.draft.id);
             connectOrSwitchSelectedProfile.run();
         });

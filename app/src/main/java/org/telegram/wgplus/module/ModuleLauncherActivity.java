@@ -50,6 +50,7 @@ public class ModuleLauncherActivity extends Activity {
     private long mObservedActiveNoHsAtMs = 0L;
     private Runnable mLiveRefreshTicker;
     private ScrollView mScrollView;
+    private android.database.ContentObserver mSyncObserver;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -80,11 +81,23 @@ public class ModuleLauncherActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        mSyncObserver = WgDialogWidgets.registerDebouncedSyncObserver(this, mUiHandler, () -> {
+            if (!mDestroyed) {
+                renderScreen();
+            }
+        });
         TelemetryConsentDialog.maybeShowFirstRun(
                 this,
                 getApplicationInfo() != null ? getApplicationInfo().sourceDir : null,
                 this::renderScreen
         );
+    }
+
+    @Override
+    protected void onStop() {
+        WgDialogWidgets.unregisterSyncObserver(this, mSyncObserver);
+        mSyncObserver = null;
+        super.onStop();
     }
 
     @Override

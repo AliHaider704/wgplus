@@ -314,7 +314,6 @@ public final class ContinuityBridgeManager {
                     }
                     WORKER.execute(() -> {
                         try {
-                            PrivilegeBridge.resetDaemonBootstrapBackoff();
                             if (!PrivilegeBridge.isStandaloneDaemonAlive(appCtx)) {
                                 if (PrivilegeBridge.isRootAvailablePassive(appCtx)) {
                                     List<String> pkgs = collectInstalledTargetsAndModule(appCtx);
@@ -581,7 +580,7 @@ public final class ContinuityBridgeManager {
         if (context == null || !DaemonProcessHelper.isSafeToken(pkg) || !PrivilegeBridge.isStandaloneDaemonAlive(context)) {
             return pids;
         }
-        PrivilegeBridge.ShellResult res = PrivilegeBridge.runShellCommand(context, "pidof " + pkg, 3000);
+        PrivilegeBridge.ShellResult res = PrivilegeBridge.runDaemonOnlyCommand(context, "pidof " + pkg, 3000);
         if (!res.output.isEmpty()) {
             String[] parts = res.output.trim().split("\\s+");
             for (String p : parts) {

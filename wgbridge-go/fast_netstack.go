@@ -74,7 +74,7 @@ func desktopNetstackProfile() netstackProfile {
 		queueDepth: desktopTunQueueDepth,
 		batchSize:  desktopTunBatchSize,
 		txDefault:  524288,
-		txMax:      1048576,
+		txMax:      4194304,
 		rxDefault:  1048576,
 		rxMax:      16777216,
 		blockIPv6:  blockIPv6Flag.Load(),
@@ -121,6 +121,27 @@ type fastNet fastNetTun
 // platform profile (mobile or desktop) with optional IPv6 blocking.
 func createFastNetTUN(localAddresses, dnsServers []netip.Addr, mtu int) (tun.Device, *fastNet, error) {
 	return createFastNetTUNWithProfile(localAddresses, dnsServers, mtu, activeNetstackProfile())
+}
+
+func createFastNetTUNForTransport(localAddresses, dnsServers []netip.Addr, mtu int, transport string) (tun.Device, *fastNet, error) {
+	prof := activeNetstackProfile()
+	switch strings.ToLower(strings.TrimSpace(transport)) {
+	case "masque-h2":
+		if prof.queueDepth > 512 {
+			prof.queueDepth = 512
+		}
+		// Keep high-BDP window below 5MB upload bodies so net/http ResponseHeaderTimeout stays bounded
+		// without starving multi-stream throughput.
+		prof.txDefault = 524288
+		prof.txMax = 2097152
+		prof.rxDefault = 1048576
+		prof.rxMax = 16777216
+	case "masque-h3", "masque":
+		if prof.queueDepth > 512 {
+			prof.queueDepth = 512
+		}
+	}
+	return createFastNetTUNWithProfile(localAddresses, dnsServers, mtu, prof)
 }
 
 func createFastNetTUNWithProfile(localAddresses, dnsServers []netip.Addr, mtu int, prof netstackProfile) (tun.Device, *fastNet, error) {
@@ -172,6 +193,11 @@ func createFastNetTUNWithProfile(localAddresses, dnsServers []netip.Addr, mtu in
 	// 3. Use NewReno (avoids gVisor cubic.go:226 division by srtt==0 producing +Inf -> math.MinInt64 negative SndCwnd)
 	ccOpt := tcpip.CongestionControlOption("reno")
 	_ = dev.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &ccOpt)
+
+	// 4. Disable RACK loss detection so UDP jitter/batching across WireGuard & QUIC does not trigger
+	// spurious fast-retransmits that halve NewReno cwnd during single-stream uploads.
+	recOpt := tcpip.TCPRecovery(0)
+	_ = dev.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &recOpt)
 
 	// 5. Enable TCP Receive Buffer Auto-Tuning (Moderation) and high-throughput window ranges
 	modOpt := tcpip.TCPModerateReceiveBufferOption(true)

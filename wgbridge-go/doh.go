@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -75,7 +76,52 @@ var (
 	dohCache      = make(map[string]dohCacheEntry)
 	dohStaleCache = make(map[string]string) // Last-Known-Good IP fallback across network blackouts
 	customDohUp   *dohUpstream
+
+	dohBuiltinEndpoints = map[string]string{
+		"engage.cloudflareclient.com":         "162.159.192.1",
+		"consumer-masque.cloudflareclient.com": "162.159.198.2",
+	}
+
+	dohCacheHits          atomic.Uint64
+	dohOkCount            atomic.Uint64
+	dohFailCount          atomic.Uint64
+	dohUdpFallbackCount   atomic.Uint64
+	dohSysFallbackCount   atomic.Uint64
+	dohStaleFallbackCount atomic.Uint64
+	dohBuiltinCount       atomic.Uint64
+	dohLastErrMu          sync.Mutex
+	dohLastErr            string
 )
+
+func recordDohErr(err error) {
+	if err == nil {
+		return
+	}
+	dohLastErrMu.Lock()
+	dohLastErr = sanitizeDiagMessage(err.Error())
+	dohLastErrMu.Unlock()
+}
+
+func getBuiltinEndpointIP(host string) (string, bool) {
+	ip, ok := dohBuiltinEndpoints[strings.ToLower(strings.TrimSpace(host))]
+	return ip, ok && ip != ""
+}
+
+func getDohTelemetrySnapshot() map[string]any {
+	dohLastErrMu.Lock()
+	lastErr := dohLastErr
+	dohLastErrMu.Unlock()
+	return map[string]any{
+		"cacheHits":        dohCacheHits.Load(),
+		"dohOk":            dohOkCount.Load(),
+		"dohFails":         dohFailCount.Load(),
+		"udpFallbacks":     dohUdpFallbackCount.Load(),
+		"sysFallbacks":     dohSysFallbackCount.Load(),
+		"staleFallbacks":   dohStaleFallbackCount.Load(),
+		"builtinFallbacks": dohBuiltinCount.Load(),
+		"lastErr":          lastErr,
+	}
+}
 
 // SetCustomDoH configures an optional user-specified DoH endpoint (e.g., self-hosted or AdGuard DoH)
 // that joins the parallel Happy-Eyeballs DoH race ahead of built-in upstreams. Pass empty url to clear.
@@ -417,16 +463,24 @@ func resolveHostViaParallelDoH(host string, timeout time.Duration) (netip.Addr, 
 
 	select {
 	case winner := <-resCh:
+		dohOkCount.Add(1)
 		return winner, nil
 	case <-doneCh:
 		select {
 		case winner := <-resCh:
+			dohOkCount.Add(1)
 			return winner, nil
 		default:
-			return netip.Addr{}, errors.New("all DoH upstreams failed")
+			err := errors.New("all DoH upstreams failed")
+			dohFailCount.Add(1)
+			recordDohErr(err)
+			return netip.Addr{}, err
 		}
 	case <-ctx.Done():
-		return netip.Addr{}, errors.New("parallel DoH resolution timed out")
+		err := errors.New("parallel DoH resolution timed out")
+		dohFailCount.Add(1)
+		recordDohErr(err)
+		return netip.Addr{}, err
 	}
 }
 
@@ -496,6 +550,7 @@ func ResolveEndpointDoH(rawEndpoint string, useDoH bool) (string, error) {
 	}
 
 	if cachedIP, ok := getCachedDoH(host); ok {
+		dohCacheHits.Add(1)
 		return net.JoinHostPort(cachedIP, strconv.Itoa(portNum)), nil
 	}
 
@@ -549,11 +604,22 @@ func ResolveEndpointDoH(rawEndpoint string, useDoH bool) (string, error) {
 
 	if sysAddr, sysErr := resolveEndpointFastFallback(host, portNum); sysErr == nil {
 		return sysAddr, nil
+	} else {
+		recordDohErr(sysErr)
 	}
 
 	// Emergency fallback: if mobile carrier blocked both DoH and DNS during handoff, use last-known-good IP
 	if staleIP, ok := getStaleCachedIP(host); ok {
+		dohStaleFallbackCount.Add(1)
 		return net.JoinHostPort(staleIP, strconv.Itoa(portNum)), nil
+	}
+
+	// Emergency offline Cloudflare fallback so WARP/MASQUE profiles never hard-fail on DNS blackout
+	if builtinIP, ok := getBuiltinEndpointIP(host); ok {
+		dohBuiltinCount.Add(1)
+		putCachedDoH(host, builtinIP)
+		RecordDiag("DOH", "BUILTIN_FALLBACK", host+"->"+builtinIP)
+		return net.JoinHostPort(builtinIP, strconv.Itoa(portNum)), nil
 	}
 
 	return "", fmt.Errorf("failed to resolve endpoint host %q", host)
@@ -563,7 +629,11 @@ func resolveEndpointFastFallback(host string, portNum int) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1000*time.Millisecond)
 	defer cancel()
 
-	resCh := make(chan string, len(directUdpDnsServers)+1)
+	type fallbackAns struct {
+		ip    string
+		isUdp bool
+	}
+	resCh := make(chan fallbackAns, len(directUdpDnsServers)+1)
 
 	// Race 1: Direct UDP DNS queries to 1.1.1.1:53, 8.8.8.8:53, 1.0.0.1:53, 9.9.9.9:53
 	for _, srv := range directUdpDnsServers {
@@ -571,7 +641,7 @@ func resolveEndpointFastFallback(host string, portNum int) (string, error) {
 		go func() {
 			if addr, err := resolveHostViaDirectUdpDns(ctx, dnsSrv, host); err == nil && addr.IsValid() {
 				select {
-				case resCh <- addr.String():
+				case resCh <- fallbackAns{ip: addr.String(), isUdp: true}:
 				default:
 				}
 			}
@@ -586,7 +656,7 @@ func resolveEndpointFastFallback(host string, portNum int) (string, error) {
 				c := candidate.Unmap()
 				if c.Is4() && !isSinkholeIPv4(c, false) {
 					select {
-					case resCh <- c.String():
+					case resCh <- fallbackAns{ip: c.String(), isUdp: false}:
 					default:
 					}
 					return
@@ -596,9 +666,14 @@ func resolveEndpointFastFallback(host string, portNum int) (string, error) {
 	}()
 
 	select {
-	case ipStr := <-resCh:
-		putCachedDoH(host, ipStr)
-		return net.JoinHostPort(ipStr, strconv.Itoa(portNum)), nil
+	case ans := <-resCh:
+		if ans.isUdp {
+			dohUdpFallbackCount.Add(1)
+		} else {
+			dohSysFallbackCount.Add(1)
+		}
+		putCachedDoH(host, ans.ip)
+		return net.JoinHostPort(ans.ip, strconv.Itoa(portNum)), nil
 	case <-ctx.Done():
 		return "", fmt.Errorf("failed to resolve endpoint host %q: timeout", host)
 	}

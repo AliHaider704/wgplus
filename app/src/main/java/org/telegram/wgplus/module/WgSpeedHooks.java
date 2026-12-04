@@ -10,7 +10,6 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -31,29 +30,27 @@ final class WgSpeedHooks {
     private static final SecureRandom sSecureRandom = new SecureRandom();
     private static final AtomicBoolean sLoggedLoadBoost = new AtomicBoolean(false);
     private static final AtomicBoolean sLoggedUploadBoost = new AtomicBoolean(false);
-    private static final AtomicLong sBoostedDownloads = new AtomicLong(0L);
-    private static final AtomicLong sBoostedUploads = new AtomicLong(0L);
-    private static final AtomicLong sSkippedByConflict = new AtomicLong(0L);
-    private static volatile boolean sHooksInstalled = false;
 
     private WgSpeedHooks() {
     }
 
     static String getStatsSummary() {
-        return "dl=" + sBoostedDownloads.get()
-                + ",ul=" + sBoostedUploads.get()
-                + ",skipped=" + sSkippedByConflict.get();
+        return WgSpeedBooster.getHookStatsSummary();
+    }
+
+    static String getDetailedDiagSummary() {
+        return WgSpeedBooster.getDetailedHookDiagSummary();
     }
 
     static void resetSkippedConflictCounter() {
-        sSkippedByConflict.set(0L);
+        WgSpeedBooster.resetSkippedConflictCounter();
     }
 
     static void installHooks(ClassLoader classLoader, Context hostCtx) {
-        if (classLoader == null || sHooksInstalled) {
+        if (classLoader == null || WgSpeedBooster.sHooksInstalled) {
             return;
         }
-        sHooksInstalled = true;
+        WgSpeedBooster.sHooksInstalled = true;
         WgSpeedConflictScanner.notifyHookClassLoader(classLoader);
         if (hostCtx != null) {
             WgSpeedBooster.setAppContext(hostCtx);
@@ -63,6 +60,7 @@ final class WgSpeedHooks {
         try {
             final Class<?> floCls = XposedHelpers.findClassIfExists("org.telegram.messenger.FileLoadOperation", classLoader);
             if (floCls != null) {
+                WgSpeedBooster.sFloFound = true;
                 hookFileLoadOperation(floCls, classLoader);
             }
         } catch (Throwable t) {
@@ -72,6 +70,7 @@ final class WgSpeedHooks {
         try {
             final Class<?> fuoCls = XposedHelpers.findClassIfExists("org.telegram.messenger.FileUploadOperation", classLoader);
             if (fuoCls != null) {
+                WgSpeedBooster.sFuoFound = true;
                 hookFileUploadOperation(fuoCls, classLoader);
             }
         } catch (Throwable t) {
@@ -112,6 +111,7 @@ final class WgSpeedHooks {
         XposedBridge.hookAllMethods(floCls, "updateParams", new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
+                WgSpeedBooster.sUpdateParamsHookCount.incrementAndGet();
                 boolean entered = Boolean.TRUE.equals(sStockUpdateParamsEntered.get());
                 sStockUpdateParamsEntered.remove();
                 inspectAndBoostLoadOp(param.thisObject, cl, entered, false, true, hasBigFields);
@@ -140,6 +140,7 @@ final class WgSpeedHooks {
         XposedBridge.hookAllMethods(floCls, "start", new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
+                WgSpeedBooster.sStartHookCount.incrementAndGet();
                 inspectAndBoostLoadOp(param.thisObject, cl, true, true, true, hasBigFields);
             }
 
@@ -165,7 +166,7 @@ final class WgSpeedHooks {
             return;
         }
         Context ctx = WgSpeedBooster.getAppContext();
-        WgSpeedBooster.refreshHostPrefConflict(ctx);
+        WgSpeedBooster.refreshHostPrefConflictIfStale(ctx);
         boolean isPrem = isOperationAccountPremium(op, cl);
 
         if (!fromBudgetOrStart || !Boolean.TRUE.equals(sOwnBoostedOps.get(op))) {
@@ -187,7 +188,7 @@ final class WgSpeedHooks {
         }
 
         if (WgSpeedBooster.hasAnyExternalConflictFlag()) {
-            sSkippedByConflict.incrementAndGet();
+            WgSpeedBooster.sSkippedByConflict.incrementAndGet();
             sOwnBoostedOps.remove(op);
             return;
         }
@@ -197,10 +198,17 @@ final class WgSpeedHooks {
 
         boolean isNewOp = (sOwnBoostedOps.put(op, Boolean.TRUE) == null);
         if (isNewOp) {
-            sBoostedDownloads.incrementAndGet();
+            WgSpeedBooster.sBoostedDownloads.incrementAndGet();
         }
         boolean flood = getBooleanFieldSafe(op, "caughtPremiumFloodWait", false);
-        WgSpeedBooster.SpeedTierProfile tier = WgSpeedBooster.resolveTierProfile(isPrem, flood);
+        WgSpeedBooster.SpeedTierProfile tier = WgSpeedBooster.resolveTierProfile(
+                isPrem,
+                flood,
+                WgSpeedBooster.isSingleChannelCloudflareFast()
+        );
+        WgSpeedBooster.sLastSpeedProfile = (isPrem ? "prem:" : "free:")
+                + (tier.downloadChunkBig / 1024) + "K*" + tier.maxDownloadRequestsBig
+                + "x" + tier.downloadConnectionsCount;
         if (sLoggedLoadBoost.compareAndSet(false, true)) {
             WgDiagnosticsLog.record("SPEED", "BOOST_LOAD",
                     "prem=" + isPrem + " bigFields=" + hasBigFields + " conns=" + tier.downloadConnectionsCount);
@@ -264,14 +272,20 @@ final class WgSpeedHooks {
 
         XC_MethodHook boostUpload = new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
             private void applyUploadBoost(Object op, boolean beforeStart) {
+                WgSpeedBooster.sUploadHookCount.incrementAndGet();
                 Context ctx = WgSpeedBooster.getAppContext();
-                if (op == null || !WgSpeedBooster.isEnabled(ctx) || WgSpeedBooster.isExternalConflictActive(ctx)) {
+                WgSpeedBooster.refreshHostPrefConflictIfStale(ctx);
+                if (op == null || !WgSpeedBooster.isEnabled(ctx) || WgSpeedBooster.hasAnyExternalConflictFlag()) {
                     return;
                 }
                 boolean isPrem = isOperationAccountPremium(op, cl);
-                WgSpeedBooster.SpeedTierProfile tier = WgSpeedBooster.resolveTierProfile(isPrem, false);
+                WgSpeedBooster.SpeedTierProfile tier = WgSpeedBooster.resolveTierProfile(
+                        isPrem,
+                        false,
+                        WgSpeedBooster.isSingleChannelCloudflareFast()
+                );
                 if (sOwnBoostedUploads.put(op, Boolean.TRUE) == null) {
-                    sBoostedUploads.incrementAndGet();
+                    WgSpeedBooster.sBoostedUploads.incrementAndGet();
                 }
                 if (sLoggedUploadBoost.compareAndSet(false, true)) {
                     WgDiagnosticsLog.record("SPEED", "BOOST_UPLOAD",

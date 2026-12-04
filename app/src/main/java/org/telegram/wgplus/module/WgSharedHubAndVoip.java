@@ -816,6 +816,24 @@ final class WgSharedHubAndVoip {
         return new long[]{res.running ? 1L : 0L, res.hsHealthy ? 1L : 0L, res.hsSec};
     }
 
+    static String extractCanonicalProfileSig(String sig) {
+        if (sig == null) {
+            return "";
+        }
+        String trimmed = sig.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        int bar1 = trimmed.indexOf('|');
+        if (bar1 <= 0) {
+            return trimmed;
+        }
+        int bar2 = trimmed.indexOf('|', bar1 + 1);
+        String ep = trimmed.substring(0, bar1).trim();
+        String pub = (bar2 > bar1 ? trimmed.substring(bar1 + 1, bar2) : trimmed.substring(bar1 + 1)).trim();
+        return ep + "|" + pub;
+    }
+
     static boolean wgp1ProfileSigMatches(Context context, String requiredSig, String peerSig) {
         if (requiredSig == null || requiredSig.isEmpty()) {
             return true;
@@ -823,21 +841,23 @@ final class WgSharedHubAndVoip {
         if (peerSig == null || peerSig.isEmpty()) {
             return false;
         }
+        String canonicalReq = extractCanonicalProfileSig(requiredSig);
         if (peerSig.startsWith("HASH:")) {
             String peerHash = peerSig.substring(5).trim();
             if (peerHash.isEmpty()) {
                 return false;
             }
-            if (peerHash.equalsIgnoreCase(WgSyncAndCreds.computeProfileSigHash(requiredSig))) {
+            if (peerHash.equalsIgnoreCase(WgSyncAndCreds.computeProfileSigHash(requiredSig))
+                    || peerHash.equalsIgnoreCase(WgSyncAndCreds.computeProfileSigHash(canonicalReq))) {
                 return true;
             }
             if (context != null && !WireGuardManager.isDohEnabled(context)) {
-                int reqBar = requiredSig.lastIndexOf('|');
+                int reqBar = canonicalReq.indexOf('|');
                 if (reqBar > 0) {
                     try {
-                        String pre = WgTunnelProber.preResolveEndpoint(requiredSig.substring(0, reqBar).trim());
+                        String pre = WgTunnelProber.preResolveEndpoint(canonicalReq.substring(0, reqBar).trim());
                         if (pre != null && !pre.isEmpty()) {
-                            String altSig = pre + "|" + requiredSig.substring(reqBar + 1).trim();
+                            String altSig = pre + "|" + canonicalReq.substring(reqBar + 1).trim();
                             if (peerHash.equalsIgnoreCase(WgSyncAndCreds.computeProfileSigHash(altSig))) {
                                 return true;
                             }
@@ -848,18 +868,19 @@ final class WgSharedHubAndVoip {
             }
             return false;
         }
-        if (requiredSig.equals(peerSig)) {
+        String canonicalPeer = extractCanonicalProfileSig(peerSig);
+        if (requiredSig.equals(peerSig) || (!canonicalReq.isEmpty() && canonicalReq.equals(canonicalPeer))) {
             return true;
         }
         // When DoH is disabled, StartTunnelAdvanced receives preResolved IP instead of hostname;
         // also accept an exact peer public key match when endpoints resolve identically.
-        int reqBar = requiredSig.lastIndexOf('|');
-        int peerBar = peerSig.lastIndexOf('|');
+        int reqBar = canonicalReq.indexOf('|');
+        int peerBar = canonicalPeer.indexOf('|');
         if (reqBar > 0 && peerBar > 0) {
-            String reqEp = requiredSig.substring(0, reqBar).trim();
-            String reqPub = requiredSig.substring(reqBar + 1).trim();
-            String peerEp = peerSig.substring(0, peerBar).trim();
-            String peerPub = peerSig.substring(peerBar + 1).trim();
+            String reqEp = canonicalReq.substring(0, reqBar).trim();
+            String reqPub = canonicalReq.substring(reqBar + 1).trim();
+            String peerEp = canonicalPeer.substring(0, peerBar).trim();
+            String peerPub = canonicalPeer.substring(peerBar + 1).trim();
             if (!reqPub.isEmpty() && reqPub.equals(peerPub)) {
                 if (reqEp.equalsIgnoreCase(peerEp)) {
                     return true;

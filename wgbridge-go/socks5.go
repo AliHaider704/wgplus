@@ -65,12 +65,104 @@ func GetSocksAuthRejectCount() int64 {
 	return socksAuthRejectCount.Load()
 }
 
-// ResetSocksAuthRejectCount resets the SOCKS5 auth rejection counter (e.g., after credential sync).
+	// ResetSocksAuthRejectCount resets the SOCKS5 auth rejection counter (e.g., after credential sync).
 func ResetSocksAuthRejectCount() {
 	socksAuthRejectCount.Store(0)
 	socksEofAborts.Store(0)
 	socksMissingMethodCount.Store(0)
 	socksBadPasswordCount.Store(0)
+	socksAuthLogsMu.Lock()
+	socksAuthBurstCount = 0
+	socksAuthSuppressed = 0
+	socksAuthLastLogAt = time.Time{}
+	socksAuthLastReason = ""
+	socksAuthLogsMu.Unlock()
+}
+
+var (
+	socksAuthLogsMu     sync.Mutex
+	socksAuthBurstCount int
+	socksAuthSuppressed uint64
+	socksAuthLastLogAt  time.Time
+	socksAuthLastReason string
+
+	tcpDialTotal       atomic.Uint64
+	tcpDialOk          atomic.Uint64
+	tcpDialConsecFails atomic.Int64
+	tcpDialTimeouts    atomic.Uint64
+	tcpDialRefused     atomic.Uint64
+	tcpDialResets      atomic.Uint64
+	tcpDialNetUnreach  atomic.Uint64
+	socksReplyErrCnts  [9]atomic.Uint64
+	tcpDialErrMu       sync.Mutex
+	lastTcpDialErr     string
+	lastTcpDialErrUnix int64
+)
+
+func recordTcpDialSuccess() {
+	tcpDialTotal.Add(1)
+	tcpDialOk.Add(1)
+	tcpDialConsecFails.Store(0)
+}
+
+func recordTcpDialFailure(repCode byte, err error) {
+	tcpDialTotal.Add(1)
+	tcpDialConsecFails.Add(1)
+	if int(repCode) >= 0 && int(repCode) < len(socksReplyErrCnts) {
+		socksReplyErrCnts[repCode].Add(1)
+	}
+	if err != nil {
+		msg := strings.ToLower(err.Error())
+		switch {
+		case strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline exceeded"):
+			tcpDialTimeouts.Add(1)
+		case strings.Contains(msg, "refused"):
+			tcpDialRefused.Add(1)
+		case strings.Contains(msg, "reset by peer") || strings.Contains(msg, "broken pipe"):
+			tcpDialResets.Add(1)
+		case strings.Contains(msg, "no route") || strings.Contains(msg, "network") || strings.Contains(msg, "unreachable"):
+			tcpDialNetUnreach.Add(1)
+		}
+		tcpDialErrMu.Lock()
+		lastTcpDialErr = sanitizeDiagMessage(err.Error())
+		lastTcpDialErrUnix = time.Now().Unix()
+		tcpDialErrMu.Unlock()
+	}
+}
+
+func getTcpDialTelemetrySnapshot() map[string]any {
+	tcpDialErrMu.Lock()
+	lastErr := lastTcpDialErr
+	lastErrUnix := lastTcpDialErrUnix
+	tcpDialErrMu.Unlock()
+	ageSec := int64(-1)
+	if lastErrUnix > 0 {
+		ageSec = time.Now().Unix() - lastErrUnix
+		if ageSec < 0 {
+			ageSec = 0
+		}
+	}
+	codes := map[string]uint64{
+		"0x01_general":    socksReplyErrCnts[1].Load(),
+		"0x03_netUnreach": socksReplyErrCnts[3].Load(),
+		"0x04_hostUnreach": socksReplyErrCnts[4].Load(),
+		"0x05_refused":    socksReplyErrCnts[5].Load(),
+		"0x06_ttl":        socksReplyErrCnts[6].Load(),
+		"0x07_cmd":        socksReplyErrCnts[7].Load(),
+		"0x08_atyp":       socksReplyErrCnts[8].Load(),
+	}
+	return map[string]any{
+		"total":         tcpDialTotal.Load(),
+		"ok":            tcpDialOk.Load(),
+		"consecFails":   tcpDialConsecFails.Load(),
+		"timeouts":      tcpDialTimeouts.Load(),
+		"refused":       tcpDialRefused.Load(),
+		"resets":        tcpDialResets.Load(),
+		"netUnreach":    tcpDialNetUnreach.Load(),
+		"socksErrCodes": codes,
+		"lastErr":       lastErr,
+		"lastErrAgeSec": ageSec,
+	}
 }
 
 func awaitHandshakeReadyOrFail(ctx context.Context, dialer udpDialer, maxWait time.Duration) bool {
@@ -92,7 +184,28 @@ func awaitHandshakeReadyOrFail(ctx context.Context, dialer udpDialer, maxWait ti
 		if !masqueSess.closed.Load() && masqueSess.connected.Load() {
 			return true
 		}
-		return false
+		deadline := time.Now().Add(maxWait)
+		for time.Now().Before(deadline) {
+			mu.Lock()
+			upNow := running
+			curMasque := activeMasque
+			curDev := activeDev
+			mu.Unlock()
+			if !upNow || (curMasque == nil && curDev == nil) {
+				return false
+			}
+			if curMasque != nil && !curMasque.closed.Load() && curMasque.connected.Load() {
+				return true
+			}
+			if curDev != nil {
+				dev = curDev
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if dev == nil {
+			return false
+		}
 	}
 	if pubHex == "" {
 		return false
@@ -161,10 +274,33 @@ func awaitHandshakeReadyOrFail(ctx context.Context, dialer udpDialer, maxWait ti
 
 func recordSocksAuthReject(reason string) {
 	socksAuthRejectCount.Add(1)
-	nowNano := time.Now().UnixNano()
-	prev := lastSocksAuthDiagNano.Load()
-	if nowNano-prev > int64(3*time.Second) && lastSocksAuthDiagNano.CompareAndSwap(prev, nowNano) {
-		RecordDiag("SOCKS_AUTH", "REJECT", reason)
+	now := time.Now()
+	socksAuthLogsMu.Lock()
+	var msg string
+	shouldLog := false
+	if socksAuthBurstCount < 3 {
+		socksAuthBurstCount++
+		socksAuthLastLogAt = now
+		socksAuthLastReason = reason
+		msg = fmt.Sprintf("%s (badPass=%d missingMethod=%d eof=%d)",
+			reason, socksBadPasswordCount.Load(), socksMissingMethodCount.Load(), socksEofAborts.Load())
+		shouldLog = true
+	} else if now.Sub(socksAuthLastLogAt) >= 30*time.Second {
+		sup := socksAuthSuppressed
+		socksAuthSuppressed = 0
+		socksAuthLastLogAt = now
+		socksAuthLastReason = reason
+		msg = fmt.Sprintf("%s (suppressed=%d badPass=%d missingMethod=%d eof=%d)",
+			reason, sup, socksBadPasswordCount.Load(), socksMissingMethodCount.Load(), socksEofAborts.Load())
+		shouldLog = true
+	} else {
+		socksAuthSuppressed++
+		socksAuthLastReason = reason
+	}
+	socksAuthLogsMu.Unlock()
+	if shouldLog {
+		lastSocksAuthDiagNano.Store(now.UnixNano())
+		RecordDiag("SOCKS_AUTH", "REJECT", msg)
 	}
 }
 
@@ -431,8 +567,14 @@ func handleTcpConnectTracked(ctx context.Context, client net.Conn, dialer udpDia
 		} else if strings.Contains(errStr, "refused") {
 			repCode = 0x05
 		}
+		if _, isWgNet := dialer.(*fastNet); isWgNet {
+			recordTcpDialFailure(repCode, err)
+		}
 		_, _ = client.Write([]byte{0x05, repCode, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 		return
+	}
+	if _, isWgNet := dialer.(*fastNet); isWgNet {
+		recordTcpDialSuccess()
 	}
 	defer remote.Close()
 

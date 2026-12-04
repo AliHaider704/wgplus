@@ -212,7 +212,7 @@ func handleHttpConnectClient(client net.Conn) {
 		return
 	}
 
-	devCtx, dialer, routeAllowed := awaitMuxRouteReady(2800 * time.Millisecond)
+	devCtx, dialer, routeAllowed := awaitMuxRouteReady(6000 * time.Millisecond)
 	if !routeAllowed {
 		writeHttpErrorAndClose(client, "HTTP/1.1 503 Service Unavailable", "")
 		return

@@ -36,17 +36,19 @@ import wgbridge.Wgbridge;
  */
 public final class WgDiagnosticsLog {
 
-    private static final int MAX_EVENTS = 300;
-    private static final int MAX_EXCEPTIONS = 50;
+    private static final int MAX_EVENTS = 500;
+    private static final int MAX_ERROR_EVENTS = 150;
+    private static final int MAX_EXCEPTIONS = 80;
     private static final String KEY_LAST_UNCAUGHT_CRASH = "wg_last_uncaught_crash";
     private static final long PROCESS_START_ELAPSED_MS = safeElapsedRealtime();
 
     private static final List<String> EVENTS = new ArrayList<>(MAX_EVENTS);
+    private static final List<String> ERROR_EVENTS = new ArrayList<>(MAX_ERROR_EVENTS);
     private static final List<String> EXCEPTIONS = new ArrayList<>(MAX_EXCEPTIONS);
     private static final AtomicBoolean CRASH_HANDLER_INSTALLED = new AtomicBoolean(false);
 
     private static final Pattern KV_SECRET_RE = Pattern.compile(
-            "(?i)(\"?(?:socks_?|proxy_?|shared_?)?(?:private_?key|preshared_?key|pass(?:word|phrase)?|secret|auth|token)\"?\\s*[:=]\\s*\"?)([^\\s,;\"}\\]]+)"
+            "(?i)(?<![A-Za-z0-9_])(\"?(?:private_?key|preshared_?key|(?:(?:socks|proxy|shared)_?)?(?:pass|password|passphrase|secret|token)|(?:proxy|shared)_?auth|auth)\"?\\s*[:=]\\s*\"?)([^\\s,;\"}\\]]+)"
     );
     private static final Pattern B64_KEY_RE = Pattern.compile("(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{42,44}=(?![A-Za-z0-9+/=])");
     private static final Pattern HEX_KEY_RE = Pattern.compile("\\b[0-9a-fA-F]{64}\\b");
@@ -82,7 +84,7 @@ public final class WgDiagnosticsLog {
             return "";
         }
         String s = raw.trim();
-        s = KV_SECRET_RE.matcher(s).replaceAll("$1=[REDACTED]");
+        s = KV_SECRET_RE.matcher(s).replaceAll("$1[REDACTED]");
         s = ENDPOINT_RE.matcher(s).replaceAll("$1[ENDPOINT_REDACTED]");
         s = IP_PORT_RE.matcher(s).replaceAll("[IP_PORT_REDACTED]");
         s = IPV6_PORT_RE.matcher(s).replaceAll("[IP_PORT_REDACTED]");
@@ -158,6 +160,21 @@ public final class WgDiagnosticsLog {
         return s.substring(i);
     }
 
+    static boolean isErrorOrWarnTag(String category, String code) {
+        String combined = ((category != null ? category : "") + "/" + (code != null ? code : "")).toUpperCase(Locale.US);
+        String[] tokens = new String[]{
+                "ERR", "FAIL", "WARN", "REJECT", "STALL", "DROP",
+                "BLACKHOLE", "TIMEOUT", "DENY", "MISMATCH", "EXHAUSTED",
+                "PANIC", "CRASH", "CLAMP", "ABORT", "THROTTLED", "FALLBACK", "DESYNC"
+        };
+        for (String tok : tokens) {
+            if (combined.contains(tok)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static void record(String category, String code, String message) {
         String cat = category == null ? "APP" : category.trim();
         String cd = code == null ? "INFO" : code.trim();
@@ -168,6 +185,14 @@ public final class WgDiagnosticsLog {
                 EVENTS.remove(0);
             }
             EVENTS.add(line);
+        }
+        if (isErrorOrWarnTag(cat, cd)) {
+            synchronized (ERROR_EVENTS) {
+                if (ERROR_EVENTS.size() >= MAX_ERROR_EVENTS) {
+                    ERROR_EVENTS.remove(0);
+                }
+                ERROR_EVENTS.add(line);
+            }
         }
     }
 
@@ -203,23 +228,44 @@ public final class WgDiagnosticsLog {
         recordException(category, code, t);
     }
 
-    private static String formatThrowableSummary(Throwable t) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(t.getClass().getName());
-        if (t.getMessage() != null && !t.getMessage().isEmpty()) {
-            sb.append(": ").append(sanitize(t.getMessage()));
+    static String formatThrowableSummary(Throwable t) {
+        if (t == null) {
+            return "null";
         }
-        int added = 0;
-        for (StackTraceElement el : t.getStackTrace()) {
-            String cn = el.getClassName();
-            if (added < 2 || cn.startsWith("org.telegram.wgplus") || cn.startsWith("wgbridge")) {
-                sb.append(" @ ").append(cn).append(".").append(el.getMethodName())
-                        .append(":").append(el.getLineNumber());
-                added++;
-                if (added >= 5) {
-                    break;
+        Throwable cur = t;
+        int unwrapHops = 0;
+        while (unwrapHops < 3 && cur.getCause() != null
+                && (cur instanceof java.lang.reflect.InvocationTargetException
+                || cur instanceof java.lang.reflect.UndeclaredThrowableException)) {
+            cur = cur.getCause();
+            unwrapHops++;
+        }
+        StringBuilder sb = new StringBuilder();
+        int level = 0;
+        while (cur != null && level <= 3) {
+            if (level > 0) {
+                sb.append(" | Caused by: ");
+            }
+            sb.append(cur.getClass().getName());
+            if (cur.getMessage() != null && !cur.getMessage().isEmpty()) {
+                sb.append(": ").append(sanitize(cur.getMessage()));
+            }
+            if (level == 0) {
+                int added = 0;
+                for (StackTraceElement el : cur.getStackTrace()) {
+                    String cn = el.getClassName();
+                    if (added < 3 || cn.startsWith("org.telegram.wgplus") || cn.startsWith("wgbridge")) {
+                        sb.append(" @ ").append(cn).append(".").append(el.getMethodName())
+                                .append(":").append(el.getLineNumber());
+                        added++;
+                        if (added >= 10) {
+                            break;
+                        }
+                    }
                 }
             }
+            cur = cur.getCause();
+            level++;
         }
         return sanitizeCore(sb.toString());
     }
@@ -288,6 +334,9 @@ public final class WgDiagnosticsLog {
         synchronized (EVENTS) {
             EVENTS.clear();
         }
+        synchronized (ERROR_EVENTS) {
+            ERROR_EVENTS.clear();
+        }
         synchronized (EXCEPTIONS) {
             EXCEPTIONS.clear();
         }
@@ -305,17 +354,79 @@ public final class WgDiagnosticsLog {
         }
     }
 
+    public static List<String> snapshotErrorEvents() {
+        synchronized (ERROR_EVENTS) {
+            return new ArrayList<>(ERROR_EVENTS);
+        }
+    }
+
     public static List<String> snapshotExceptions() {
         synchronized (EXCEPTIONS) {
             return new ArrayList<>(EXCEPTIONS);
         }
     }
 
+    static List<String> compactLogLines(List<String> lines) {
+        List<String> out = new ArrayList<>();
+        if (lines == null || lines.isEmpty()) {
+            return out;
+        }
+        String runFirstLine = null;
+        String runBody = null;
+        String runLastTime = "";
+        int runCount = 0;
+        for (String line : lines) {
+            if (line == null) {
+                continue;
+            }
+            String tsTime = "";
+            String body = line;
+            if (line.startsWith("[")) {
+                int close = line.indexOf("] ");
+                if (close > 1 && close < 32) {
+                    String rawTs = line.substring(1, close);
+                    int tIdx = rawTs.indexOf('T');
+                    if (tIdx >= 0 && tIdx + 1 < rawTs.length()) {
+                        String tail = rawTs.substring(tIdx + 1);
+                        tsTime = tail.endsWith("Z") ? tail.substring(0, tail.length() - 1) : tail;
+                    } else {
+                        tsTime = rawTs;
+                    }
+                    body = line.substring(close + 2);
+                }
+            }
+            if (runBody != null && runBody.equals(body)) {
+                runCount++;
+                runLastTime = tsTime;
+            } else {
+                if (runFirstLine != null) {
+                    out.add(runCount > 1
+                            ? runFirstLine + " (x" + runCount + ", last " + runLastTime + ")"
+                            : runFirstLine);
+                }
+                runFirstLine = line;
+                runBody = body;
+                runLastTime = tsTime;
+                runCount = 1;
+            }
+        }
+        if (runFirstLine != null) {
+            out.add(runCount > 1
+                    ? runFirstLine + " (x" + runCount + ", last " + runLastTime + ")"
+                    : runFirstLine);
+        }
+        return out;
+    }
+
     public static String buildFullDiagnosticReport(Context context, String moduleApkPath) {
-        return buildMarkdownReport(context, moduleApkPath);
+        return buildMarkdownReportInternal(context, moduleApkPath, true);
     }
 
     public static String buildMarkdownReport(Context context, String moduleApkPath) {
+        return buildMarkdownReportInternal(context, moduleApkPath, false);
+    }
+
+    private static String buildMarkdownReportInternal(Context context, String moduleApkPath, boolean fullMode) {
         StringBuilder sb = new StringBuilder();
         sb.append("### WireGuard Plus Diagnostics (Android)\n");
 
@@ -388,6 +499,7 @@ public final class WgDiagnosticsLog {
                     .append(", warp=`").append(cfg.isWarp)
                     .append("`, ep=").append(describeEndpointShape(cfg.endpoint)).append("\n");
             WgDiagRichSections.appendProfileAndBoosterSections(sb, context, cfg, inModule);
+            WgDiagRichSections.appendRuntimeAndAuditSections(sb, context, cfg, inModule);
             sb.append("- **Manager State**: `").append(WireGuardManager.getDiagnosticsInternalStateSummary(context)).append("`\n");
 
             Bundle sharedInfo = WireGuardManager.fetchSharedHubInfoBundle(context);
@@ -428,8 +540,16 @@ public final class WgDiagnosticsLog {
                 engineBundleJson = WireGuardManager.fetchRemoteEngineDiagnosticsBundle(context, moduleApkPath, port);
             }
 
+            JSONObject parsedBundle = null;
             if (engineBundleJson != null && !engineBundleJson.isEmpty() && engineBundleJson.trim().startsWith("{")) {
-                appendEngineBundleMarkdown(sb, engineBundleJson, localRunning ? "local" : "remote_shared_hub");
+                try {
+                    parsedBundle = new JSONObject(engineBundleJson);
+                } catch (Throwable parseErr) {
+                    sb.append("- **Engine Bundle ParseError**: ").append(sanitize(parseErr.getMessage())).append("\n");
+                }
+            }
+            if (parsedBundle != null) {
+                appendEngineBundleHeadMarkdown(sb, parsedBundle, localRunning ? "local" : "remote_shared_hub", fullMode);
             } else {
                 WireGuardManager.TunnelStats st = WireGuardManager.getLiveStats(context, moduleApkPath);
                 long hsAgeSec = st.lastHandshakeSec > 0L
@@ -442,26 +562,60 @@ public final class WgDiagnosticsLog {
                         .append(", localEngine=").append(localRunning).append(")\n");
                 appendLocalBridgeFallbackSections(sb);
             }
+
+            List<String> errEvs = compactLogLines(snapshotErrorEvents());
+            if (!errEvs.isEmpty()) {
+                int startIdx = (!fullMode && errEvs.size() > 35) ? (errEvs.size() - 35) : 0;
+                sb.append("\n#### Android Errors & Warnings (").append(errEvs.size() - startIdx).append(")\n```text\n");
+                for (int i = startIdx; i < errEvs.size(); i++) {
+                    sb.append(errEvs.get(i)).append("\n");
+                }
+                sb.append("```\n");
+            }
+
+            List<String> exList = snapshotExceptions();
+            if (!exList.isEmpty()) {
+                int startIdx = (!fullMode && exList.size() > 20) ? (exList.size() - 20) : 0;
+                sb.append("\n#### Recent Module Exceptions (").append(exList.size() - startIdx).append(")\n```text\n");
+                for (int i = startIdx; i < exList.size(); i++) {
+                    sb.append(exList.get(i)).append("\n");
+                }
+                sb.append("```\n");
+            }
+
+            if (parsedBundle != null) {
+                appendEngineBundleTailMarkdown(sb, parsedBundle, fullMode);
+            }
         } else {
             appendLocalBridgeFallbackSections(sb);
-        }
-
-        List<String> exList = snapshotExceptions();
-        if (!exList.isEmpty()) {
-            sb.append("\n#### Recent Module Exceptions\n```text\n");
-            for (String line : exList) {
-                sb.append(line).append("\n");
+            List<String> errEvs = compactLogLines(snapshotErrorEvents());
+            if (!errEvs.isEmpty()) {
+                int startIdx = (!fullMode && errEvs.size() > 35) ? (errEvs.size() - 35) : 0;
+                sb.append("\n#### Android Errors & Warnings (").append(errEvs.size() - startIdx).append(")\n```text\n");
+                for (int i = startIdx; i < errEvs.size(); i++) {
+                    sb.append(errEvs.get(i)).append("\n");
+                }
+                sb.append("```\n");
             }
-            sb.append("```\n");
+            List<String> exList = snapshotExceptions();
+            if (!exList.isEmpty()) {
+                int startIdx = (!fullMode && exList.size() > 20) ? (exList.size() - 20) : 0;
+                sb.append("\n#### Recent Module Exceptions (").append(exList.size() - startIdx).append(")\n```text\n");
+                for (int i = startIdx; i < exList.size(); i++) {
+                    sb.append(exList.get(i)).append("\n");
+                }
+                sb.append("```\n");
+            }
         }
 
-        List<String> evs = snapshotEvents();
-        sb.append("\n#### Android Diagnostic Log\n```text\n");
+        List<String> evs = compactLogLines(snapshotEvents());
+        int evStart = (!fullMode && evs.size() > 70) ? (evs.size() - 70) : 0;
+        sb.append("\n#### Android Diagnostic Log (").append(evs.size() - evStart).append(")\n```text\n");
         if (evs.isEmpty()) {
             sb.append("(none)\n");
         } else {
-            for (String line : evs) {
-                sb.append(line).append("\n");
+            for (int i = evStart; i < evs.size(); i++) {
+                sb.append(evs.get(i)).append("\n");
             }
         }
         sb.append("```\n");
@@ -739,9 +893,8 @@ public final class WgDiagnosticsLog {
         }
     }
 
-    private static void appendEngineBundleMarkdown(StringBuilder sb, String bundleJson, String sourceTag) {
+    private static void appendEngineBundleHeadMarkdown(StringBuilder sb, JSONObject root, String sourceTag, boolean fullMode) {
         try {
-            JSONObject root = new JSONObject(bundleJson);
             JSONObject d = root.optJSONObject("detailed");
             if (d != null) {
                 sb.append("- **Live Counters (").append(sourceTag).append(")**: rxBytes=`").append(d.optLong("rxBytes", 0L))
@@ -758,7 +911,14 @@ public final class WgDiagnosticsLog {
                     sb.append("- **Mux Clients**: `").append(clients.toString()).append("`\n");
                 }
             }
-            WgDiagRichSections.appendRichGoBundleSections(sb, root);
+            WgDiagRichSections.appendRichGoBundleSections(sb, root, fullMode);
+        } catch (Throwable t) {
+            sb.append("- **Engine Bundle ParseError**: ").append(sanitize(t.getMessage())).append("\n");
+        }
+    }
+
+    private static void appendEngineBundleTailMarkdown(StringBuilder sb, JSONObject root, boolean fullMode) {
+        try {
             JSONObject udp = root.optJSONObject("udpTelemetry");
             if (udp != null) {
                 sb.append("\n#### UDP & Watchdog Telemetry\n```json\n").append(udp.toString()).append("\n```\n");
@@ -782,19 +942,18 @@ public final class WgDiagnosticsLog {
             }
             JSONArray ring = root.optJSONArray("ringBuffer");
             if (ring != null && ring.length() > 0) {
-                sb.append("\n#### Go Engine Ring Buffer\n```text\n");
-                for (int i = 0; i < ring.length(); i++) {
+                int startIdx = (!fullMode && ring.length() > 55) ? (ring.length() - 55) : 0;
+                sb.append("\n#### Go Engine Ring Buffer (").append(ring.length() - startIdx).append(")\n```text\n");
+                for (int i = startIdx; i < ring.length(); i++) {
                     JSONObject o = ring.optJSONObject(i);
                     if (o != null) {
-                        sb.append("[").append(o.optString("ts")).append("] [")
-                                .append(o.optString("cat")).append("/").append(o.optString("code")).append("] ")
-                                .append(sanitize(o.optString("msg"))).append("\n");
+                        sb.append(WgDiagRichSections.formatCompactGoDiagLine(o)).append("\n");
                     }
                 }
                 sb.append("```\n");
             }
         } catch (Throwable t) {
-            sb.append("- **Engine Bundle ParseError**: ").append(sanitize(t.getMessage())).append("\n");
+            sb.append("- **Engine Bundle TailError**: ").append(sanitize(t.getMessage())).append("\n");
         }
     }
 

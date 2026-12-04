@@ -45,17 +45,26 @@ func readWgpStatusSnapshot() (isUp bool, hsHealthy bool, hsSec int64, profileSig
 	mu.Lock()
 	isUp = running
 	dev := activeDev
+	masqueSess := activeMasque
 	rawEp := strings.TrimSpace(activeRawEp)
+	if rawEp == "" {
+		rawEp = strings.TrimSpace(activeResolvedEp)
+	}
 	pubHex := strings.TrimSpace(activePeerPubHex)
+	masquePub := strings.TrimSpace(activeAwgCfg.MasquePeerPub)
 	mu.Unlock()
 	if isUp && dev != nil {
 		_, _, hsSec = readDeviceCounters(dev)
+	} else if isUp && masqueSess != nil {
+		hsSec = masqueSess.lastHsSec.Load()
 	}
 	hsHealthy = IsHandshakeHealthy()
 	if rawEp != "" && len(pubHex) == 64 {
 		if pubRaw, dErr := hex.DecodeString(pubHex); dErr == nil && len(pubRaw) == 32 {
 			profileSig = rawEp + "|" + base64.StdEncoding.EncodeToString(pubRaw)
 		}
+	} else if rawEp != "" && masquePub != "" {
+		profileSig = rawEp + "|" + masquePub
 	}
 	return isUp, hsHealthy, hsSec, profileSig
 }
@@ -269,6 +278,7 @@ func handleWgpControlConn(client net.Conn, firstByte byte) {
 		SetKillSwitchArmed(false)
 		StopKillSwitchGuard()
 		StopTunnel()
+		yieldedExternal.Store(true)
 		RecordDiag("TUNNEL", "YIELDED", "released local mux on authenticated YIELD")
 		_, _ = client.Write([]byte("OK YIELDED\n"))
 	default:
@@ -306,7 +316,7 @@ func handleMuxConn(client net.Conn) {
 		clientLabel = authSubLabel
 	}
 
-	devCtx, dialer, allowed := awaitMuxRouteReady(2800 * time.Millisecond)
+	devCtx, dialer, allowed := awaitMuxRouteReady(6000 * time.Millisecond)
 	if !allowed {
 		// Fail closed: zero plaintext traffic leaves device when tunnel is down.
 		_, _ = wrapped.Write([]byte{0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0})

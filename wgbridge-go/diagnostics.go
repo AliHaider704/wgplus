@@ -79,7 +79,7 @@ func ProbeActiveTunnelRttMs(timeoutMs int) (int, error) {
 		timeoutMs = 10000
 	}
 	mu.Lock()
-	isUp := running && activeDev != nil && activeTnet != nil
+	isUp := running && (activeDev != nil || activeMasque != nil) && activeTnet != nil
 	dialer := activeTnet
 	mu.Unlock()
 	if !isUp || dialer == nil || !IsHandshakeHealthy() {

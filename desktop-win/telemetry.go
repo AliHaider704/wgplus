@@ -45,7 +45,7 @@ const (
 )
 
 var (
-	reWinKvSecret = regexp.MustCompile(`(?i)((?:socks_?|proxy_?|shared_?)?(?:private_?key|preshared_?key|public_?key|pass(?:word)?|secret|token)\s*[:=]\s*)([^\s,;"'\x60]+)`)
+	reWinKvSecret = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])("?(?:private_?key|preshared_?key|public_?key|(?:(?:socks|proxy|shared)_?)?(?:pass(?:word|phrase)?|secret|token)|(?:proxy|shared)_?auth|auth)"?\s*[:=]\s*"?)([^\s,;'"\x60}]+)`)
 	reWinB64Key   = regexp.MustCompile(`(^|[^A-Za-z0-9+/=])([A-Za-z0-9+/]{42,43}=)($|[^A-Za-z0-9+/=])`)
 	reWinHex64Key = regexp.MustCompile(`\b[0-9a-fA-F]{64}\b`)
 	reWinEpV4     = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})\b`)
@@ -78,7 +78,7 @@ func sanitizeWindowsDiagText(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	s := reWinKvSecret.ReplaceAllString(raw, "${1}[REDACTED]")
+	s := reWinKvSecret.ReplaceAllString(raw, "${1}${2}[REDACTED]")
 	s = reWinB64Key.ReplaceAllString(s, "${1}[KEY_REDACTED]${3}")
 	s = reWinHex64Key.ReplaceAllString(s, "[HEX_KEY_REDACTED]")
 	s = reWinEpV4.ReplaceAllStringFunc(s, func(m string) string {
@@ -655,6 +655,66 @@ func appendWindowsNetInterfacesMarkdown(b *strings.Builder) {
 	fmt.Fprintf(b, "- **OS Network**: `%s`\n", strings.Join(active, ", "))
 }
 
+func extractHHMMSS(ts string) string {
+	if idx := strings.IndexByte(ts, 'T'); idx >= 0 && idx+1 < len(ts) {
+		return strings.TrimSuffix(ts[idx+1:], "Z")
+	}
+	return ts
+}
+
+func compactWinAnomalyLines(lines []string) []string {
+	if len(lines) == 0 {
+		return nil
+	}
+	var out []string
+	var firstLine, lastBody, lastTime string
+	count := 0
+	flush := func() {
+		if firstLine == "" {
+			return
+		}
+		if count > 1 {
+			out = append(out, fmt.Sprintf("%s (x%d, last %s)", firstLine, count, lastTime))
+		} else {
+			out = append(out, firstLine)
+		}
+	}
+	for _, ln := range lines {
+		tsTime := ""
+		body := ln
+		if strings.HasPrefix(ln, "[") {
+			if closeIdx := strings.Index(ln, "] "); closeIdx > 1 && closeIdx < 36 {
+				tsTime = extractHHMMSS(ln[1:closeIdx])
+				body = ln[closeIdx+2:]
+			}
+		}
+		if count > 0 && body == lastBody {
+			count++
+			lastTime = tsTime
+			continue
+		}
+		flush()
+		firstLine = ln
+		lastBody = body
+		lastTime = tsTime
+		count = 1
+	}
+	flush()
+	return out
+}
+
+func formatGoBundleDiagEntry(ts, lastTs string, count int, cat, code, msg string) string {
+	base := fmt.Sprintf("[%s] [%s/%s] %s", ts, cat, code, msg)
+	if count > 1 {
+		hhmmss := extractHHMMSS(lastTs)
+		if hhmmss != "" {
+			return fmt.Sprintf("%s (x%d, last %s)", base, count, hhmmss)
+		}
+		return fmt.Sprintf("%s (x%d)", base, count)
+	}
+	return base
+}
+
 // GetDiagnosticReport builds a comprehensive sanitized Markdown report safe to share with the developer
 // or attach to GitHub Issues. Never includes private keys, preshared keys, raw endpoints, or SOCKS credentials.
 func (a *App) GetDiagnosticReport() string {
@@ -669,9 +729,10 @@ func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
 	lastErr := a.lastError
 	activeID := a.activeID
 	startedAt := a.startedAt
-	profCount := len(a.state.Profiles)
+	profilesSnap := append([]config.ServerProfile(nil), a.state.Profiles...)
+	profCount := len(profilesSnap)
 	var profSummary string
-	for _, p := range a.state.Profiles {
+	for _, p := range profilesSnap {
 		if p.ID == activeID {
 			hasAwg := strings.TrimSpace(p.AwgParams) != ""
 			profSummary = fmt.Sprintf("type=%s, mtu=%d, keepAlive=%d, useDoH=%v, awg=%v, cfTransport=%s, cfStriping=%s, pingMs=%d, ep=%s",
@@ -688,6 +749,25 @@ func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
 	clis := append([]config.TelegramClientEntry(nil), a.clients...)
 	a.mu.Unlock()
 
+	portable := false
+	if a.store != nil {
+		portable = a.store.IsPortable()
+	}
+	pendingQueue := 0
+	autoSent24h := 0
+	if a.store != nil {
+		a.telemetry.mu.Lock()
+		tst := a.loadTelemetryStateLocked()
+		pendingQueue = len(tst.Pending)
+		nowUnix := time.Now().Unix()
+		for _, ts := range tst.AutoSentUnix {
+			if nowUnix-ts < 86400 {
+				autoSent24h++
+			}
+		}
+		a.telemetry.mu.Unlock()
+	}
+
 	st := a.readBridgeStats()
 	mergedClis := a.mergeClientTraffic(clis, st)
 	pidsMap := clients.SnapshotRunningPIDs()
@@ -697,19 +777,65 @@ func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
 		uptimeSec = int64(time.Since(startedAt).Seconds())
 	}
 
+	var guardEvents []guard.GuardEvent
+	var guardBlocked uint64
+	if a.procGuard != nil {
+		guardEvents = a.procGuard.Events()
+		guardBlocked = a.procGuard.BlockedCount()
+	}
+	var appMem goruntime.MemStats
+	goruntime.ReadMemStats(&appMem)
+
 	var b strings.Builder
 	b.WriteString("### WireGuard Plus Diagnostics (Windows)\n")
 	fmt.Fprintf(&b, "- **App Version**: `v%s`\n", AppVersion)
 	fmt.Fprintf(&b, "- **Device / OS**: `%s` - %s (arch=%s, build=%d, portable=%v, admin=%v)\n",
-		devModel, osRel, goruntime.GOARCH, buildNum, a.store.IsPortable(), isProcessElevated())
+		devModel, osRel, goruntime.GOARCH, buildNum, portable, isProcessElevated())
 	fmt.Fprintf(&b, "- **Tunnel State**: connected=`%v`, connecting=`%v`, running=`%v`, voipTunActive=`%v`, hsHealthy=`%v`, uptimeSec=`%d`\n",
 		isConn, isBusy, st.Running, st.VoipTunActive, st.HandshakeHealthy, uptimeSec)
 	fmt.Fprintf(&b, "- **Security Policy**: killSwitch=`%v`, guardMode=`%s`, socksAuth=`%v`, blockIPv6=`%v`, doH=`%v`, autoFailover=`%v`, telemetryOptIn=`%v`, profiles=`%d`\n",
 		s.KillSwitch, s.ProcessGuardMode, s.SocksAuthEnabled, s.BlockIPv6, s.UseDoH, s.AutoFailover, s.TelemetryOptIn, profCount)
+	fmt.Fprintf(&b, "- **Windows Runtime & Guard Audit**: `%s`, goroutines=`%d`, heapAlloc=`%.2fMB`, guardBlocked=`%d`, guardEvents=`%d`, pendingTelemetry=`%d`, autoSent24h=`%d`\n",
+		goruntime.Version(), goruntime.NumGoroutine(), float64(appMem.HeapAlloc)/(1024.0*1024.0), guardBlocked, len(guardEvents), pendingQueue, autoSent24h)
 	fmt.Fprintf(&b, "- **Ports & Stats**: socksPort=`%d`, httpPort=`%d`, rxBytes=`%d`, txBytes=`%d`, hsAgeSec=`%d`, activeTcp=`%d`, activeUdp=`%d`, socksReject=`%d`, guardBlocked=`%d`\n",
 		st.SocksPort, st.HttpPort, st.RxBytes, st.TxBytes, st.HandshakeAgeSec, st.ActiveTcpConns, st.ActiveUdpAssocs, st.SocksAuthRejectCount, st.BlockedLocalAttempts)
 	if profSummary != "" {
 		fmt.Fprintf(&b, "- **Profile Policy**: `%s`\n", profSummary)
+	}
+	if profCount > 0 {
+		fmt.Fprintf(&b, "- **Profile Inventory (%d)**: ", profCount)
+		limit := profCount
+		if limit > 12 {
+			limit = 12
+		}
+		for i := 0; i < limit; i++ {
+			p := profilesSnap[i]
+			if i > 0 {
+				b.WriteString("; ")
+			}
+			pName := sanitizeWindowsDiagText(strings.TrimSpace(p.Name))
+			if pName == "" {
+				pName = "unnamed"
+			}
+			if len(pName) > 28 {
+				pName = pName[:28]
+			}
+			pType := "WG"
+			if isLikelyWarpProfile(p) {
+				pType = "CF/" + s.CloudflareTransport
+			} else if strings.TrimSpace(p.AwgParams) != "" {
+				pType = "AWG"
+			}
+			act := ""
+			if p.ID == activeID {
+				act = ",ACTIVE"
+			}
+			fmt.Fprintf(&b, "`%s`(%s,mtu=%d,ping=%dms%s)", pName, pType, p.MTU, p.LastPingMs, act)
+		}
+		if profCount > limit {
+			fmt.Fprintf(&b, "; +%d more", profCount-limit)
+		}
+		b.WriteByte('\n')
 	}
 	appendWindowsNetInterfacesMarkdown(&b)
 	if strings.TrimSpace(lastErr) != "" {
@@ -753,6 +879,14 @@ func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
 		}
 	}
 
+	type bundleDiagEntry struct {
+		Ts     string `json:"ts"`
+		LastTs string `json:"lastTs"`
+		Count  int    `json:"count"`
+		Cat    string `json:"cat"`
+		Code   string `json:"code"`
+		Msg    string `json:"msg"`
+	}
 	bundleRaw := wgbridge.BuildEngineDiagnosticsBundleJSON()
 	var parsedBundle struct {
 		Detailed struct {
@@ -770,6 +904,55 @@ func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
 			SocksMissingMethod       int64  `json:"socksMissingMethod"`
 			SocksBadPassword         int64  `json:"socksBadPassword"`
 		} `json:"detailed"`
+		TcpDialStats *struct {
+			Total         uint64            `json:"total"`
+			Ok            uint64            `json:"ok"`
+			ConsecFails   uint64            `json:"consecFails"`
+			Timeouts      uint64            `json:"timeouts"`
+			Refused       uint64            `json:"refused"`
+			Resets        uint64            `json:"resets"`
+			NetUnreach    uint64            `json:"netUnreach"`
+			SocksErrCodes map[string]uint64 `json:"socksErrCodes"`
+			LastErr       string            `json:"lastErr"`
+		} `json:"tcpDialStats"`
+		Throughput *struct {
+			CurRxBps      uint64 `json:"curRxBps"`
+			CurTxBps      uint64 `json:"curTxBps"`
+			PeakRxBps     uint64 `json:"peakRxBps"`
+			PeakTxBps     uint64 `json:"peakTxBps"`
+			H3TxErrs      uint64 `json:"h3TxErrs"`
+			H3RxErrs      uint64 `json:"h3RxErrs"`
+			H2TxErrs      uint64 `json:"h2TxErrs"`
+			H2RxErrs      uint64 `json:"h2RxErrs"`
+			DgramClamps   uint64 `json:"dgramClamps"`
+			WarmEndpoints int    `json:"warmEndpoints"`
+		} `json:"throughput"`
+		DohStats *struct {
+			CacheHits        uint64 `json:"cacheHits"`
+			DohOk            uint64 `json:"dohOk"`
+			DohFails         uint64 `json:"dohFails"`
+			UdpFallbacks     uint64 `json:"udpFallbacks"`
+			SysFallbacks     uint64 `json:"sysFallbacks"`
+			StaleFallbacks   uint64 `json:"staleFallbacks"`
+			BuiltinFallbacks uint64 `json:"builtinFallbacks"`
+			LastErr          string `json:"lastErr"`
+		} `json:"dohStats"`
+		Runtime *struct {
+			GoVersion   string  `json:"goVersion"`
+			Goroutines  int     `json:"goroutines"`
+			HeapAllocMB float64 `json:"heapAllocMB"`
+			SysMB       float64 `json:"sysMB"`
+			NumGC       uint32  `json:"numGC"`
+		} `json:"runtime"`
+		EndpointScoreboard []struct {
+			Transport string `json:"transport"`
+			Port      int    `json:"port"`
+			Attempts  uint64 `json:"attempts"`
+			Ok        uint64 `json:"ok"`
+			Fails     uint64 `json:"fails"`
+			LastRttMs int64  `json:"lastRttMs"`
+			LastErr   string `json:"lastErr"`
+		} `json:"endpointScoreboard"`
 		Arbiter *struct {
 			Mode             string `json:"mode"`
 			Chosen           string `json:"chosen"`
@@ -821,14 +1004,11 @@ func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
 			TcpConns    int64  `json:"tcpConns"`
 			AgeSec      int64  `json:"ageSec"`
 		} `json:"voipRelays"`
-		RingBuffer []struct {
-			Ts   string `json:"ts"`
-			Cat  string `json:"cat"`
-			Code string `json:"code"`
-			Msg  string `json:"msg"`
-		} `json:"ringBuffer"`
+		ErrorBuffer []bundleDiagEntry `json:"errorBuffer"`
+		RingBuffer  []bundleDiagEntry `json:"ringBuffer"`
 	}
-	if err := json.Unmarshal([]byte(bundleRaw), &parsedBundle); err == nil && len(parsedBundle.UdpTelemetry) > 0 {
+	bundleParsed := json.Unmarshal([]byte(bundleRaw), &parsedBundle) == nil && len(parsedBundle.UdpTelemetry) > 0
+	if bundleParsed {
 		fmt.Fprintf(&b, "- **Engine Modes & SOCKS Breakdown**: activeTransport=`%s`, stripingMode=`%s`, channels=`%d/%d`, conflictLocked=`%v`, activeMtu=`%d`, hostMtu=`%d`, outerVpn=`%v`, socksRejects=`%d` (missingMethod=%d, badPass=%d, eofAborts=%d)\n",
 			parsedBundle.Detailed.ActiveTransport,
 			parsedBundle.Detailed.StripingMode,
@@ -855,6 +1035,60 @@ func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
 				parsedBundle.Arbiter.MasqueQuicErrors,
 				parsedBundle.Arbiter.MtuStepDowns,
 			)
+		}
+		if tp := parsedBundle.Throughput; tp != nil {
+			fmt.Fprintf(&b, "- **Throughput & MASQUE Counters**: cur=`%.2f/%.2f Mbps`, peak=`%.2f/%.2f Mbps`, h3Errs(tx/rx)=`%d/%d`, h2Errs(tx/rx)=`%d/%d`, dgramClamps=`%d`, warmPool=`%d`\n",
+				(float64(tp.CurRxBps)*8.0)/1e6,
+				(float64(tp.CurTxBps)*8.0)/1e6,
+				(float64(tp.PeakRxBps)*8.0)/1e6,
+				(float64(tp.PeakTxBps)*8.0)/1e6,
+				tp.H3TxErrs, tp.H3RxErrs,
+				tp.H2TxErrs, tp.H2RxErrs,
+				tp.DgramClamps,
+				tp.WarmEndpoints,
+			)
+		}
+		if tds := parsedBundle.TcpDialStats; tds != nil {
+			fmt.Fprintf(&b, "- **TCP Dial Stats**: total=`%d`, ok=`%d`, consecFails=`%d`, timeouts=`%d`, refused=`%d`, resets=`%d`, netUnreach=`%d`",
+				tds.Total, tds.Ok, tds.ConsecFails, tds.Timeouts, tds.Refused, tds.Resets, tds.NetUnreach)
+			if len(tds.SocksErrCodes) > 0 {
+				var errKeys []string
+				for k, v := range tds.SocksErrCodes {
+					if v > 0 {
+						errKeys = append(errKeys, fmt.Sprintf("%s=%d", k, v))
+					}
+				}
+				sort.Strings(errKeys)
+				if len(errKeys) > 0 {
+					fmt.Fprintf(&b, ", socksCodes=`%s`", strings.Join(errKeys, ","))
+				}
+			}
+			if strings.TrimSpace(tds.LastErr) != "" {
+				fmt.Fprintf(&b, ", lastErr=`%s`", tds.LastErr)
+			}
+			b.WriteByte('\n')
+		}
+		if doh := parsedBundle.DohStats; doh != nil {
+			fmt.Fprintf(&b, "- **DoH Resolution Audit**: cacheHits=`%d`, dohOk=`%d`, dohFails=`%d`, fallbacks(udp/sys/stale/builtin)=`%d/%d/%d/%d`",
+				doh.CacheHits, doh.DohOk, doh.DohFails, doh.UdpFallbacks, doh.SysFallbacks, doh.StaleFallbacks, doh.BuiltinFallbacks)
+			if strings.TrimSpace(doh.LastErr) != "" {
+				fmt.Fprintf(&b, ", lastErr=`%s`", doh.LastErr)
+			}
+			b.WriteByte('\n')
+		}
+		if gr := parsedBundle.Runtime; gr != nil {
+			fmt.Fprintf(&b, "- **Go Engine Runtime**: `%s`, goroutines=`%d`, heapAlloc=`%.2fMB`, sys=`%.2fMB`, numGC=`%d`\n",
+				gr.GoVersion, gr.Goroutines, gr.HeapAllocMB, gr.SysMB, gr.NumGC)
+		}
+		if len(parsedBundle.EndpointScoreboard) > 0 {
+			b.WriteString("- **Endpoint Scoreboard**: ")
+			for idx, ep := range parsedBundle.EndpointScoreboard {
+				if idx > 0 {
+					b.WriteString("; ")
+				}
+				fmt.Fprintf(&b, "%s:%d ok=%d/%d fail=%d rtt=%dms", ep.Transport, ep.Port, ep.Ok, ep.Attempts, ep.Fails, ep.LastRttMs)
+			}
+			b.WriteByte('\n')
 		}
 		if len(parsedBundle.Workers) > 0 {
 			fmt.Fprintf(&b, "\n#### Multi-Channel Workers (%d)\n```text\n", len(parsedBundle.Workers))
@@ -887,6 +1121,31 @@ func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
 				b.WriteByte('\n')
 			}
 		}
+		if len(parsedBundle.ErrorBuffer) > 0 {
+			start := 0
+			if capForCloud && len(parsedBundle.ErrorBuffer) > 25 {
+				start = len(parsedBundle.ErrorBuffer) - 25
+			}
+			fmt.Fprintf(&b, "\n#### Go Engine Error Buffer (%d)\n```text\n", len(parsedBundle.ErrorBuffer)-start)
+			for _, o := range parsedBundle.ErrorBuffer[start:] {
+				b.WriteString(formatGoBundleDiagEntry(o.Ts, o.LastTs, o.Count, o.Cat, o.Code, o.Msg))
+				b.WriteByte('\n')
+			}
+			b.WriteString("```\n")
+		}
+	}
+
+	anomalies := compactWinAnomalyLines(a.snapshotAppAnomalies())
+	if len(anomalies) > 0 {
+		fmt.Fprintf(&b, "\n#### Windows App Anomaly Log (%d)\n```text\n", len(anomalies))
+		for _, line := range anomalies {
+			b.WriteString(line)
+			b.WriteByte('\n')
+		}
+		b.WriteString("```\n")
+	}
+
+	if bundleParsed {
 		fmt.Fprintf(&b, "\n#### UDP & Watchdog Telemetry\n```json\n%s\n```\n", string(parsedBundle.UdpTelemetry))
 		if len(parsedBundle.VoipRelays) > 0 {
 			b.WriteString("\n#### Active VoIP Relays\n```text\n")
@@ -896,12 +1155,17 @@ func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
 			}
 			b.WriteString("```\n")
 		}
-		b.WriteString("\n#### Go Engine Ring Buffer\n```text\n")
-		if len(parsedBundle.RingBuffer) == 0 {
+		ringSlice := parsedBundle.RingBuffer
+		if capForCloud && len(ringSlice) > 55 {
+			ringSlice = ringSlice[len(ringSlice)-55:]
+		}
+		fmt.Fprintf(&b, "\n#### Go Engine Ring Buffer (%d)\n```text\n", len(ringSlice))
+		if len(ringSlice) == 0 {
 			b.WriteString("(none)\n")
 		} else {
-			for _, o := range parsedBundle.RingBuffer {
-				fmt.Fprintf(&b, "[%s] [%s/%s] %s\n", o.Ts, o.Cat, o.Code, o.Msg)
+			for _, o := range ringSlice {
+				b.WriteString(formatGoBundleDiagEntry(o.Ts, o.LastTs, o.Count, o.Cat, o.Code, o.Msg))
+				b.WriteByte('\n')
 			}
 		}
 		b.WriteString("```\n")
@@ -910,24 +1174,16 @@ func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
 		fmt.Fprintf(&b, "\n#### Go Engine Ring Buffer\n```json\n%s\n```\n", wgbridge.GetDiagnosticsJSON())
 	}
 
-	anomalies := a.snapshotAppAnomalies()
-	if len(anomalies) > 0 {
-		b.WriteString("\n#### Windows App Anomaly Log\n```text\n")
-		for _, line := range anomalies {
-			b.WriteString(line)
-			b.WriteByte('\n')
-		}
-		b.WriteString("```\n")
-	}
-
-	guardEvents := a.procGuard.Events()
 	b.WriteString("\n#### Recent Process Guard Events\n```text\n")
 	if len(guardEvents) == 0 {
 		b.WriteString("(none)\n")
 	} else {
 		start := 0
-		if len(guardEvents) > 25 {
-			start = len(guardEvents) - 25
+		maxGuard := len(guardEvents)
+		if capForCloud && maxGuard > 25 {
+			start = maxGuard - 25
+		} else if !capForCloud && maxGuard > 80 {
+			start = maxGuard - 80
 		}
 		for _, ev := range guardEvents[start:] {
 			fmt.Fprintf(&b, "[%d] %s %s %s (pid=%d, :%d) path=%s\n",
