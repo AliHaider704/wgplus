@@ -589,4 +589,3 @@ func TestVoipRelayStunTurnTcpToUdpBridge(t *testing.T) {
 		t.Fatalf("expected 4-byte padded 12B ChannelData over TCP, got %x", chanTcpResp)
 	}
 }
-

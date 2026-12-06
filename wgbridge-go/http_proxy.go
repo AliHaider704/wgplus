@@ -209,8 +209,10 @@ func handleHttpConnectClient(client net.Conn) {
 	expectedUser, expectedPass := getSocksAuth()
 	if !verifyBasicProxyAuthWithExtras(proxyAuthHeader, expectedUser, expectedPass) {
 		writeHttpErrorAndClose(client, "HTTP/1.1 407 Proxy Authentication Required", "Proxy-Authenticate: Basic realm=\"WireGuard Plus\"\r\n")
+		tarpitBadAuthAttempt(client)
 		return
 	}
+	recordAuthSuccess(client.RemoteAddr())
 
 	devCtx, dialer, routeAllowed := awaitMuxRouteReady(6000 * time.Millisecond)
 	if !routeAllowed {

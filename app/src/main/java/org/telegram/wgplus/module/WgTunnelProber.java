@@ -188,8 +188,15 @@ final class WgTunnelProber {
         boolean useDoH = WireGuardManager.isDohEnabled(context);
         String ep = useDoH ? WireGuardManager.safeTrim(draft.endpoint) : preResolveEndpoint(draft.endpoint);
 
-        boolean wasRunning = WireGuardManager.isTunnelRunning(context, moduleApkPath);
-        if (wasRunning) {
+        final boolean localAlreadyRunning = Wgbridge.isRunning();
+        final boolean wasRunning = localAlreadyRunning || WireGuardManager.isTunnelRunning(context, moduleApkPath);
+        final int prevMtu = WireGuardManager.clampMtu(draft.mtu);
+        // Only tear down if the draft differs from a locally active tunnel or if a separate shared-hub owner is running.
+        final boolean sameLocalProfile = localAlreadyRunning
+                && draft.id != null
+                && !draft.id.isEmpty()
+                && draft.id.equals(WireGuardManager.sConnectedProfileId);
+        if (wasRunning && !sameLocalProfile) {
             if (WireGuardManager.isKillSwitchEnabled(context)) {
                 try {
                     int guardPort = (int) Wgbridge.startKillSwitchGuard();
@@ -222,12 +229,17 @@ final class WgTunnelProber {
             int bestMtu = WireGuardManager.clampMtu((int) optimal);
             draft.mtu = bestMtu;
             WireGuardManager.saveConfig(context, draft);
-            if (wasRunning) {
+            if (sameLocalProfile && Wgbridge.isRunning()) {
+                if (bestMtu != prevMtu) {
+                    Wgbridge.stepDownActiveTunnelMTU(bestMtu, "mtu_discovery");
+                    WireGuardManager.sActiveTunnelMtu = bestMtu;
+                }
+            } else if (wasRunning) {
                 WireGuardManager.startAndBindProfile(context, draft, moduleApkPath, telegramClassLoader);
             }
             return bestMtu;
         } catch (Throwable err) {
-            if (wasRunning) {
+            if (wasRunning && !Wgbridge.isRunning()) {
                 try {
                     WireGuardManager.startAndBindProfile(context, draft, moduleApkPath, telegramClassLoader);
                 } catch (Throwable ignored) {
@@ -263,104 +275,206 @@ final class WgTunnelProber {
 
         WireGuardManager.TunnelVerifyResult res = new WireGuardManager.TunnelVerifyResult();
 
-        Exception lastErr = null;
-        byte[][] cfTargets = new byte[][]{
-                new byte[]{1, 0, 0, 1},
-                new byte[]{(byte) 162, (byte) 159, 36, 1},
-                new byte[]{1, 1, 1, 1}
-        };
-        for (byte[] targetIp : cfTargets) {
+        // Fast-path: Go runs Exit trace + 4x Telegram DC TCP + UDP DNS Calls concurrently (~200-800ms total).
+        if (localRunning && NativeBridgeLoader.isLoaded()) {
             try {
-                long tStart = System.nanoTime();
-                try (Socket rawSocks = openSocks5Ipv4Socket(socksPort, socksUser, socksPass, targetIp, 443, 3500)) {
-                    long connectDone = System.nanoTime();
-                    res.tunnelPingMs = Math.max(1L, (connectDone - tStart) / 1_000_000L);
+                String vrRaw = Wgbridge.verifyRouteAndCallsJSON(socksPort, socksUser, socksPass);
+                if (vrRaw != null && vrRaw.trim().startsWith("{")) {
+                    org.json.JSONObject vr = new org.json.JSONObject(vrRaw);
+                    String ex = vr.optString("exitIp", "").trim();
+                    String cc = vr.optString("country", "").trim();
+                    long exitRtt = vr.optLong("exitRttMs", 0L);
+                    boolean udpOk = vr.optBoolean("udpOk", false);
+                    long udpRtt = vr.optLong("udpRttMs", 0L);
 
-                    SSLSocketFactory sslFactory = (SSLSocketFactory) SSLSocketFactory.getDefault();
-                    try (SSLSocket ssl = (SSLSocket) sslFactory.createSocket(rawSocks, "one.one.one.one", 443, true)) {
-                        ssl.setSoTimeout(3500);
-                        ssl.startHandshake();
-                        if (!HttpsURLConnection.getDefaultHostnameVerifier().verify("one.one.one.one", ssl.getSession())) {
-                            throw new SSLHandshakeException("TLS hostname mismatch");
-                        }
-
-                        OutputStream out = ssl.getOutputStream();
-                        String req = "GET /cdn-cgi/trace HTTP/1.1\r\n"
-                                + "Host: one.one.one.one\r\n"
-                                + "User-Agent: WGPlus/1.4.0\r\n"
-                                + "Connection: close\r\n\r\n";
-                        out.write(req.getBytes(StandardCharsets.US_ASCII));
-                        out.flush();
-
-                        BufferedReader reader = new BufferedReader(
-                                new InputStreamReader(ssl.getInputStream(), StandardCharsets.UTF_8)
-                        );
-                        String line;
-                        while ((line = reader.readLine()) != null) {
-                            if (line.startsWith("ip=")) {
-                                res.exitIp = line.substring(3).trim();
-                            } else if (line.startsWith("loc=")) {
-                                res.countryCode = line.substring(4).trim().toUpperCase(Locale.ROOT);
-                            } else if (line.startsWith("colo=")) {
-                                res.colo = line.substring(5).trim();
+                    long bestDcPing = 0L;
+                    boolean dcOk = false;
+                    org.json.JSONArray dcs = vr.optJSONArray("dcLatencies");
+                    if (dcs != null) {
+                        for (int i = 0; i < dcs.length(); i++) {
+                            org.json.JSONObject dcObj = dcs.optJSONObject(i);
+                            if (dcObj == null || !dcObj.optBoolean("ok", false)) {
+                                continue;
                             }
-                            if (!res.exitIp.isEmpty() && !res.countryCode.isEmpty() && !res.colo.isEmpty()) {
-                                break;
+                            dcOk = true;
+                            long dcRtt = dcObj.optLong("rttMs", 0L);
+                            if (dcRtt > 0L && (bestDcPing <= 0L || dcRtt < bestDcPing)) {
+                                bestDcPing = dcRtt;
                             }
                         }
                     }
+
+                    if (!ex.isEmpty() || vr.optBoolean("ok", false)) {
+                        res.exitIp = !ex.isEmpty() ? ex : "verified-dc-route";
+                        if (!cc.isEmpty()) {
+                            res.countryCode = cc.toUpperCase(Locale.ROOT);
+                        }
+                        long chosenPing = exitRtt > 0L ? exitRtt : (bestDcPing > 0L ? bestDcPing : udpRtt);
+                        res.tunnelPingMs = Math.max(1L, chosenPing);
+                        res.telegramDcReachable = dcOk;
+                        if (bestDcPing > 0L) {
+                            res.telegramDcPingMs = bestDcPing;
+                        }
+                        if (udpOk && udpRtt > 0L) {
+                            res.udpCallsReady = true;
+                            res.udpPingMs = udpRtt;
+                        } else {
+                            long udpFallback = probeUdpAssociateDns(socksPort, socksUser, socksPass, new byte[]{1, 1, 1, 1}, 53, 2400);
+                            if (udpFallback > 0L) {
+                                res.udpCallsReady = true;
+                                res.udpPingMs = udpFallback;
+                            }
+                        }
+                        if (res.telegramDcReachable) {
+                            return res;
+                        }
+                    }
                 }
-                if (!res.exitIp.isEmpty()) {
-                    lastErr = null;
-                    break;
-                }
-            } catch (Exception e) {
-                lastErr = e;
+            } catch (Throwable ignored) {
             }
         }
 
+        // Fallback (remote shared-hub owner process or partial Go result): run only missing probes in parallel.
+        final Exception[] traceErr = new Exception[1];
+        ExecutorService verifyPool = Executors.newFixedThreadPool(3);
+        try {
+            Future<WireGuardManager.TunnelVerifyResult> traceFuture = res.exitIp.isEmpty()
+                    ? verifyPool.submit(() -> {
+                        WireGuardManager.TunnelVerifyResult out = new WireGuardManager.TunnelVerifyResult();
+                        byte[][] cfTargets = new byte[][]{
+                                new byte[]{1, 0, 0, 1},
+                                new byte[]{(byte) 162, (byte) 159, 36, 1},
+                                new byte[]{1, 1, 1, 1}
+                        };
+                        for (byte[] targetIp : cfTargets) {
+                            try {
+                                long tStart = System.nanoTime();
+                                try (Socket rawSocks = openSocks5Ipv4Socket(socksPort, socksUser, socksPass, targetIp, 443, 2400)) {
+                                    long connectDone = System.nanoTime();
+                                    out.tunnelPingMs = Math.max(1L, (connectDone - tStart) / 1_000_000L);
+                                    SSLSocketFactory sslFactory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+                                    try (SSLSocket ssl = (SSLSocket) sslFactory.createSocket(rawSocks, "one.one.one.one", 443, true)) {
+                                        ssl.setSoTimeout(2400);
+                                        ssl.startHandshake();
+                                        if (!HttpsURLConnection.getDefaultHostnameVerifier().verify("one.one.one.one", ssl.getSession())) {
+                                            throw new SSLHandshakeException("TLS hostname mismatch");
+                                        }
+                                        OutputStream os = ssl.getOutputStream();
+                                        String req = "GET /cdn-cgi/trace HTTP/1.1\r\n"
+                                                + "Host: one.one.one.one\r\n"
+                                                + "User-Agent: WGPlus/1.4.0\r\n"
+                                                + "Connection: close\r\n\r\n";
+                                        os.write(req.getBytes(StandardCharsets.US_ASCII));
+                                        os.flush();
+
+                                        BufferedReader reader = new BufferedReader(
+                                                new InputStreamReader(ssl.getInputStream(), StandardCharsets.UTF_8)
+                                        );
+                                        String line;
+                                        while ((line = reader.readLine()) != null) {
+                                            if (line.startsWith("ip=")) {
+                                                out.exitIp = line.substring(3).trim();
+                                            } else if (line.startsWith("loc=")) {
+                                                out.countryCode = line.substring(4).trim().toUpperCase(Locale.ROOT);
+                                            } else if (line.startsWith("colo=")) {
+                                                out.colo = line.substring(5).trim();
+                                            }
+                                            if (!out.exitIp.isEmpty() && !out.countryCode.isEmpty() && !out.colo.isEmpty()) {
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                if (!out.exitIp.isEmpty()) {
+                                    traceErr[0] = null;
+                                    return out;
+                                }
+                            } catch (Exception e) {
+                                traceErr[0] = e;
+                            }
+                        }
+                        return out;
+                    })
+                    : null;
+
+            Future<Long> dcFuture = (!res.telegramDcReachable || res.telegramDcPingMs <= 0L)
+                    ? verifyPool.submit(() -> {
+                        long dcStart = System.nanoTime();
+                        try (Socket tgSock = openSocks5Ipv4Socket(
+                                socksPort,
+                                socksUser,
+                                socksPass,
+                                new byte[]{(byte) 149, (byte) 154, (byte) 167, 50},
+                                443,
+                                2800
+                        )) {
+                            if (tgSock.isConnected()) {
+                                return Math.max(1L, (System.nanoTime() - dcStart) / 1_000_000L);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        return -1L;
+                    })
+                    : null;
+
+            Future<Long> udpFuture = (!res.udpCallsReady || res.udpPingMs <= 0L)
+                    ? verifyPool.submit(() -> {
+                        long lat = probeUdpAssociateDns(socksPort, socksUser, socksPass, new byte[]{1, 1, 1, 1}, 53, 2400);
+                        if (lat <= 0L) {
+                            lat = probeUdpAssociateDns(socksPort, socksUser, socksPass, new byte[]{8, 8, 8, 8}, 53, 2400);
+                        }
+                        return lat;
+                    })
+                    : null;
+
+            if (traceFuture != null && res.exitIp.isEmpty()) {
+                try {
+                    WireGuardManager.TunnelVerifyResult traceOut = traceFuture.get(7500L, TimeUnit.MILLISECONDS);
+                    if (traceOut != null && !traceOut.exitIp.isEmpty()) {
+                        res.exitIp = traceOut.exitIp;
+                        res.countryCode = traceOut.countryCode;
+                        res.colo = traceOut.colo;
+                        res.tunnelPingMs = traceOut.tunnelPingMs;
+                    }
+                } catch (Exception e) {
+                    if (traceErr[0] == null) {
+                        traceErr[0] = e;
+                    }
+                }
+            }
+            if (dcFuture != null) {
+                try {
+                    long dcMs = dcFuture.get(3200L, TimeUnit.MILLISECONDS);
+                    if (dcMs > 0L) {
+                        res.telegramDcPingMs = dcMs;
+                        res.telegramDcReachable = true;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (udpFuture != null) {
+                try {
+                    long udpMs = udpFuture.get(3200L, TimeUnit.MILLISECONDS);
+                    if (udpMs > 0L) {
+                        res.udpCallsReady = true;
+                        res.udpPingMs = udpMs;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } finally {
+            verifyPool.shutdownNow();
+        }
+
+        Exception lastErr = traceErr[0];
         if (res.exitIp.isEmpty() && localRunning && NativeBridgeLoader.isLoaded()) {
             try {
                 long retryMtu = WgHealthAndContinuity.isOuterVpnActive(context) ? 1200L : 1280L;
                 Wgbridge.stepDownActiveTunnelMTU(retryMtu, "verify_retry");
                 Wgbridge.ensureTunnelAlive(1800L);
-                long tStart = System.nanoTime();
-                try (Socket rawSocks = openSocks5Ipv4Socket(socksPort, socksUser, socksPass, cfTargets[0], 443, 3500)) {
-                    res.tunnelPingMs = Math.max(1L, (System.nanoTime() - tStart) / 1_000_000L);
-                    SSLSocketFactory sslFactory = (SSLSocketFactory) SSLSocketFactory.getDefault();
-                    try (SSLSocket ssl = (SSLSocket) sslFactory.createSocket(rawSocks, "one.one.one.one", 443, true)) {
-                        ssl.setSoTimeout(3500);
-                        ssl.startHandshake();
-                        if (!HttpsURLConnection.getDefaultHostnameVerifier().verify("one.one.one.one", ssl.getSession())) {
-                            throw new SSLHandshakeException("TLS hostname mismatch");
-                        }
-                        OutputStream out = ssl.getOutputStream();
-                        String req = "GET /cdn-cgi/trace HTTP/1.1\r\nHost: one.one.one.one\r\nUser-Agent: WGPlus/1.4.0\r\nConnection: close\r\n\r\n";
-                        out.write(req.getBytes(StandardCharsets.US_ASCII));
-                        out.flush();
-                        BufferedReader reader = new BufferedReader(new InputStreamReader(ssl.getInputStream(), StandardCharsets.UTF_8));
-                        String line;
-                        while ((line = reader.readLine()) != null) {
-                            if (line.startsWith("ip=")) res.exitIp = line.substring(3).trim();
-                            else if (line.startsWith("loc=")) res.countryCode = line.substring(4).trim().toUpperCase(Locale.ROOT);
-                            else if (line.startsWith("colo=")) res.colo = line.substring(5).trim();
-                            if (!res.exitIp.isEmpty() && !res.countryCode.isEmpty() && !res.colo.isEmpty()) break;
-                        }
-                    }
-                }
-                if (!res.exitIp.isEmpty()) {
-                    lastErr = null;
-                }
-            } catch (Exception retryEx) {
-                lastErr = retryEx;
-            }
-        }
-
-        if (res.exitIp.isEmpty() && localRunning && NativeBridgeLoader.isLoaded()) {
-            try {
-                String vrRaw = Wgbridge.verifyRouteAndCallsJSON(socksPort, socksUser, socksPass);
-                if (vrRaw != null && vrRaw.trim().startsWith("{")) {
-                    org.json.JSONObject vr = new org.json.JSONObject(vrRaw);
+                String vrRetry = Wgbridge.verifyRouteAndCallsJSON(socksPort, socksUser, socksPass);
+                if (vrRetry != null && vrRetry.trim().startsWith("{")) {
+                    org.json.JSONObject vr = new org.json.JSONObject(vrRetry);
                     if (vr.optBoolean("ok", false)) {
                         String ex = vr.optString("exitIp", "").trim();
                         res.exitIp = !ex.isEmpty() ? ex : "verified-dc-route";
@@ -368,15 +482,16 @@ final class WgTunnelProber {
                         if (!cc.isEmpty()) {
                             res.countryCode = cc.toUpperCase(Locale.ROOT);
                         }
-                        long rtt = vr.optLong("exitRttMs", 0L);
-                        if (rtt <= 0L) {
-                            rtt = vr.optLong("udpRttMs", 1L);
+                        res.tunnelPingMs = Math.max(1L, vr.optLong("exitRttMs", 1L));
+                        if (!res.udpCallsReady && vr.optBoolean("udpOk", false) && vr.optLong("udpRttMs", 0L) > 0L) {
+                            res.udpCallsReady = true;
+                            res.udpPingMs = vr.optLong("udpRttMs", 1L);
                         }
-                        res.tunnelPingMs = Math.max(1L, rtt);
                         lastErr = null;
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Exception retryEx) {
+                lastErr = retryEx;
             }
         }
 
@@ -399,34 +514,6 @@ final class WgTunnelProber {
                     lastErr != null ? lastErr.getMessage() : "",
                     lastErr
             );
-        }
-
-        try {
-            long dcStart = System.nanoTime();
-            try (Socket tgSock = openSocks5Ipv4Socket(
-                    socksPort,
-                    socksUser,
-                    socksPass,
-                    new byte[]{(byte) 149, (byte) 154, (byte) 167, 50},
-                    443,
-                    8000
-            )) {
-                res.telegramDcPingMs = Math.max(1L, (System.nanoTime() - dcStart) / 1_000_000L);
-                res.telegramDcReachable = tgSock.isConnected();
-            }
-        } catch (Throwable ignored) {
-            res.telegramDcReachable = false;
-        }
-
-        long udpLatency = probeUdpAssociateDns(socksPort, socksUser, socksPass, new byte[]{1, 1, 1, 1}, 53, 5500);
-        if (udpLatency <= 0L) {
-            udpLatency = probeUdpAssociateDns(socksPort, socksUser, socksPass, new byte[]{8, 8, 8, 8}, 53, 5500);
-        }
-        if (udpLatency > 0L) {
-            res.udpCallsReady = true;
-            res.udpPingMs = udpLatency;
-        } else {
-            res.udpCallsReady = false;
         }
 
         return res;

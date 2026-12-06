@@ -97,19 +97,19 @@ func isAllowedTelegramVoipDst(dstIP [4]byte, srcPort, dstPort uint16) bool {
 }
 
 var (
-	modVoipIphlpapi                  = windows.NewLazySystemDLL("iphlpapi.dll")
-	procInitUnicastIpAddrEntry       = modVoipIphlpapi.NewProc("InitializeUnicastIpAddressEntry")
-	procCreateUnicastIpAddrEntry     = modVoipIphlpapi.NewProc("CreateUnicastIpAddressEntry")
-	procDeleteUnicastIpAddrEntry     = modVoipIphlpapi.NewProc("DeleteUnicastIpAddressEntry")
-	procGetUnicastIpAddrTable        = modVoipIphlpapi.NewProc("GetUnicastIpAddressTable")
-	procInitIpForwardEntry           = modVoipIphlpapi.NewProc("InitializeIpForwardEntry")
-	procCreateIpForwardEntry2        = modVoipIphlpapi.NewProc("CreateIpForwardEntry2")
-	procDeleteIpForwardEntry2        = modVoipIphlpapi.NewProc("DeleteIpForwardEntry2")
-	procGetIpForwardTable2           = modVoipIphlpapi.NewProc("GetIpForwardTable2")
-	procInitIpInterfaceEntry         = modVoipIphlpapi.NewProc("InitializeIpInterfaceEntry")
-	procGetIpInterfaceEntry          = modVoipIphlpapi.NewProc("GetIpInterfaceEntry")
-	procSetIpInterfaceEntry          = modVoipIphlpapi.NewProc("SetIpInterfaceEntry")
-	procFreeMibTable                 = modVoipIphlpapi.NewProc("FreeMibTable")
+	modVoipIphlpapi              = windows.NewLazySystemDLL("iphlpapi.dll")
+	procInitUnicastIpAddrEntry   = modVoipIphlpapi.NewProc("InitializeUnicastIpAddressEntry")
+	procCreateUnicastIpAddrEntry = modVoipIphlpapi.NewProc("CreateUnicastIpAddressEntry")
+	procDeleteUnicastIpAddrEntry = modVoipIphlpapi.NewProc("DeleteUnicastIpAddressEntry")
+	procGetUnicastIpAddrTable    = modVoipIphlpapi.NewProc("GetUnicastIpAddressTable")
+	procInitIpForwardEntry       = modVoipIphlpapi.NewProc("InitializeIpForwardEntry")
+	procCreateIpForwardEntry2    = modVoipIphlpapi.NewProc("CreateIpForwardEntry2")
+	procDeleteIpForwardEntry2    = modVoipIphlpapi.NewProc("DeleteIpForwardEntry2")
+	procGetIpForwardTable2       = modVoipIphlpapi.NewProc("GetIpForwardTable2")
+	procInitIpInterfaceEntry     = modVoipIphlpapi.NewProc("InitializeIpInterfaceEntry")
+	procGetIpInterfaceEntry      = modVoipIphlpapi.NewProc("GetIpInterfaceEntry")
+	procSetIpInterfaceEntry      = modVoipIphlpapi.NewProc("SetIpInterfaceEntry")
+	procFreeMibTable             = modVoipIphlpapi.NewProc("FreeMibTable")
 )
 
 // ABI-exact mirrors of Windows netioapi.h structs (amd64 / arm64, matching WireGuard winipcfg).

@@ -82,6 +82,26 @@ func ServerProfileFromWarpJSON(rawJSON string) (config.ServerProfile, error) {
 	}, nil
 }
 
+// GenerateProfileForEpoch registers a fresh anonymous Cloudflare WARP profile bound to a bridge epoch
+// so CancelAndStopTunnel(epoch) or ctx cancellation immediately aborts HTTP provisioning.
+func GenerateProfileForEpoch(ctx context.Context, epoch int64) (config.ServerProfile, error) {
+	if err := ctx.Err(); err != nil {
+		return config.ServerProfile{}, err
+	}
+	if epoch > 0 {
+		stopWatch := context.AfterFunc(ctx, func() {
+			wgbridge.CancelAndStopTunnel(epoch)
+		})
+		defer stopWatch()
+		rawJSON, err := wgbridge.GenerateWarpConfigJSONForEpoch(epoch)
+		if err != nil {
+			return config.ServerProfile{}, err
+		}
+		return ServerProfileFromWarpJSON(rawJSON)
+	}
+	return GenerateProfile(ctx)
+}
+
 // GenerateProfile registers a fresh anonymous Cloudflare WARP WireGuard keypair via the shared wgbridge core
 // and returns a ready-to-use profile pre-configured with AmneziaWG 1.5 QUIC mimicry (I1 + Jc) and Reserved bytes.
 func GenerateProfile(ctx context.Context) (config.ServerProfile, error) {

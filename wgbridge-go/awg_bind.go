@@ -87,22 +87,22 @@ func GetAwgPreset(name string) string {
 
 // AwgConfig holds AmneziaWG 1.0 / 1.5 / 2.0 DPI-evasion parameters and optional WARP reserved bytes.
 type AwgConfig struct {
-	Jc          int
-	Jmin        int
-	Jmax        int
-	S1          int
-	S2          int
-	S3          int
-	S4          int
-	H1          HeaderRange
-	H2          HeaderRange
-	H3          HeaderRange
-	H4          HeaderRange
-	I1          string
-	I2          string
-	I3          string
-	I4          string
-	I5          string
+	Jc            int
+	Jmin          int
+	Jmax          int
+	S1            int
+	S2            int
+	S3            int
+	S4            int
+	H1            HeaderRange
+	H2            HeaderRange
+	H3            HeaderRange
+	H4            HeaderRange
+	I1            string
+	I2            string
+	I3            string
+	I4            string
+	I5            string
 	Reserved      [3]byte
 	HasReserved   bool
 	Transport     string

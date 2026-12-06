@@ -12,7 +12,7 @@ public final class WgStrings {
 
     public static final String LANG_AR = "ar";
     public static final String LANG_EN = "en";
-    public static final String VERSION_LABEL = "2.1.2";
+    public static final String VERSION_LABEL = "2.1.3";
 
     private static final Map<String, String> AR_COUNTRIES = new HashMap<>();
 
@@ -1055,16 +1055,56 @@ public final class WgStrings {
         return ar ? "تنظيف الملفات المؤقتة" : "Clean temporary cache";
     }
 
+    public static String cleanHostCacheBtn(boolean ar, boolean busy) {
+        if (busy) {
+            return ar ? "جارٍ تنظيف كاش هذا التطبيق..." : "Cleaning this app cache...";
+        }
+        return ar ? "تنظيف كاش هذا التطبيق فقط" : "Clean this app cache only";
+    }
+
+    public static String cleanAllClientsCacheBtn(boolean ar, boolean busy) {
+        if (busy) {
+            return ar ? "جارٍ تنظيف جميع نسخ تيليجرام..." : "Cleaning all linked apps...";
+        }
+        return ar ? "تنظيف كاش جميع نسخ تيليجرام" : "Clean cache across all Telegram apps";
+    }
+
     public static String toastCacheCleaned(boolean ar, long freedBytes, int filesDeleted) {
         if (freedBytes > 0L) {
             String sz = formatBytes(ar, freedBytes);
             return ar
-                    ? ("تم تحرير " + sz + " وتفريغ الذاكرة المؤقتة لتيليجرام")
-                    : ("Freed " + sz + " and trimmed Telegram memory caches");
+                    ? ("تم تحرير " + sz + " وتفريغ الذاكرة المؤقتة لهذا التطبيق")
+                    : ("Freed " + sz + " and trimmed this app memory caches");
         }
         return ar
-                ? "تم تفريغ الذاكرة المؤقتة (التخزين نظيف بالفعل)"
-                : "Memory caches trimmed (temporary storage already clean)";
+                ? "تم تفريغ الذاكرة المؤقتة لهذا التطبيق (التخزين نظيف بالفعل)"
+                : "This app memory caches trimmed (temporary storage already clean)";
+    }
+
+    public static String toastEcosystemCacheCleaned(boolean ar, long freedBytes, int filesDeleted, int clientsTargeted) {
+        if (freedBytes > 0L || filesDeleted > 0) {
+            String sz = formatBytes(ar, freedBytes);
+            return ar
+                    ? ("تم تنظيف " + clientsTargeted + " من نسخ تيليجرام وتحرير " + sz + " (" + filesDeleted + " ملف)")
+                    : ("Cleaned " + clientsTargeted + " Telegram apps, freed " + sz + " (" + filesDeleted + " files)");
+        }
+        return ar
+                ? ("تم إرسال تنظيف الذاكرة لجميع نسخ تيليجرام (" + clientsTargeted + ") - التخزين نظيف بالفعل")
+                : ("Trimmed memory caches across all " + clientsTargeted + " Telegram apps (storage already clean)");
+    }
+
+    public static String inDialogPendingApprovalTitle(boolean ar) {
+        return ar ? "يتطلب اعتماد هذا التطبيق أول\u064B\u0627" : "Client approval required to sync & connect";
+    }
+
+    public static String inDialogPendingApprovalBody(boolean ar) {
+        return ar
+                ? "افتح تطبيق وايرجارد بلس واضغط «اعتماد التطبيق» ليرث جميع الإعدادات ويتصل فور\u064B\u0627."
+                : "Open the WireGuard Plus companion app and tap \"Approve client\" so this Telegram app inherits all profiles and connects.";
+    }
+
+    public static String openCompanionBtn(boolean ar) {
+        return ar ? "فتح وايرجارد بلس للاعتماد" : "Open WireGuard Plus to Approve";
     }
 
     public static String hybridHeading(boolean ar) {
@@ -1606,5 +1646,21 @@ public final class WgStrings {
         return ar
                 ? "تم رفض وحظر الشهادة غير المعتمدة للحزمة " + ltr(pkg) + "."
                 : "Rejected untrusted signing certificate for " + pkg + ".";
+    }
+
+    public static String cancelConnectBtn(boolean ar) {
+        return ar ? "إلغاء الاتصال" : "Cancel";
+    }
+
+    public static String cancellingBtn(boolean ar) {
+        return ar ? "جارٍ الإلغاء..." : "Cancelling...";
+    }
+
+    public static String statusCancelling(boolean ar) {
+        return ar ? "جارٍ إلغاء الاتصال..." : "Cancelling connection...";
+    }
+
+    public static String toastConnectCancelled(boolean ar) {
+        return ar ? "تم إلغاء الاتصال." : "Connection cancelled.";
     }
 }

@@ -327,8 +327,11 @@ final class WgDialogWidgets {
                 addFieldToContainer(advBox, ctx, WgStrings.labelMtu(isAr), mtuInput, isAr, theme, WgTheme.dp(ctx, 6));
 
                 Button autoMtuBtn = createSecondaryButton(ctx, WgStrings.autoMtuBtn(isAr, state.discoveringMtu), theme);
-                autoMtuBtn.setEnabled(!state.discoveringMtu && !state.connecting);
+                autoMtuBtn.setEnabled(!state.discoveringMtu && !state.connecting && !WgTunnelStateMachine.isBusy());
                 autoMtuBtn.setOnClickListener(v -> {
+                    if (state.discoveringMtu || WgTunnelStateMachine.isBusy()) {
+                        return;
+                    }
                     captureDraftInputs.run();
                     WireGuardManager.saveConfig(ctx, state.draft);
                     state.discoveringMtu = true;
@@ -344,6 +347,9 @@ final class WgDialogWidgets {
                             );
                             mainHandler.post(() -> {
                                 state.discoveringMtu = false;
+                                if (Build.VERSION.SDK_INT >= 19 && !autoMtuBtn.isAttachedToWindow()) {
+                                    return;
+                                }
                                 state.draft.mtu = bestMtu;
                                 Toast.makeText(ctx, WgStrings.toastOptimalMtuFound(isAr, bestMtu), Toast.LENGTH_SHORT).show();
                                 rebuildUi.run();
@@ -351,6 +357,9 @@ final class WgDialogWidgets {
                         } catch (final Throwable err) {
                             mainHandler.post(() -> {
                                 state.discoveringMtu = false;
+                                if (Build.VERSION.SDK_INT >= 19 && !autoMtuBtn.isAttachedToWindow()) {
+                                    return;
+                                }
                                 Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
                                 rebuildUi.run();
                             });

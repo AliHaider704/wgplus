@@ -26,7 +26,7 @@ import (
 )
 
 // AppVersion must match the release tag (without "v") of this build.
-const AppVersion = "2.1.2"
+const AppVersion = "2.1.3"
 
 // GetAppVersion returns the running desktop app version string.
 func (a *App) GetAppVersion() string {

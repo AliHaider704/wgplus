@@ -355,14 +355,7 @@ public final class WgAdbConnectionManager extends AbsAdbConnectionManager {
     }
 
     private List<String> collectTargets() {
-        ArrayList<String> out = new ArrayList<>();
-        out.add(mAppCtx.getPackageName());
-        for (String pkg : ContinuityBridgeManager.DEFAULT_TARGET_PACKAGES) {
-            if (!out.contains(pkg)) {
-                out.add(pkg);
-            }
-        }
-        return out;
+        return ContinuityBridgeManager.collectActiveContinuityTargetsAndModule(mAppCtx);
     }
 
     public static boolean isWifiConnected(Context context) {

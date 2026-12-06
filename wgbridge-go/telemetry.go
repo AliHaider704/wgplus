@@ -59,10 +59,30 @@ var (
 	currentTxBps         atomic.Uint64
 	peakRxBps            atomic.Uint64
 	peakTxBps            atomic.Uint64
+	lastStatsQueryUnix   atomic.Int64
+	cachedUnixSec        atomic.Int64
+	statsWakeCh          = make(chan struct{}, 1)
 
 	clientStatsMu  sync.RWMutex
 	clientStatsMap = make(map[string]*clientStatEntry)
 )
+
+func getCachedUnixSec() int64 {
+	if v := cachedUnixSec.Load(); v > 0 {
+		return v
+	}
+	now := time.Now().Unix()
+	cachedUnixSec.Store(now)
+	return now
+}
+
+func markStatsQueried() {
+	lastStatsQueryUnix.Store(time.Now().Unix())
+	select {
+	case statsWakeCh <- struct{}{}:
+	default:
+	}
+}
 
 func updatePeakAtomic(target *atomic.Uint64, val uint64) {
 	for {
@@ -106,7 +126,9 @@ func getOrCreateClientStat(label string) *clientStatEntry {
 func trackClientConnStart(label string) *clientStatEntry {
 	ent := getOrCreateClientStat(label)
 	ent.activeConns.Add(1)
-	ent.lastSeenUnix.Store(time.Now().Unix())
+	now := time.Now().Unix()
+	cachedUnixSec.Store(now)
+	ent.lastSeenUnix.Store(now)
 	return ent
 }
 
@@ -124,7 +146,7 @@ func recordClientRx(ent *clientStatEntry, n int) {
 		return
 	}
 	ent.rxBytes.Add(uint64(n))
-	ent.lastSeenUnix.Store(time.Now().Unix())
+	ent.lastSeenUnix.Store(getCachedUnixSec())
 }
 
 func recordClientTx(ent *clientStatEntry, n int) {
@@ -132,7 +154,7 @@ func recordClientTx(ent *clientStatEntry, n int) {
 		return
 	}
 	ent.txBytes.Add(uint64(n))
-	ent.lastSeenUnix.Store(time.Now().Unix())
+	ent.lastSeenUnix.Store(getCachedUnixSec())
 }
 
 // ResetClientTelemetry clears accumulated per-client traffic counters and blocked attempt totals.
@@ -159,44 +181,63 @@ func readProxyClientTotals() (uint64, uint64) {
 
 func tunnelBandwidthSamplerLoop(ctx context.Context, dev *device.Device, masque *masqueSession) {
 	ticker := time.NewTicker(1 * time.Second)
+	tickerActive := true
 	defer func() {
 		ticker.Stop()
 		currentRxBps.Store(0)
 		currentTxBps.Store(0)
 	}()
 
+	cachedUnixSec.Store(time.Now().Unix())
 	lastRx, lastTx, _ := readActiveTotalsForSession(dev, masque)
 	lastTick := time.Now()
 
 	for {
-		if backgroundPowerMode.Load() && !desktopModeFlag.Load() {
-			ticker.Stop()
+		nowUnix := time.Now().Unix()
+		cachedUnixSec.Store(nowUnix)
+		lastQ := lastStatsQueryUnix.Load()
+		idleUi := lastQ == 0 || (nowUnix-lastQ) > 5
+		if (backgroundPowerMode.Load() && !desktopModeFlag.Load()) || idleUi {
+			if tickerActive {
+				ticker.Stop()
+				tickerActive = false
+			}
 			currentRxBps.Store(0)
 			currentTxBps.Store(0)
 			wakeCh := getBgPowerWakeCh()
 			select {
 			case <-ctx.Done():
 				return
+			case <-statsWakeCh:
 			case <-wakeCh:
 			}
 			if !isActiveSession(dev, masque) {
 				return
 			}
+			cachedUnixSec.Store(time.Now().Unix())
 			lastRx, lastTx, _ = readActiveTotalsForSession(dev, masque)
 			lastTick = time.Now()
 			ticker.Reset(1 * time.Second)
+			tickerActive = true
 			continue
+		}
+		if !tickerActive {
+			ticker.Reset(1 * time.Second)
+			tickerActive = true
 		}
 		wakeCh := getBgPowerWakeCh()
 		select {
 		case <-ctx.Done():
 			return
+		case <-statsWakeCh:
+			continue
 		case <-wakeCh:
 			continue
 		case now := <-ticker.C:
 			if !isActiveSession(dev, masque) {
 				return
 			}
+			cachedUnixSec.Store(now.Unix())
 			rx, tx, _ := readActiveTotalsForSession(dev, masque)
 			elapsed := now.Sub(lastTick).Seconds()
 			if elapsed > 0.05 {
@@ -221,6 +262,7 @@ func tunnelBandwidthSamplerLoop(ctx context.Context, dev *device.Device, masque 
 // GetDetailedStatsJSON returns a JSON snapshot of live tunnel throughput, handshake age,
 // active TCP/UDP sessions, blocked loopback attempts, and per-client traffic breakdown.
 func GetDetailedStatsJSON() string {
+	markStatsQueried()
 	mu.Lock()
 	dev := activeDev
 	masqueSess := activeMasque

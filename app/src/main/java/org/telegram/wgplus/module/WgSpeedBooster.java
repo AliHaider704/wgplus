@@ -211,6 +211,16 @@ final class WgSpeedBooster {
         return active;
     }
 
+    static boolean isExternalConflictActiveIfStale(Context ctx) {
+        long now = SystemClock.elapsedRealtime();
+        long prev = sLastPrefScanElapsedMs;
+        if (prev <= 0L || (now - prev) >= CONFLICT_PREF_TTL_MS) {
+            refreshHostPrefConflict(ctx);
+            updateCachedSingleChannelCloudflare(ctx);
+        }
+        return sExternalFieldConflict || sExternalPrefConflict;
+    }
+
     static boolean shouldTriggerConflictResolved(int prevState, boolean nowActive) {
         return prevState == 1 && !nowActive;
     }
@@ -428,6 +438,10 @@ final class WgSpeedBooster {
     private static void updateCachedSingleChannelCloudflare(Context ctx) {
         boolean singleCf = false;
         try {
+            if (!WireGuardManager.isTunnelRunning(ctx, XposedInit.getModulePath())) {
+                sCachedSingleChannelCloudflare = false;
+                return;
+            }
             if (NativeBridgeLoader.isLoaded() && Wgbridge.isRunning()) {
                 String json = Wgbridge.getDetailedStatsJSON();
                 if (json != null && json.startsWith("{")) {
@@ -437,6 +451,22 @@ final class WgSpeedBooster {
                     if ((activeTr.contains("masque") || activeTr.contains("warp"))
                             && activeCh == 1) {
                         singleCf = true;
+                    }
+                }
+            } else {
+                int p = WireGuardManager.getActivePort(ctx, XposedInit.getModulePath());
+                if (p > 0) {
+                    String bundle = WireGuardManager.fetchRemoteEngineDiagnosticsBundle(ctx, XposedInit.getModulePath(), p);
+                    if (bundle != null && bundle.startsWith("{")) {
+                        JSONObject root = new JSONObject(bundle);
+                        JSONObject d = root.optJSONObject("detailed");
+                        if (d != null) {
+                            String activeTr = d.optString("activeTransport", "").toLowerCase();
+                            int activeCh = d.optInt("activeChannels", 0);
+                            if ((activeTr.contains("masque") || activeTr.contains("warp")) && activeCh == 1) {
+                                singleCf = true;
+                            }
+                        }
                     }
                 }
             }
@@ -852,6 +882,9 @@ final class WgSpeedBooster {
 
         final Runnable[] refreshCaptionsRef = new Runnable[1];
         final View.OnClickListener selectTransport = v -> {
+            if (WgTunnelStateMachine.isBusy()) {
+                return;
+            }
             String chosen = v == chipMasque ? "masque" : (v == chipWarp ? "warp" : "auto");
             curTransRef[0] = chosen;
             applyChipStyle(ctx, chipAuto, theme, "auto".equals(chosen), true);
@@ -924,7 +957,7 @@ final class WgSpeedBooster {
         applyChipStyle(ctx, chipStripeSingle, theme, !effAuto, !conflict);
 
         final View.OnClickListener selectStriping = v -> {
-            if (isExternalConflictActive(ctx)) {
+            if (WgTunnelStateMachine.isBusy() || isExternalConflictActive(ctx)) {
                 return;
             }
             String chosen = (v == chipStripeSingle) ? "single" : "auto";
@@ -991,11 +1024,17 @@ final class WgSpeedBooster {
             final boolean fConflict = conflictLatest;
             if (sMainHandler != null) {
                 sMainHandler.post(() -> {
+                    if (Build.VERSION.SDK_INT >= 19 && !transCaption.isAttachedToWindow()) {
+                        return;
+                    }
                     transCaption.setText(formatTransportCaption(curTransRef[0], fTr, fMtu, isAr, false));
                     stripeCaption.setText(formatStripingCaption(curStripeRef[0], fCh, fTarget, fConflict, getConflictSourceLabel(), isAr, false));
                 });
                 if (runningNow && fTarget > 1 && fCh > 0 && fCh < fTarget && !fConflict) {
                     sMainHandler.postDelayed(() -> {
+                        if (Build.VERSION.SDK_INT >= 19 && !transCaption.isAttachedToWindow()) {
+                            return;
+                        }
                         if (refreshCaptionsRef[0] != null) {
                             refreshCaptionsRef[0].run();
                         }

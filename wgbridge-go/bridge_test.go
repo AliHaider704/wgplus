@@ -1729,6 +1729,3 @@ func TestNextStallStepDownMTUProgression(t *testing.T) {
 		}
 	}
 }
-
-
-

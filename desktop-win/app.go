@@ -70,9 +70,12 @@ type BootstrapState struct {
 	DataDir            string                       `json:"dataDir"`
 	Connected          bool                         `json:"connected"`
 	Connecting         bool                         `json:"connecting"`
+	Phase              string                       `json:"phase"`
+	OpEpoch            int64                        `json:"opEpoch"`
 	ConnectedSinceUnix int64                        `json:"connectedSinceUnix"`
 	ActiveProfileID    string                       `json:"activeProfileId"`
 	LastError          string                       `json:"lastError"`
+	LastErrorEpoch     int64                        `json:"lastErrorEpoch"`
 	ProxyURI           string                       `json:"proxyUri"`
 	Stats              BridgeStats                  `json:"stats"`
 	GuardEvents        []guard.GuardEvent           `json:"guardEvents"`
@@ -84,9 +87,12 @@ type BootstrapState struct {
 type TelemetrySnapshot struct {
 	Connected          bool                         `json:"connected"`
 	Connecting         bool                         `json:"connecting"`
+	Phase              string                       `json:"phase"`
+	OpEpoch            int64                        `json:"opEpoch"`
 	ConnectedSinceUnix int64                        `json:"connectedSinceUnix"`
 	ActiveProfileID    string                       `json:"activeProfileId"`
 	LastError          string                       `json:"lastError"`
+	LastErrorEpoch     int64                        `json:"lastErrorEpoch"`
 	Stats              BridgeStats                  `json:"stats"`
 	Clients            []config.TelegramClientEntry `json:"clients"`
 	GuardEvents        []guard.GuardEvent           `json:"guardEvents"`
@@ -94,37 +100,51 @@ type TelemetrySnapshot struct {
 	TxHistory          []uint64                     `json:"txHistory"`
 }
 
+var (
+	errOperationCancelled = errors.New("tunnel operation cancelled")
+	testDialTunnelHook    func(ctx context.Context, epoch int64, endpoint string) (int, error)
+	testCancelTunnelHook  func(upToEpoch int64)
+	testGenerateWarpHook  func(ctx context.Context) (config.ServerProfile, error)
+	testWintunStartHook   func(epoch int64, dir string) error
+)
+
 // App coordinates the Go WireGuard engine, Windows Process Guard, DPAPI Vault,
 // Telegram client dispatcher, Win32 tray/power host, and Wails frontend.
 type App struct {
-	ctx        context.Context
-	bgCtx      context.Context
-	bgCancel   context.CancelFunc
-	mu         sync.Mutex
-	connectMu  sync.Mutex
-	store      *vault.Store
-	state      config.PersistedState
-	procGuard  *guard.ProcessGuard
-	trayHost   *syswin.Host
-	failover   *watchdog.Monitor
-	clients    []config.TelegramClientEntry
-	connected  bool
-	connecting bool
-	activeID   string
-	startedAt  time.Time
-	lastError  string
-	rxHistory  []uint64
-	txHistory  []uint64
+	ctx            context.Context
+	bgCtx          context.Context
+	bgCancel       context.CancelFunc
+	mu             sync.Mutex
+	connectMu      sync.Mutex
+	opCancelMu     sync.Mutex
+	opCancel       context.CancelFunc
+	store          *vault.Store
+	state          config.PersistedState
+	procGuard      *guard.ProcessGuard
+	trayHost       *syswin.Host
+	failover       *watchdog.Monitor
+	clients        []config.TelegramClientEntry
+	connected      bool
+	connecting     bool
+	phase          string
+	activeID       string
+	startedAt      time.Time
+	lastError      string
+	lastErrorEpoch int64
+	rxHistory      []uint64
+	txHistory      []uint64
 
-	windowVisible       atomic.Bool
-	quitting            atomic.Bool
-	startHidden         bool
-	pendingConf         string
-	manualStop          atomic.Bool
-	networkOffline      atomic.Bool
-	lastVoipTunMutateAt atomic.Int64
-	recoveryGen         atomic.Uint64
-	telemetry           telemetryManager
+	opEpoch               atomic.Int64
+	cancelledThroughEpoch atomic.Int64
+	windowVisible         atomic.Bool
+	quitting              atomic.Bool
+	startHidden           bool
+	pendingConf           string
+	manualStop            atomic.Bool
+	networkOffline        atomic.Bool
+	lastVoipTunMutateAt   atomic.Int64
+	recoveryGen           atomic.Uint64
+	telemetry             telemetryManager
 }
 
 // NewApp initializes the DPAPI vault and Windows Process Guard prior to Wails startup.
@@ -238,6 +258,33 @@ func (a *App) persistWarmEndpoints() {
 	}
 }
 
+func (a *App) loadDnsLkgCache() {
+	if a.store == nil {
+		return
+	}
+	p := filepath.Join(a.store.DataDir(), "dns_lkg_cache.json")
+	raw, err := os.ReadFile(p)
+	if err == nil && len(raw) > 0 {
+		wgbridge.ImportDnsLkgCacheJSON(string(raw))
+	}
+}
+
+func (a *App) persistDnsLkgCache() {
+	if a.store == nil {
+		return
+	}
+	raw := wgbridge.ExportDnsLkgCacheJSON()
+	if strings.TrimSpace(raw) == "" || raw == "{}" || raw == "null" {
+		return
+	}
+	dir := a.store.DataDir()
+	tmp := filepath.Join(dir, "dns_lkg_cache.json.tmp")
+	dst := filepath.Join(dir, "dns_lkg_cache.json")
+	if err := os.WriteFile(tmp, []byte(raw), 0600); err == nil {
+		_ = os.Rename(tmp, dst)
+	}
+}
+
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.bgCtx, a.bgCancel = context.WithCancel(context.Background())
@@ -245,6 +292,7 @@ func (a *App) startup(ctx context.Context) {
 	syswin.DisableProcessPowerThrottling()
 	wgbridge.SetDesktopMode(true)
 	a.loadWarmEndpoints()
+	a.loadDnsLkgCache()
 	a.runVersionHygiene()
 	a.applyCoreSettings()
 
@@ -440,16 +488,18 @@ func (a *App) beforeClose(ctx context.Context) bool {
 }
 
 func (a *App) shutdown(_ context.Context) {
-	a.persistWarmEndpoints()
+	if a.store != nil {
+		a.persistWarmEndpoints()
+		a.persistDnsLkgCache()
+	}
 	if a.bgCancel != nil {
 		a.bgCancel()
 	}
 	if a.trayHost != nil {
 		a.trayHost.Stop()
 	}
-	wgbridge.StopWindowsVoipTun()
+	_ = a.CancelOrDisconnect()
 	wgbridge.StopHttpProxy()
-	wgbridge.StopTunnel()
 	wgbridge.StopKillSwitchGuard()
 	wgbridge.SetClientGuard(nil)
 	wgbridge.SetUdpPeerGuard(nil)
@@ -468,10 +518,15 @@ func (a *App) applyCoreSettings() {
 		wgbridge.SetSocksAuth("", "")
 	}
 	_ = wgbridge.SetCustomDoH(s.CustomDoHDialAddr, s.CustomDoHServerName, s.CustomDoHURL)
-	a.procGuard.SetMode(s.ProcessGuardMode)
+	if a.procGuard != nil {
+		a.procGuard.SetMode(s.ProcessGuardMode)
+	}
 }
 
 func (a *App) syncMonitoredPorts() {
+	if a.procGuard == nil {
+		return
+	}
 	var ports []int
 	if sp := wgbridge.GetActivePort(); sp > 0 {
 		ports = append(ports, sp)
@@ -574,13 +629,15 @@ func (a *App) telemetryLoop(ctx context.Context) {
 
 	lastHsHealthy := false
 	var lastVoipTunRetry time.Time
+	var lastAuthResync time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			stats := a.readBridgeStats()
-			if stats.SocksAuthRejectCount >= 3 {
+			if stats.SocksAuthRejectCount >= 3 && (lastAuthResync.IsZero() || time.Since(lastAuthResync) >= 60*time.Second) {
+				lastAuthResync = time.Now()
 				wgbridge.ResetSocksAuthRejectCount()
 				a.applyCoreSettings()
 				msg := fmt.Sprintf("rejects=%d", stats.SocksAuthRejectCount)
@@ -629,9 +686,12 @@ func (a *App) telemetryLoop(ctx context.Context) {
 				snap = TelemetrySnapshot{
 					Connected:          a.connected,
 					Connecting:         a.connecting,
+					Phase:              a.effectivePhaseLocked(),
+					OpEpoch:            a.opEpoch.Load(),
 					ConnectedSinceUnix: sinceUnix,
 					ActiveProfileID:    a.activeID,
 					LastError:          a.lastError,
+					LastErrorEpoch:     a.lastErrorEpoch,
 					Stats:              stats,
 					Clients:            a.mergeClientTraffic(a.clients, stats),
 					GuardEvents:        a.procGuard.Events(),
@@ -660,19 +720,21 @@ func (a *App) onClientsWatcherEvent(ev clients.WatcherEvent) {
 		targetID = a.state.Profiles[0].ID
 	}
 	isConn := a.connected
-	isBusy := a.connecting
+	isBusy := a.isBusyLocked()
 	a.mu.Unlock()
 
-	a.procGuard.UpdateAllowedClients(ev.Clients)
+	if a.procGuard != nil {
+		a.procGuard.UpdateAllowedClients(ev.Clients)
+	}
 	a.refreshTray()
 
 	if ev.FirstClientStarted && autoConn && !isConn && !isBusy && targetID != "" {
 		go func() {
 			_ = a.Connect(targetID)
 		}()
-	} else if ev.AllClientsExited && autoDisc && isConn {
+	} else if ev.AllClientsExited && autoDisc && (isConn || isBusy) {
 		go func() {
-			_ = a.Disconnect()
+			_ = a.CancelOrDisconnect()
 		}()
 	}
 }
@@ -785,18 +847,22 @@ func (a *App) handleNetworkSwitch() {
 		return
 	}
 	wasOffline := a.networkOffline.Swap(false)
+	wgbridge.SetHostNetworkSignature(syswin.GetOutboundIPv4Fingerprint())
 	linkMtu, outerVpn := syswin.DetectOutboundLinkMTU()
 	wgbridge.SetHostLinkMTU(linkMtu, outerVpn)
 
 	a.mu.Lock()
 	isUp := a.connected
 	on := a.state.Settings.AutoConnectOnLaunch
-	busy := a.connecting
+	busy := a.isBusyLocked()
 	a.mu.Unlock()
 	if !isUp {
 		if on && !busy && !a.manualStop.Load() {
 			go a.autoConnectOnLaunch()
 		}
+		return
+	}
+	if busy {
 		return
 	}
 	wgbridge.ClearDnsCache()
@@ -817,6 +883,7 @@ func (a *App) traySnapshot() (string, syswin.TrayVisualState, string, bool, []sy
 	a.mu.Lock()
 	lang := a.state.Settings.Language
 	conn := a.connected
+	ph := a.effectivePhaseLocked()
 	ks := a.state.Settings.KillSwitch
 	active := a.activeID
 	profiles := make([]syswin.TrayMenuProfile, 0, len(a.state.Profiles))
@@ -847,7 +914,14 @@ func (a *App) traySnapshot() (string, syswin.TrayVisualState, string, bool, []sy
 	if lang == "ar" {
 		tip = "نفق وايرجارد بلس - متوقف"
 	}
-	if conn {
+	if ph == "connecting" || ph == "provisioning" || ph == "cancelling" {
+		vis = syswin.TrayConnecting
+		if lang == "ar" {
+			tip = "نفق وايرجارد بلس - جارٍ الاتصال..."
+		} else {
+			tip = "WireGuard Plus - Connecting..."
+		}
+	} else if conn {
 		if wgbridge.IsHandshakeHealthy() {
 			vis = syswin.TrayConnected
 			if activeName != "" {
@@ -895,6 +969,7 @@ func (a *App) emitStateChanged() {
 func (a *App) toggleTunnelFromTray() {
 	a.mu.Lock()
 	conn := a.connected
+	busy := a.isBusyLocked()
 	targetID := a.activeID
 	if targetID == "" {
 		targetID = a.state.Settings.ActiveProfileID
@@ -904,8 +979,8 @@ func (a *App) toggleTunnelFromTray() {
 	}
 	a.mu.Unlock()
 
-	if conn {
-		_ = a.Disconnect()
+	if conn || busy {
+		_ = a.CancelOrDisconnect()
 		return
 	}
 	if targetID != "" {
@@ -1011,22 +1086,35 @@ func (a *App) GetBootstrapState() BootstrapState {
 	if a.connected && !a.startedAt.IsZero() {
 		sinceUnix = a.startedAt.Unix()
 	}
+	var dataDir string
+	var portableMode bool
+	if a.store != nil {
+		portableMode = a.store.IsPortable()
+		dataDir = a.store.DataDir()
+	}
+	var guardEvts []guard.GuardEvent
+	if a.procGuard != nil {
+		guardEvts = a.procGuard.Events()
+	}
 	return BootstrapState{
 		Settings:           a.state.Settings,
 		Profiles:           profiles,
 		Clients:            a.mergeClientTraffic(a.clients, stats),
-		PortableMode:       a.store.IsPortable(),
-		DataDir:            a.store.DataDir(),
+		PortableMode:       portableMode,
+		DataDir:            dataDir,
 		Connected:          a.connected,
 		Connecting:         a.connecting,
+		Phase:              a.effectivePhaseLocked(),
+		OpEpoch:            a.opEpoch.Load(),
 		ConnectedSinceUnix: sinceUnix,
 		ActiveProfileID:    a.activeID,
-		LastError:       a.lastError,
-		ProxyURI:        a.GetProxyLinkLocked(),
-		Stats:           stats,
-		GuardEvents:     a.procGuard.Events(),
-		RxHistory:       append([]uint64(nil), a.rxHistory...),
-		TxHistory:       append([]uint64(nil), a.txHistory...),
+		LastError:          a.lastError,
+		LastErrorEpoch:     a.lastErrorEpoch,
+		ProxyURI:           a.GetProxyLinkLocked(),
+		Stats:              stats,
+		GuardEvents:        guardEvts,
+		RxHistory:          append([]uint64(nil), a.rxHistory...),
+		TxHistory:          append([]uint64(nil), a.txHistory...),
 	}
 }
 
@@ -1093,9 +1181,205 @@ func buildEffectiveAwgParams(prof config.ServerProfile, settings config.AppSetti
 	return b.String()
 }
 
+func (a *App) effectivePhaseLocked() string {
+	if a.phase != "" {
+		return a.phase
+	}
+	if a.connecting {
+		return "connecting"
+	}
+	if a.connected {
+		return "connected"
+	}
+	if strings.TrimSpace(a.lastError) != "" {
+		return "error"
+	}
+	return "idle"
+}
+
+func (a *App) isBusyLocked() bool {
+	return a.connecting || a.phase == "provisioning" || a.phase == "connecting" || a.phase == "cancelling"
+}
+
+func (a *App) isBusy() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.isBusyLocked()
+}
+
+func (a *App) allocateOpEpoch() int64 {
+	floor := a.cancelledThroughEpoch.Load()
+	for {
+		cur := a.opEpoch.Load()
+		next := cur + 1
+		if next <= floor {
+			next = floor + 1
+		}
+		if a.opEpoch.CompareAndSwap(cur, next) {
+			return next
+		}
+		floor = a.cancelledThroughEpoch.Load()
+	}
+}
+
+func (a *App) advanceCancelFloor(upTo int64) {
+	if upTo <= 0 {
+		return
+	}
+	for {
+		prev := a.cancelledThroughEpoch.Load()
+		if upTo <= prev || a.cancelledThroughEpoch.CompareAndSwap(prev, upTo) {
+			break
+		}
+	}
+	for {
+		cur := a.opEpoch.Load()
+		if cur >= upTo || a.opEpoch.CompareAndSwap(cur, upTo) {
+			break
+		}
+	}
+}
+
+func (a *App) isEpochCancelled(ep int64, ctx context.Context) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return true
+	}
+	return ep > 0 && ep <= a.cancelledThroughEpoch.Load()
+}
+
+func isTunnelCancelErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errOperationCancelled) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "tunnel startup cancelled") || strings.Contains(low, "tunnel operation cancelled")
+}
+
+func (a *App) tryBeginLifecycleOpIfIdle(initialPhase string) (int64, context.Context, bool) {
+	opCtx, cancel := context.WithCancel(context.Background())
+
+	a.mu.Lock()
+	if a.isBusyLocked() {
+		a.mu.Unlock()
+		cancel()
+		return 0, nil, false
+	}
+	ep := a.allocateOpEpoch()
+	a.connecting = true
+	a.phase = initialPhase
+	a.lastError = ""
+	a.lastErrorEpoch = 0
+	a.mu.Unlock()
+
+	a.opCancelMu.Lock()
+	prevCancel := a.opCancel
+	a.opCancel = cancel
+	a.opCancelMu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
+
+	a.refreshTray()
+	a.emitStateChanged()
+	return ep, opCtx, true
+}
+
+func (a *App) beginLifecycleOp(initialPhase string) (int64, context.Context) {
+	ep := a.allocateOpEpoch()
+	opCtx, cancel := context.WithCancel(context.Background())
+
+	a.opCancelMu.Lock()
+	prevCancel := a.opCancel
+	a.opCancel = cancel
+	a.opCancelMu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
+
+	a.mu.Lock()
+	a.connecting = true
+	a.phase = initialPhase
+	a.lastError = ""
+	a.lastErrorEpoch = 0
+	a.mu.Unlock()
+
+	a.refreshTray()
+	a.emitStateChanged()
+	return ep, opCtx
+}
+
+func (a *App) settleCancelledOp(ep int64) {
+	a.mu.Lock()
+	if a.opEpoch.Load() <= ep {
+		a.connecting = false
+		if !a.connected {
+			a.phase = "idle"
+		}
+		if a.lastErrorEpoch <= ep {
+			a.lastError = ""
+			a.lastErrorEpoch = 0
+		}
+	}
+	a.mu.Unlock()
+	a.refreshTray()
+	a.emitStateChanged()
+}
+
+func (a *App) failLifecycleOp(ep int64, err error, reportAnomaly bool) {
+	if err == nil {
+		return
+	}
+	a.mu.Lock()
+	if a.opEpoch.Load() <= ep && !a.isEpochCancelled(ep, nil) {
+		a.connecting = false
+		a.connected = wgbridge.IsRunning()
+		a.lastError = err.Error()
+		a.lastErrorEpoch = ep
+		if !a.connected {
+			a.phase = "error"
+		} else {
+			a.phase = "connected"
+		}
+	}
+	a.mu.Unlock()
+	if reportAnomaly && syswin.HasOutboundIPv4() {
+		a.reportAnomalyAsync("TUNNEL_START_FAILED", err.Error())
+	}
+	a.refreshTray()
+	a.emitStateChanged()
+}
+
+func (a *App) ClearLastError(epoch int64) {
+	a.mu.Lock()
+	if epoch <= 0 || a.lastErrorEpoch == epoch {
+		a.lastError = ""
+		a.lastErrorEpoch = 0
+		if a.phase == "error" && !a.connected && !a.connecting {
+			a.phase = "idle"
+		}
+	}
+	a.mu.Unlock()
+	a.emitStateChanged()
+}
+
 func (a *App) Connect(profileID string) error {
+	myEpoch, opCtx, ok := a.tryBeginLifecycleOpIfIdle("connecting")
+	if !ok {
+		return errors.New("operation in progress; cancel connection first")
+	}
+	return a.connectWithEpoch(myEpoch, opCtx, profileID)
+}
+
+func (a *App) connectWithEpoch(myEpoch int64, opCtx context.Context, profileID string) error {
 	a.connectMu.Lock()
 	defer a.connectMu.Unlock()
+	if a.isEpochCancelled(myEpoch, opCtx) {
+		a.settleCancelledOp(myEpoch)
+		return nil
+	}
 	a.manualStop.Store(false)
 
 	a.mu.Lock()
@@ -1113,86 +1397,134 @@ func (a *App) Connect(profileID string) error {
 	}
 	if prof == nil {
 		a.mu.Unlock()
-		return errors.New("no server profile selected or configured")
+		err := errors.New("no server profile selected or configured")
+		a.failLifecycleOp(myEpoch, err, false)
+		return err
 	}
 	wasConnected := a.connected
 	settingsSnap := a.state.Settings
 	useDoH := settingsSnap.UseDoH && prof.UseDoH
 	ks := settingsSnap.KillSwitch
 	a.connecting = true
+	a.phase = "connecting"
 	a.lastError = ""
+	a.lastErrorEpoch = 0
 	a.mu.Unlock()
 
+	a.refreshTray()
 	a.emitStateChanged()
-	wgbridge.SetTunnelStartupPending(true)
+	wgbridge.BeginStartupPending(myEpoch)
+	defer wgbridge.EndStartupPending(myEpoch)
 	if wasConnected {
 		wgbridge.StopWindowsVoipTun()
 	}
 
 	wgbridge.ResetSocksAuthRejectCount()
+	wgbridge.SetHostNetworkSignature(syswin.GetOutboundIPv4Fingerprint())
 	linkMtu, outerVpn := syswin.DetectOutboundLinkMTU()
 	wgbridge.SetHostLinkMTU(linkMtu, outerVpn)
 	a.applyCoreSettings()
 	effectiveAwg := buildEffectiveAwgParams(*prof, settingsSnap)
-	port, err := wgbridge.StartTunnelAdvanced(
-		prof.PrivateKey,
-		prof.PresharedKey,
-		prof.ClientIP,
-		prof.DNS,
-		prof.PeerPublicKey,
-		prof.Endpoint,
-		prof.KeepAlive,
-		prof.MTU,
-		effectiveAwg,
-		useDoH,
-	)
-	wgbridge.SetTunnelStartupPending(false)
+
+	var port int
+	var err error
+	if testDialTunnelHook != nil {
+		port, err = testDialTunnelHook(opCtx, myEpoch, prof.Endpoint)
+	} else {
+		port, err = wgbridge.StartTunnelAdvancedWithEpoch(
+			myEpoch,
+			prof.PrivateKey,
+			prof.PresharedKey,
+			prof.ClientIP,
+			prof.DNS,
+			prof.PeerPublicKey,
+			prof.Endpoint,
+			prof.KeepAlive,
+			prof.MTU,
+			effectiveAwg,
+			useDoH,
+		)
+	}
+
+	if a.isEpochCancelled(myEpoch, opCtx) || isTunnelCancelErr(err) {
+		if testCancelTunnelHook != nil {
+			testCancelTunnelHook(myEpoch)
+		} else {
+			wgbridge.CancelAndStopTunnel(myEpoch)
+		}
+		a.settleCancelledOp(myEpoch)
+		return nil
+	}
+
+	if err != nil {
+		a.failLifecycleOp(myEpoch, err, true)
+		if ks && !wgbridge.IsRunning() {
+			_, _ = wgbridge.StartKillSwitchGuard()
+		}
+		return err
+	}
 
 	a.mu.Lock()
 	a.connecting = false
-	if err != nil {
-		a.connected = wgbridge.IsRunning()
-		a.lastError = err.Error()
-		a.mu.Unlock()
-		if ks && !a.connected {
-			_, _ = wgbridge.StartKillSwitchGuard()
-		}
-		if syswin.HasOutboundIPv4() {
-			a.reportAnomalyAsync("TUNNEL_START_FAILED", err.Error())
-		}
-		a.refreshTray()
-		a.emitStateChanged()
-		return err
-	}
 	a.connected = true
+	a.phase = "connected"
 	a.activeID = prof.ID
 	a.startedAt = time.Now()
 	a.state.Settings.ActiveProfileID = prof.ID
 	if port > 0 {
 		a.state.Settings.SocksPort = port
 	}
-	_ = a.store.Save(a.state)
+	if a.store != nil {
+		_ = a.store.Save(a.state)
+	}
+	var dataDir string
+	if a.store != nil {
+		dataDir = a.store.DataDir()
+	}
 	a.mu.Unlock()
 
-	if dllPath, dllErr := voiptun.EnsureWintunDLLForApp(a.store.DataDir()); dllErr != nil {
-		wgbridge.RecordDiag("VOIP_TUN", "DLL_ERR", dllErr.Error())
-	} else {
-		a.lastVoipTunMutateAt.Store(time.Now().UnixNano())
-		if vtErr := wgbridge.StartWindowsVoipTun(filepath.Dir(dllPath)); vtErr != nil {
-			// Non-fatal fallback: keep SOCKS5 tunnel active if user launched without Administrator privileges.
-			_ = vtErr
-		} else {
-			a.lastVoipTunMutateAt.Store(time.Now().UnixNano())
-		}
-	}
+	go a.startVoipTunAsyncForEpoch(myEpoch, dataDir)
 
 	a.syncMonitoredPorts()
 	a.refreshTray()
 	a.emitStateChanged()
 	a.flushPendingTelemetryAsync()
-	go a.persistWarmEndpoints()
+	go func() {
+		a.persistWarmEndpoints()
+		a.persistDnsLkgCache()
+	}()
 	go a.refreshActiveProfileLiveTelemetry(prof.ID)
 	return nil
+}
+
+func (a *App) startVoipTunAsyncForEpoch(ep int64, dataDir string) {
+	if a.isEpochCancelled(ep, nil) || a.opEpoch.Load() != ep {
+		return
+	}
+	if testWintunStartHook != nil {
+		_ = testWintunStartHook(ep, dataDir)
+		return
+	}
+	dllPath, dllErr := voiptun.EnsureWintunDLLForApp(dataDir)
+	if dllErr != nil {
+		wgbridge.RecordDiag("VOIP_TUN", "DLL_ERR", dllErr.Error())
+		return
+	}
+	if a.isEpochCancelled(ep, nil) || a.opEpoch.Load() != ep {
+		return
+	}
+	a.lastVoipTunMutateAt.Store(time.Now().UnixNano())
+	if vtErr := wgbridge.StartWindowsVoipTun(filepath.Dir(dllPath)); vtErr != nil {
+		_ = vtErr
+		return
+	}
+	if a.isEpochCancelled(ep, nil) || a.opEpoch.Load() != ep {
+		wgbridge.StopWindowsVoipTun()
+		return
+	}
+	a.lastVoipTunMutateAt.Store(time.Now().UnixNano())
+	a.refreshTray()
+	a.emitStateChanged()
 }
 
 func (a *App) refreshActiveProfileLiveTelemetry(profileID string) {
@@ -1239,28 +1571,60 @@ func (a *App) refreshActiveProfileLiveTelemetry(profileID string) {
 	}
 }
 
-func (a *App) Disconnect() error {
-	a.connectMu.Lock()
-	defer a.connectMu.Unlock()
+func (a *App) CancelOrDisconnect() error {
+	targetEp := a.opEpoch.Load()
+	a.advanceCancelFloor(targetEp)
 	a.manualStop.Store(true)
 
+	a.opCancelMu.Lock()
+	cancel := a.opCancel
+	a.opCancel = nil
+	a.opCancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+
+	a.mu.Lock()
+	a.phase = "cancelling"
+	a.connecting = true
+	a.lastError = ""
+	a.lastErrorEpoch = 0
+	a.mu.Unlock()
+	a.refreshTray()
+	a.emitStateChanged()
+
 	a.lastVoipTunMutateAt.Store(time.Now().UnixNano())
+	if testCancelTunnelHook != nil {
+		testCancelTunnelHook(targetEp)
+	} else {
+		wgbridge.CancelAndStopTunnel(targetEp)
+	}
 	wgbridge.StopWindowsVoipTun()
-	wgbridge.StopTunnel()
+
+	a.connectMu.Lock()
+	defer a.connectMu.Unlock()
 	a.mu.Lock()
 	ks := a.state.Settings.KillSwitch
-	a.connected = false
-	a.connecting = false
-	a.startedAt = time.Time{}
+	if a.opEpoch.Load() <= targetEp {
+		a.connected = false
+		a.connecting = false
+		a.phase = "idle"
+		a.startedAt = time.Time{}
+	}
+	shouldArmKillSwitch := ks && !a.connected
 	a.mu.Unlock()
 
-	if ks {
+	if shouldArmKillSwitch {
 		_, _ = wgbridge.StartKillSwitchGuard()
 	}
 	a.syncMonitoredPorts()
 	a.refreshTray()
 	a.emitStateChanged()
 	return nil
+}
+
+func (a *App) Disconnect() error {
+	return a.CancelOrDisconnect()
 }
 
 func (a *App) SwitchProfile(profileID string) error {
@@ -1276,6 +1640,10 @@ func (a *App) SelectProfile(profileID string) error {
 		return errors.New("profile id is required")
 	}
 	a.mu.Lock()
+	if a.isBusyLocked() {
+		a.mu.Unlock()
+		return errors.New("operation in progress; cancel connection first")
+	}
 	found := false
 	for _, p := range a.state.Profiles {
 		if p.ID == id {
@@ -1567,6 +1935,11 @@ func (a *App) ApplyProxyToClient(clientID string) (clients.ApplyResult, error) {
 
 func (a *App) UpdateSettings(s config.AppSettings) (config.AppSettings, error) {
 	a.mu.Lock()
+	if a.isBusyLocked() {
+		prev := a.state.Settings
+		a.mu.Unlock()
+		return prev, errors.New("operation in progress; cancel connection first")
+	}
 	prev := a.state.Settings
 	if s.SocksPort <= 0 || s.SocksPort > 65535 {
 		s.SocksPort = 48729

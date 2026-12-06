@@ -59,6 +59,7 @@ const (
 	TrayDisconnected TrayVisualState = iota
 	TrayKillSwitch
 	TrayConnected
+	TrayConnecting
 )
 
 type TrayMenuProfile struct {
@@ -371,6 +372,7 @@ func (h *Host) runMessageLoop(readyCh chan<- error, showTrayIcon bool) {
 
 	h.icons[TrayConnected] = createCircleIcon(0x1A, 0x6B, 0xB8)    // Cobalt #1A6BB8
 	h.icons[TrayKillSwitch] = createCircleIcon(0xD9, 0x77, 0x06)   // Amber #D97706
+	h.icons[TrayConnecting] = createCircleIcon(0xD9, 0x77, 0x06)   // Amber #D97706
 	h.icons[TrayDisconnected] = createCircleIcon(0x64, 0x74, 0x8B) // Slate #64748B
 	defer func() {
 		for _, ic := range h.icons {
@@ -547,11 +549,12 @@ func appendMenuText(hMenu uintptr, flags uint32, id uintptr, text string) {
 
 func (h *Host) showContextMenu(hwnd uintptr) {
 	lang := "en"
+	visState := TrayDisconnected
 	connected := false
 	var profiles []TrayMenuProfile
 	var clients []TrayMenuClient
 	if h.callbacks.GetSnapshot != nil {
-		lang, _, _, connected, profiles, clients = h.callbacks.GetSnapshot()
+		lang, visState, _, connected, profiles, clients = h.callbacks.GetSnapshot()
 	}
 	isAr := lang == "ar"
 
@@ -563,7 +566,9 @@ func (h *Host) showContextMenu(hwnd uintptr) {
 
 	lblOpen := "Open WireGuard Plus"
 	lblConnect := "Connect Tunnel"
-	if connected {
+	if visState == TrayConnecting {
+		lblConnect = "Cancel Connection"
+	} else if connected {
 		lblConnect = "Disconnect Tunnel"
 	}
 	lblSwitch := "Switch Server"
@@ -572,7 +577,9 @@ func (h *Host) showContextMenu(hwnd uintptr) {
 	lblQuit := "Quit"
 	if isAr {
 		lblOpen = "فتح نفق وايرجارد بلس"
-		if connected {
+		if visState == TrayConnecting {
+			lblConnect = "إلغاء الاتصال"
+		} else if connected {
 			lblConnect = "قطع الاتصال"
 		} else {
 			lblConnect = "تشغيل النفق"

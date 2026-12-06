@@ -35,7 +35,8 @@ public class WgSecurityAndProviderTest {
                 "f1a56d605801a6a73d7270f7ce5a9b126e6669955d2536011dfb20f5f15bf754", // exteraGram
                 "a9d5ba4a1aa06b969bfec97b557183160c856f1e1401d756a043af110dddc71f", // Cherrygram
                 "9bd25f08e031a7c878f468336795191adb23ad8044c1ace4c7cf0f34cdf8d4cd", // OctoGram
-                "0880f186d777f3cb6d82a66d02bd58850e3a270a26b678175459a95511235ae5"  // Forkgram
+                "0880f186d777f3cb6d82a66d02bd58850e3a270a26b678175459a95511235ae5", // Forkgram
+                "50fdf87a75d5e522d08d5fc9f15cfd1fed8a93eaebc06c968793c8871d9a22b3"  // AyuGram
         };
         for (String h : verifiedOfficialHashes) {
             assertEquals("Official cert must be allowed: " + h,
@@ -265,6 +266,17 @@ public class WgSecurityAndProviderTest {
                         }
                     });
         }
+    }
+
+    @Test
+    public void testUpdateGateSemverNewerAndTrustedUrls() {
+        assertTrue(UpdateGate.newer("2.1.3", "2.1.2"));
+        assertTrue(UpdateGate.newer("2.1.3", "2.1.1"));
+        assertTrue(UpdateGate.newer("2.1.3", "2.0.3"));
+        assertFalse(UpdateGate.newer("2.1.3", "2.1.3"));
+        assertFalse(UpdateGate.newer("2.1.2", "2.1.3"));
+        assertTrue(UpdateGate.isTrustedReleaseUrl("https://github.com/AliHaider704/wgplus/releases/download/v2.1.3/WireGuardPlus-2.1.3-arm64-v8a.apk"));
+        assertFalse(UpdateGate.isTrustedReleaseUrl("https://evil.example/WireGuardPlus-2.1.3.apk"));
     }
 
     private static Path resolveModuleJavaFile(String name) {

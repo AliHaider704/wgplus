@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -61,7 +62,7 @@ final class UpdateGate {
             }
         } catch (Throwable ignored) {
         }
-        return "2.1.2";
+        return "2.1.3";
     }
 
     private static Activity unwrapActivity(Context ctx) {
@@ -129,14 +130,22 @@ final class UpdateGate {
 
     static void checkInModule(final Context ctx, final Dialog hostDialog) {
         final Activity act = unwrapActivity(ctx);
-        if (act == null) return;
+        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+            return;
+        }
         if (sUpdateBlocked && sCachedRelease != null) {
             final Release cached = sCachedRelease;
             new Handler(Looper.getMainLooper()).post(() -> {
+                if (act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                    return;
+                }
+                if (hostDialog != null && !hostDialog.isShowing()) {
+                    return;
+                }
                 if (hostDialog != null && hostDialog.isShowing()) {
                     try { hostDialog.dismiss(); } catch (Throwable ignored) {}
                 }
-                if (!act.isFinishing()) showDialog(act, cached, true, null);
+                showDialog(act, cached, true, null);
             });
             return;
         }
@@ -157,10 +166,16 @@ final class UpdateGate {
                     } catch (Throwable ignored) {
                     }
                     new Handler(Looper.getMainLooper()).post(() -> {
+                        if (act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                            return;
+                        }
+                        if (hostDialog != null && !hostDialog.isShowing()) {
+                            return;
+                        }
                         if (hostDialog != null && hostDialog.isShowing()) {
                             try { hostDialog.dismiss(); } catch (Throwable ignored) {}
                         }
-                        if (!act.isFinishing()) showDialog(act, r, true, null);
+                        showDialog(act, r, true, null);
                     });
                 } else {
                     sUpdateBlocked = false;

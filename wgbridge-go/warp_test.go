@@ -62,10 +62,36 @@ func TestGenerateWarpConfigJSONParsesAndRegistersHint(t *testing.T) {
 	if cfg.Endpoint != "engage.cloudflareclient.com:2408" || cfg.EndpointV4 != "162.159.192.1" {
 		t.Fatalf("unexpected endpoints: %+v", cfg)
 	}
-	if !strings.Contains(cfg.AwgParams, "I1=") || !strings.Contains(cfg.AwgParams, "Reserved=12,34,56") {
-		t.Fatalf("expected I1 and Reserved in AwgParams, got %q", cfg.AwgParams)
+	if cfg.Jc != 0 || cfg.I1 != "" || strings.Contains(cfg.AwgParams, "I1=") {
+		t.Fatalf("expected clean stock WARP without forced AWG Jc/I1 junk, got Jc=%d I1=%q AwgParams=%q", cfg.Jc, cfg.I1, cfg.AwgParams)
+	}
+	if !strings.Contains(cfg.AwgParams, "Reserved=12,34,56") {
+		t.Fatalf("expected Reserved=12,34,56 in AwgParams, got %q", cfg.AwgParams)
+	}
+	if cfg.StripingMode != "single" {
+		t.Fatalf("expected default StripingMode single, got %q", cfg.StripingMode)
+	}
+	if cfg.DNS != "1.1.1.1, 1.0.0.1" {
+		t.Fatalf("expected dual Cloudflare DNS resolvers, got %q", cfg.DNS)
 	}
 	if !cfg.IsWarp || cfg.MTU != 1280 || !cfg.UseDoH {
 		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+}
+
+func TestBuildMasqueOnlyWarpConfigCleanAndSingle(t *testing.T) {
+	cfg, err := buildMasqueOnlyWarpConfig(masqueCredentials{
+		PrivKeyB64: "PRIV",
+		PeerPubB64: "PUB",
+		ClientIP:   "172.16.0.2/32",
+	})
+	if err != nil {
+		t.Fatalf("buildMasqueOnlyWarpConfig failed: %v", err)
+	}
+	if cfg.Jc != 0 || cfg.I1 != "" || cfg.StripingMode != "single" || cfg.DNS != "1.1.1.1, 1.0.0.1" {
+		t.Fatalf("unexpected clean MASQUE defaults: %+v", cfg)
+	}
+	if !strings.Contains(cfg.AwgParams, "Striping=single") {
+		t.Fatalf("expected Striping=single in AwgParams, got %q", cfg.AwgParams)
 	}
 }

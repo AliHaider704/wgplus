@@ -188,6 +188,11 @@ func shouldIncludeInterfaceInFingerprint(name string, flags net.Flags) bool {
 	return !isIsolatedVirtualAdapter(name)
 }
 
+// GetOutboundIPv4Fingerprint returns a deterministic snapshot of the active outbound host network.
+func GetOutboundIPv4Fingerprint() string {
+	return getOutboundIPv4Fingerprint()
+}
+
 // getOutboundIPv4Fingerprint returns a deterministic snapshot of the active outbound
 // IPv4 route and UP non-loopback IPv4 interfaces so noisy virtual/IPv6/Wintun link events are ignored.
 func getOutboundIPv4Fingerprint() string {

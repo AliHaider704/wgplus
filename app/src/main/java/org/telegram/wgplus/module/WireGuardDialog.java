@@ -34,6 +34,7 @@ import android.widget.Toast;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -67,6 +68,13 @@ public final class WireGuardDialog {
     }
 
     private static volatile ConfFileSelectedCallback sPendingFileCallback = null;
+    private static volatile Object sPendingFileOwner = null;
+    private static WeakReference<AlertDialog> sActiveDialogRef = null;
+
+    static boolean hasActiveDialog() {
+        AlertDialog d = sActiveDialogRef != null ? sActiveDialogRef.get() : null;
+        return d != null && d.isShowing();
+    }
 
     private WireGuardDialog() {
     }
@@ -199,6 +207,14 @@ public final class WireGuardDialog {
         if (activityContext == null) {
             return;
         }
+        AlertDialog existing = sActiveDialogRef != null ? sActiveDialogRef.get() : null;
+        if (existing != null && existing.isShowing()) {
+            try {
+                existing.show();
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
 
         final Handler mainHandler = new Handler(Looper.getMainLooper());
         final DialogSessionState state = new DialogSessionState();
@@ -213,8 +229,8 @@ public final class WireGuardDialog {
                 .setView(dialogHost)
                 .setCancelable(true)
                 .create();
+        sActiveDialogRef = new WeakReference<>(dialog);
 
-        final Runnable[] statsTickerRef = new Runnable[1];
         final Runnable[] latestStatsRefreshRef = new Runnable[1];
 
         final Runnable[] renderRef = new Runnable[1];
@@ -256,28 +272,94 @@ public final class WireGuardDialog {
 
         renderRef[0].run();
 
-        new Thread(() -> {
-            boolean pulled = WireGuardManager.syncPullSharedStateFromProvider(activityContext, true);
-            mainHandler.post(() -> {
-                if (dialog.isShowing()) {
-                    if (pulled) {
-                        state.draft = WireGuardManager.loadConfig(activityContext);
-                        renderRef[0].run();
-                    }
-                    TelemetryConsentDialog.maybeShowFirstRun(activityContext, moduleApkPath, renderRef[0]);
-                }
-            });
-        }, "wg-plus-dialog-sync").start();
+        final WgTunnelStateMachine.Phase[] lastRenderedPhase = new WgTunnelStateMachine.Phase[]{WgTunnelStateMachine.getSnapshot().phase};
+        final String[] lastRenderedConnectedId = new String[]{WgTunnelStateMachine.getSnapshot().connectedProfileId};
+        final long[] lastHandledErrorEpoch = new long[]{0L};
+        final long[] lastHandledNoticeEpoch = new long[]{WgTunnelStateMachine.getSnapshot().noticeEpoch};
 
-        statsTickerRef[0] = () -> {
+        final WgTunnelStateMachine.Listener smListener = snap -> {
             if (!dialog.isShowing()) {
                 return;
             }
-            if (latestStatsRefreshRef[0] != null) {
+            Activity hostAct = unwrapActivity(activityContext);
+            if (hostAct != null && (hostAct.isFinishing() || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && hostAct.isDestroyed()))) {
+                return;
+            }
+
+            syncDialogSessionFromSnapshot(state, snap);
+            boolean isArNow = WireGuardManager.isArabic(activityContext);
+
+            if (snap.noticeKind != WgTunnelStateMachine.NoticeKind.NONE
+                    && snap.noticeEpoch > lastHandledNoticeEpoch[0]) {
+                lastHandledNoticeEpoch[0] = snap.noticeEpoch;
+                showOneShotNoticeToast(activityContext, isArNow, snap);
+                if (snap.noticeKind == WgTunnelStateMachine.NoticeKind.CONNECTED
+                        || snap.noticeKind == WgTunnelStateMachine.NoticeKind.SWITCHED
+                        || snap.noticeKind == WgTunnelStateMachine.NoticeKind.QUICK_WARP
+                        || snap.noticeKind == WgTunnelStateMachine.NoticeKind.AWG_RECOVERED) {
+                    if (snap.noticeKind == WgTunnelStateMachine.NoticeKind.QUICK_WARP
+                            || snap.noticeKind == WgTunnelStateMachine.NoticeKind.AWG_RECOVERED) {
+                        state.draft = WireGuardManager.loadConfig(activityContext);
+                        state.draftDirty = false;
+                        state.advancedExpanded = snap.opKind == WgTunnelStateMachine.OpKind.RECOVER_AWG
+                                || state.draft.hasAwgConfigured();
+                    }
+                    state.configExpanded = false;
+                    WireGuardManager.maybeInviteToOfficialChannel(activityContext, isArNow, dialog::dismiss);
+                }
+            }
+
+            boolean structuralChange = false;
+            if (snap.phase == WgTunnelStateMachine.Phase.ERROR && snap.lastErrorEpoch > lastHandledErrorEpoch[0]) {
+                lastHandledErrorEpoch[0] = snap.lastErrorEpoch;
+                if (snap.lastError != null) {
+                    Toast.makeText(activityContext, WgStrings.localizeError(snap.lastError, isArNow), Toast.LENGTH_LONG).show();
+                }
+                WgTunnelStateMachine.acknowledgeError(snap.lastErrorEpoch);
+                state.configExpanded = true;
+                structuralChange = true;
+            } else if (snap.phase != lastRenderedPhase[0]
+                    && (snap.phase == WgTunnelStateMachine.Phase.CONNECTED
+                    || snap.phase == WgTunnelStateMachine.Phase.IDLE
+                    || snap.phase == WgTunnelStateMachine.Phase.KILL_SWITCH_GUARDED
+                    || lastRenderedPhase[0] == WgTunnelStateMachine.Phase.CONNECTING
+                    || lastRenderedPhase[0] == WgTunnelStateMachine.Phase.PROVISIONING
+                    || lastRenderedPhase[0] == WgTunnelStateMachine.Phase.SWITCHING
+                    || lastRenderedPhase[0] == WgTunnelStateMachine.Phase.CANCELLING)) {
+                structuralChange = true;
+            } else if (!snap.connectedProfileId.equals(lastRenderedConnectedId[0])) {
+                structuralChange = true;
+            }
+
+            lastRenderedPhase[0] = snap.phase;
+            lastRenderedConnectedId[0] = snap.connectedProfileId;
+
+            if (structuralChange) {
+                renderRef[0].run();
+            } else if (latestStatsRefreshRef[0] != null) {
                 latestStatsRefreshRef[0].run();
             }
-            mainHandler.postDelayed(statsTickerRef[0], 2000L);
         };
+
+        WgTunnelStateMachine.addListener(smListener, activityContext, moduleApkPath);
+
+        WireGuardManager.SYNC_EXEC.execute(() -> {
+            boolean pulled = WireGuardManager.syncPullSharedStateFromProvider(activityContext, true);
+            mainHandler.post(() -> {
+                if (!dialog.isShowing()) {
+                    return;
+                }
+                Activity hostAct = unwrapActivity(activityContext);
+                if (hostAct != null && (hostAct.isFinishing() || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && hostAct.isDestroyed()))) {
+                    return;
+                }
+                if (pulled && !state.draftDirty && !WgTunnelStateMachine.isBusy()) {
+                    state.draft = WireGuardManager.loadConfig(activityContext);
+                    renderRef[0].run();
+                }
+                TelemetryConsentDialog.maybeShowFirstRun(activityContext, moduleApkPath, renderRef[0]);
+            });
+        });
 
         final android.database.ContentObserver syncObserver = WgDialogWidgets.registerDebouncedSyncObserver(
                 activityContext,
@@ -286,16 +368,24 @@ public final class WireGuardDialog {
                     if (!dialog.isShowing()) {
                         return;
                     }
-                    if (!state.draftDirty) {
+                    if (!state.draftDirty && !WgTunnelStateMachine.isBusy()) {
                         state.draft = WireGuardManager.loadConfig(activityContext);
+                        renderRef[0].run();
                     }
-                    renderRef[0].run();
                 }
         );
 
         dialog.setOnDismissListener(d -> {
+            WgTunnelStateMachine.removeListener(smListener);
             WgDialogWidgets.unregisterSyncObserver(activityContext, syncObserver);
             TelemetryConsentDialog.dismissActiveIfShowing();
+            if (sPendingFileOwner == dialog) {
+                sPendingFileCallback = null;
+                sPendingFileOwner = null;
+            }
+            if (sActiveDialogRef != null && sActiveDialogRef.get() == dialog) {
+                sActiveDialogRef.clear();
+            }
             mainHandler.removeCallbacksAndMessages(null);
             if (onUiPreferenceChanged != null) {
                 onUiPreferenceChanged.run();
@@ -304,7 +394,6 @@ public final class WireGuardDialog {
 
         dialog.show();
         UpdateGate.checkInModule(activityContext, dialog);
-        mainHandler.postDelayed(statsTickerRef[0], 2000L);
 
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -317,6 +406,63 @@ public final class WireGuardDialog {
             if (targetWidth > 0) {
                 dialog.getWindow().setLayout(targetWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
             }
+        }
+    }
+
+    private static void syncDialogSessionFromSnapshot(DialogSessionState state, WgTunnelStateMachine.Snapshot snap) {
+        if (state == null || snap == null) {
+            return;
+        }
+        state.connecting = snap.phase == WgTunnelStateMachine.Phase.CONNECTING
+                || snap.phase == WgTunnelStateMachine.Phase.SWITCHING
+                || snap.phase == WgTunnelStateMachine.Phase.PROVISIONING
+                || snap.phase == WgTunnelStateMachine.Phase.CANCELLING;
+        state.generatingWarp = snap.phase == WgTunnelStateMachine.Phase.PROVISIONING;
+        state.switchingTargetName = snap.targetProfileName;
+        state.observedActiveNoHsAtMs = snap.observedActiveNoHsAtMs;
+        if (snap.verifyPhase == WgTunnelStateMachine.VerifyPhase.LOADING) {
+            state.verifyState = VerifyUiState.LOADING;
+        } else if (snap.verifyPhase == WgTunnelStateMachine.VerifyPhase.SUCCESS) {
+            state.verifyState = VerifyUiState.SUCCESS;
+        } else if (snap.verifyPhase == WgTunnelStateMachine.VerifyPhase.ERROR) {
+            state.verifyState = VerifyUiState.ERROR;
+        } else {
+            state.verifyState = VerifyUiState.IDLE;
+        }
+        state.verifyResult = snap.verifyResult;
+        state.lastVerifyError = snap.lastVerifyError;
+    }
+
+    private static void showOneShotNoticeToast(Context ctx, boolean isAr, WgTunnelStateMachine.Snapshot notice) {
+        if (ctx == null || notice == null) {
+            return;
+        }
+        String text = null;
+        switch (notice.noticeKind) {
+            case CONNECTED:
+                text = WgStrings.toastConnected(isAr, notice.noticePort);
+                break;
+            case SWITCHED:
+                text = WgStrings.toastSwitchedProfile(isAr, notice.noticeName, notice.noticePort);
+                break;
+            case QUICK_WARP:
+                text = WgStrings.toastQuickWarpConnected(isAr, notice.noticeCreatedNew, notice.noticePort);
+                break;
+            case AWG_RECOVERED:
+                text = WgStrings.toastAwgRecovered(isAr, notice.noticePort);
+                break;
+            case DISCONNECTED:
+                text = WgStrings.toastDisconnected(isAr);
+                break;
+            case CANCELLED:
+                text = WgStrings.toastConnectCancelled(isAr);
+                break;
+            case NONE:
+            default:
+                break;
+        }
+        if (text != null && !text.isEmpty()) {
+            Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -387,6 +533,13 @@ public final class WireGuardDialog {
                 0,
                 1f
         ));
+
+        LinearLayout approvalBanner = WgDialogModals.createInDialogPendingApprovalBannerIfNeeded(
+                ctx, isAr, theme, dialog::dismiss
+        );
+        if (approvalBanner != null) {
+            body.addView(approvalBanner, createCardMarginParams(ctx, 10));
+        }
 
         LinearLayout conflictBanner = WgSpeedBooster.createConflictBannerIfNeeded(ctx, isAr, theme);
         if (conflictBanner != null) {
@@ -614,10 +767,11 @@ public final class WireGuardDialog {
                                 state.draft = updated;
                             }
                             WireGuardManager.saveConfig(ctx, state.draft);
+                            WgTunnelStateMachine.Snapshot cur = WgTunnelStateMachine.getSnapshot();
                             if (reconnectIfRunning
-                                    && !state.connecting
+                                    && !cur.isBusy()
                                     && state.draft.hasPeerConfigured()
-                                    && WireGuardManager.isTunnelRunning(ctx, moduleApkPath)
+                                    && cur.phase == WgTunnelStateMachine.Phase.CONNECTED
                                     && reconnectLiveRef[0] != null) {
                                 WireGuardManager.selectProfile(ctx, state.draft.id);
                                 reconnectLiveRef[0].run();
@@ -636,73 +790,55 @@ public final class WireGuardDialog {
                                 state.draft = updated;
                             }
                             WireGuardManager.saveConfig(ctx, state.draft);
+                            WgTunnelStateMachine.Snapshot cur = WgTunnelStateMachine.getSnapshot();
                             if (reconnectIfRunning
-                                    && !state.connecting
+                                    && !cur.isBusy()
                                     && state.draft.hasPeerConfigured()
-                                    && WireGuardManager.isTunnelRunning(ctx, moduleApkPath)
+                                    && cur.phase == WgTunnelStateMachine.Phase.CONNECTED
                                     && state.draft.id != null) {
-                                WireGuardManager.selectProfile(ctx, state.draft.id);
-                                state.connecting = true;
-                                state.switchingTargetName = state.draft.name != null ? state.draft.name : "";
-                                if (latestStatsRefreshRef[0] != null) {
-                                    latestStatsRefreshRef[0].run();
+                                WgTunnelStateMachine.startConnect(ctx, moduleApkPath, telegramClassLoader, state.draft, true, true);
+                                if (onReconnectedMain != null) {
+                                    mainHandler.postDelayed(onReconnectedMain, 450L);
                                 }
-                                new Thread(() -> {
-                                    try {
-                                        final int newPort = WireGuardManager.startAndBind(ctx, moduleApkPath, telegramClassLoader);
-                                        ModuleHygieneManager.cleanCachesImmediateForTransition(ctx, "tunnel_mode_switch");
-                                        if ("org.telegram.wgplus.module".equals(ctx.getPackageName())) {
-                                            KeepaliveStatusProvider.requestRemoteHygieneLocal(ctx, "tunnel_mode_switch");
-                                        }
-                                        mainHandler.post(() -> {
-                                            state.connecting = false;
-                                            state.switchingTargetName = "";
-                                            if (latestStatsRefreshRef[0] != null) {
-                                                latestStatsRefreshRef[0].run();
-                                            }
-                                            Toast.makeText(
-                                                    ctx,
-                                                    WgStrings.toastSwitchedProfile(isAr, state.draft.name != null ? state.draft.name : "", newPort),
-                                                    Toast.LENGTH_SHORT
-                                            ).show();
-                                            if (onReconnectedMain != null) {
-                                                onReconnectedMain.run();
-                                            }
-                                        });
-                                    } catch (final Throwable err) {
-                                        mainHandler.post(() -> {
-                                            state.connecting = false;
-                                            state.switchingTargetName = "";
-                                            state.verifyState = VerifyUiState.ERROR;
-                                            state.lastVerifyError = err;
-                                            if (latestStatsRefreshRef[0] != null) {
-                                                latestStatsRefreshRef[0].run();
-                                            }
-                                            if (onReconnectedMain != null) {
-                                                onReconnectedMain.run();
-                                            }
-                                        });
-                                    }
-                                }, "wg-plus-chip-apply").start();
                             }
                         }
                     }
             );
-            Button cleanCacheDlgBtn = createSecondaryButton(ctx, WgStrings.cleanCacheBtn(isAr, false), theme);
+            final boolean inModuleForClean = "org.telegram.wgplus.module".equals(ctx.getPackageName());
+            Button cleanCacheDlgBtn = createSecondaryButton(
+                    ctx,
+                    inModuleForClean ? WgStrings.cleanAllClientsCacheBtn(isAr, false) : WgStrings.cleanHostCacheBtn(isAr, false),
+                    theme
+            );
             cleanCacheDlgBtn.setContentDescription("wgplus_dlg_btn_clean_cache");
             cleanCacheDlgBtn.setOnClickListener(v -> {
                 cleanCacheDlgBtn.setEnabled(false);
-                cleanCacheDlgBtn.setText(WgStrings.cleanCacheBtn(isAr, true));
+                cleanCacheDlgBtn.setText(
+                        inModuleForClean ? WgStrings.cleanAllClientsCacheBtn(isAr, true) : WgStrings.cleanHostCacheBtn(isAr, true)
+                );
                 new Thread(() -> {
-                    ModuleHygieneManager.HygieneReport report = ModuleHygieneManager.cleanCachesSafely(ctx, true);
-                    mainHandler.post(() -> {
-                        Toast.makeText(
-                                ctx,
-                                WgStrings.toastCacheCleaned(isAr, report.freedBytes, report.filesDeleted),
-                                Toast.LENGTH_SHORT
-                        ).show();
-                        rebuildUi.run();
-                    });
+                    if (inModuleForClean) {
+                        ModuleHygieneManager.EcosystemHygieneReport rep =
+                                ModuleHygieneManager.cleanCompanionAndAllLinkedClientsSafely(ctx);
+                        mainHandler.post(() -> {
+                            Toast.makeText(
+                                    ctx,
+                                    WgStrings.toastEcosystemCacheCleaned(isAr, rep.freedBytes, rep.filesDeleted, rep.clientsTargeted),
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                            rebuildUi.run();
+                        });
+                    } else {
+                        ModuleHygieneManager.HygieneReport report = ModuleHygieneManager.cleanHostAppOnlySafely(ctx);
+                        mainHandler.post(() -> {
+                            Toast.makeText(
+                                    ctx,
+                                    WgStrings.toastCacheCleaned(isAr, report.freedBytes, report.filesDeleted),
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                            rebuildUi.run();
+                        });
+                    }
                 }, "wg-plus-dlg-hygiene").start();
             });
             LinearLayout.LayoutParams ccDlgLp = new LinearLayout.LayoutParams(
@@ -716,8 +852,10 @@ public final class WireGuardDialog {
 
         // 2C. Saved Profiles, Multi-Server Ping, QR Image Import & Backup Card
         final List<WireGuardManager.TunnelConfig> allProfiles = WireGuardManager.loadProfiles(ctx);
-        final boolean isRunningAtRender = WireGuardManager.isTunnelRunning(ctx, moduleApkPath);
-        final String connectedIdAtRender = WireGuardManager.getConnectedProfileId(ctx, moduleApkPath);
+        final WgTunnelStateMachine.Snapshot renderSnap = WgTunnelStateMachine.getSnapshot();
+        syncDialogSessionFromSnapshot(state, renderSnap);
+        final boolean isRunningAtRender = renderSnap.phase == WgTunnelStateMachine.Phase.CONNECTED && renderSnap.activePort > 0;
+        final String connectedIdAtRender = renderSnap.connectedProfileId;
 
         LinearLayout profilesCard = new LinearLayout(ctx);
         profilesCard.setOrientation(LinearLayout.VERTICAL);
@@ -896,7 +1034,7 @@ public final class WireGuardDialog {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         ));
-        String dlgVer = "1.9.0";
+        String dlgVer = WgStrings.VERSION_LABEL;
         try {
             dlgVer = ctx.getPackageManager().getPackageInfo("org.telegram.wgplus.module", 0).versionName;
         } catch (Throwable ignored) {
@@ -915,25 +1053,40 @@ public final class WireGuardDialog {
         ));
         root.addView(footer);
 
-        // Live status + UAPI telemetry renderer
+        // Live status + UAPI telemetry renderer (purely renders WgTunnelStateMachine.Snapshot; zero Main-Looper IPC)
         final Runnable refreshStatusVisuals = () -> {
-            boolean active = WireGuardManager.isTunnelRunning(ctx, moduleApkPath);
-            boolean sharedObserved = active && WireGuardManager.isSharedTunnelObserved(ctx, moduleApkPath);
-            boolean guarded = !active && WireGuardManager.isKillSwitchGuardActiveNow(ctx, moduleApkPath);
-            int port = active ? WireGuardManager.getActivePort(ctx, moduleApkPath) : 0;
-            WireGuardManager.TunnelConfig connectedCfg = active
-                    ? WireGuardManager.getConnectedProfile(ctx, moduleApkPath)
-                    : null;
-            String connectedName = (connectedCfg != null && connectedCfg.name != null)
-                    ? connectedCfg.name
+            WgTunnelStateMachine.Snapshot snap = WgTunnelStateMachine.getSnapshot();
+            syncDialogSessionFromSnapshot(state, snap);
+            boolean active = snap.phase == WgTunnelStateMachine.Phase.CONNECTED && snap.activePort > 0;
+            boolean sharedObserved = active && snap.sharedObserved;
+            boolean guarded = snap.phase == WgTunnelStateMachine.Phase.KILL_SWITCH_GUARDED
+                    || (!active && snap.killSwitchGuarded);
+            int port = active ? snap.activePort : 0;
+            String connectedName = !snap.connectedProfileName.isEmpty()
+                    ? snap.connectedProfileName
                     : state.draft.name;
             boolean viewingDifferentFromConnected = active
-                    && connectedCfg != null
-                    && !connectedCfg.id.equals(state.draft.id);
+                    && !snap.connectedProfileId.isEmpty()
+                    && !snap.connectedProfileId.equals(state.draft.id);
 
             boolean showDisconnect = false;
+            boolean disconnectEnabled = false;
+            String disconnectText = WgStrings.disconnectBtn(isAr);
 
-            if (state.generatingWarp) {
+            if (snap.phase == WgTunnelStateMachine.Phase.CANCELLING) {
+                statusDot.setBackground(WgTheme.statusDot(ctx, theme.pendingDot));
+                statusHeadline.setText(WgStrings.statusCancelling(isAr));
+                statusHeadline.setTextColor(theme.pendingText);
+                statusSubline.setText(WgStrings.verifyLoadingBody(isAr));
+                recoveryBox.setVisibility(View.GONE);
+                connectBtn.setEnabled(false);
+                connectBtn.setText(WgStrings.connectingBtn(isAr));
+                quickWarpBtn.setEnabled(false);
+                quickWarpBtn.setText(WgStrings.quickWarpBtn(isAr, false));
+                showDisconnect = true;
+                disconnectEnabled = false;
+                disconnectText = WgStrings.cancellingBtn(isAr);
+            } else if (snap.phase == WgTunnelStateMachine.Phase.PROVISIONING) {
                 statusDot.setBackground(WgTheme.statusDot(ctx, theme.pendingDot));
                 statusHeadline.setText(WgStrings.statusGeneratingWarp(isAr));
                 statusHeadline.setTextColor(theme.pendingText);
@@ -942,10 +1095,14 @@ public final class WireGuardDialog {
                 connectBtn.setEnabled(false);
                 quickWarpBtn.setEnabled(false);
                 quickWarpBtn.setText(WgStrings.quickWarpBtn(isAr, true));
-            } else if (state.connecting) {
+                showDisconnect = true;
+                disconnectEnabled = true;
+                disconnectText = WgStrings.cancelConnectBtn(isAr);
+            } else if (snap.phase == WgTunnelStateMachine.Phase.CONNECTING
+                    || snap.phase == WgTunnelStateMachine.Phase.SWITCHING) {
                 statusDot.setBackground(WgTheme.statusDot(ctx, theme.pendingDot));
-                statusHeadline.setText(!state.switchingTargetName.isEmpty()
-                        ? WgStrings.statusSwitchingTo(isAr, state.switchingTargetName)
+                statusHeadline.setText(!snap.targetProfileName.isEmpty() && snap.phase == WgTunnelStateMachine.Phase.SWITCHING
+                        ? WgStrings.statusSwitchingTo(isAr, snap.targetProfileName)
                         : WgStrings.statusConnecting(isAr));
                 statusHeadline.setTextColor(theme.pendingText);
                 statusSubline.setText(WgStrings.verifyLoadingBody(isAr));
@@ -954,41 +1111,27 @@ public final class WireGuardDialog {
                 connectBtn.setText(WgStrings.connectingBtn(isAr));
                 quickWarpBtn.setEnabled(false);
                 quickWarpBtn.setText(WgStrings.quickWarpBtn(isAr, false));
+                showDisconnect = true;
+                disconnectEnabled = true;
+                disconnectText = WgStrings.cancelConnectBtn(isAr);
             } else if (active && port > 0) {
                 showDisconnect = true;
-                WireGuardManager.TunnelStats stats = sharedObserved
-                        ? new WireGuardManager.TunnelStats()
-                        : WireGuardManager.getLiveStats(ctx, moduleApkPath);
-                long hsSec = sharedObserved
-                        ? WireGuardManager.getSharedTunnelLastHandshakeSec(ctx)
-                        : stats.lastHandshakeSec;
-                stats.lastHandshakeSec = hsSec;
-                long nowEpoch = System.currentTimeMillis() / 1000L;
-                boolean recentHs = hsSec > 0L
-                        && Math.max(0L, nowEpoch - hsSec) < WireGuardManager.HANDSHAKE_HEALTHY_WINDOW_SEC;
-                final Runnable safeUiRefresh = () -> {
-                    if (dialog.isShowing() && latestStatsRefreshRef[0] != null) {
-                        latestStatsRefreshRef[0].run();
-                    }
-                };
+                disconnectEnabled = true;
+                disconnectText = WgStrings.disconnectBtn(isAr);
+                long hsSec = snap.handshakeSec;
+                boolean recentHs = snap.handshakeHealthy;
                 if (recentHs) {
-                    state.observedActiveNoHsAtMs = 0L;
                     statusDot.setBackground(WgTheme.statusDot(ctx, theme.activeDot));
                     statusHeadline.setText(WgStrings.statusActiveWithProfile(isAr, connectedName, port));
                     statusHeadline.setTextColor(theme.activeText);
                     statusSubline.setText(sharedObserved
                             ? WgStrings.sharedTunnelActiveSubline(isAr, port)
-                            : WgStrings.liveStatsLine(isAr, stats.rxBytes, stats.txBytes, stats.lastHandshakeSec));
+                            : WgStrings.liveStatsLine(isAr, snap.rxBytes, snap.txBytes, hsSec));
                     recoveryBox.setVisibility(View.GONE);
-                    if (Math.max(0L, nowEpoch - hsSec) >= WireGuardManager.PROACTIVE_HANDSHAKE_NUDGE_AGE_SEC) {
-                        WireGuardManager.nudgeTunnelHandshakeAsync(ctx, moduleApkPath, safeUiRefresh);
-                    }
                 } else {
-                    if (state.observedActiveNoHsAtMs <= 0L) {
-                        state.observedActiveNoHsAtMs = SystemClock.elapsedRealtime();
-                    }
-                    WireGuardManager.nudgeTunnelHandshakeAsync(ctx, moduleApkPath, safeUiRefresh);
-                    long elapsedMs = Math.max(0L, SystemClock.elapsedRealtime() - state.observedActiveNoHsAtMs);
+                    long elapsedMs = snap.observedActiveNoHsAtMs > 0L
+                            ? Math.max(0L, SystemClock.elapsedRealtime() - snap.observedActiveNoHsAtMs)
+                            : 0L;
                     boolean stalled = elapsedMs >= 10_000L;
 
                     statusDot.setBackground(WgTheme.statusDot(ctx, theme.pendingDot));
@@ -1000,7 +1143,7 @@ public final class WireGuardDialog {
                             ? WgStrings.statusStalledHint(isAr)
                             : (sharedObserved
                             ? WgStrings.sharedTunnelActiveSubline(isAr, port)
-                            : WgStrings.liveStatsLine(isAr, stats.rxBytes, stats.txBytes, stats.lastHandshakeSec)));
+                            : WgStrings.liveStatsLine(isAr, snap.rxBytes, snap.txBytes, hsSec)));
                     recoveryBox.setVisibility(stalled ? View.VISIBLE : View.GONE);
                 }
                 connectBtn.setEnabled(true);
@@ -1010,7 +1153,6 @@ public final class WireGuardDialog {
                 quickWarpBtn.setEnabled(true);
                 quickWarpBtn.setText(WgStrings.quickWarpBtn(isAr, false));
             } else if (guarded) {
-                state.observedActiveNoHsAtMs = 0L;
                 statusDot.setBackground(WgTheme.statusDot(ctx, theme.pendingDot));
                 statusHeadline.setText(WgStrings.statusKillSwitchGuarded(isAr, state.draft.name));
                 statusHeadline.setTextColor(theme.pendingText);
@@ -1021,7 +1163,6 @@ public final class WireGuardDialog {
                 quickWarpBtn.setEnabled(true);
                 quickWarpBtn.setText(WgStrings.quickWarpBtn(isAr, false));
             } else {
-                state.observedActiveNoHsAtMs = 0L;
                 statusDot.setBackground(WgTheme.statusDot(ctx, theme.stoppedDot));
                 statusHeadline.setText(WgStrings.statusStoppedWithProfile(isAr, state.draft.name));
                 statusHeadline.setTextColor(theme.stoppedText);
@@ -1035,11 +1176,14 @@ public final class WireGuardDialog {
 
             if (showDisconnect) {
                 disconnectBtn.setVisibility(View.VISIBLE);
-                disconnectBtn.setEnabled(true);
+                disconnectBtn.setEnabled(disconnectEnabled);
+                disconnectBtn.setText(disconnectText);
                 setMarginEndCompat(connLp, WgTheme.dp(ctx, 8), isAr);
             } else {
                 disconnectBtn.setVisibility(View.GONE);
                 disconnectBtn.setEnabled(false);
+                disconnectText = WgStrings.disconnectBtn(isAr);
+                disconnectBtn.setText(disconnectText);
                 setMarginEndCompat(connLp, 0, isAr);
             }
             connectBtn.setLayoutParams(connLp);
@@ -1049,70 +1193,14 @@ public final class WireGuardDialog {
         };
 
         final Runnable triggerVerification = () -> {
-            state.verifyState = VerifyUiState.LOADING;
-            state.verifyResult = null;
-            state.lastVerifyError = null;
-            refreshStatusVisuals.run();
+            WgTunnelStateMachine.triggerVerificationAsync(ctx, moduleApkPath);
             scrollView.post(() -> scrollView.smoothScrollTo(0, 0));
-
-            new Thread(() -> {
-                try {
-                    final WireGuardManager.TunnelVerifyResult vr = WireGuardManager.verifyTunnel(ctx, moduleApkPath);
-                    mainHandler.post(() -> {
-                        state.verifyState = VerifyUiState.SUCCESS;
-                        state.verifyResult = vr;
-                        state.lastVerifyError = null;
-                        refreshStatusVisuals.run();
-                    });
-                } catch (final Throwable err) {
-                    mainHandler.post(() -> {
-                        state.verifyState = VerifyUiState.ERROR;
-                        state.verifyResult = null;
-                        state.lastVerifyError = err;
-                        refreshStatusVisuals.run();
-                    });
-                }
-            }, "wg-plus-verify").start();
         };
 
         final Runnable connectOrSwitchSelectedProfile = () -> {
-            final boolean wasRunningBefore = WireGuardManager.isTunnelRunning(ctx, moduleApkPath);
-            final String targetName = state.draft.name != null ? state.draft.name : "";
-
-            state.connecting = true;
-            state.switchingTargetName = wasRunningBefore ? targetName : "";
-            refreshStatusVisuals.run();
+            final boolean wasRunningBefore = WgTunnelStateMachine.getSnapshot().phase == WgTunnelStateMachine.Phase.CONNECTED;
             scrollView.post(() -> scrollView.smoothScrollTo(0, 0));
-
-            new Thread(() -> {
-                try {
-                    final int port = WireGuardManager.startAndBind(ctx, moduleApkPath, telegramClassLoader);
-                    mainHandler.post(() -> {
-                        state.connecting = false;
-                        state.switchingTargetName = "";
-                        state.configExpanded = false;
-                        Toast.makeText(
-                                ctx,
-                                wasRunningBefore
-                                        ? WgStrings.toastSwitchedProfile(isAr, targetName, port)
-                                        : WgStrings.toastConnected(isAr, port),
-                                Toast.LENGTH_SHORT
-                        ).show();
-                        rebuildUi.run();
-                        triggerVerification.run();
-                        WireGuardManager.maybeInviteToOfficialChannel(ctx, isAr, dialog::dismiss);
-                    });
-                } catch (final Throwable err) {
-                    mainHandler.post(() -> {
-                        state.connecting = false;
-                        state.switchingTargetName = "";
-                        state.verifyState = VerifyUiState.ERROR;
-                        state.lastVerifyError = err;
-                        state.configExpanded = true;
-                        rebuildUi.run();
-                    });
-                }
-            }, "wg-plus-connect").start();
+            WgTunnelStateMachine.startConnect(ctx, moduleApkPath, telegramClassLoader, state.draft, wasRunningBefore, false);
         };
         reconnectLiveRef[0] = connectOrSwitchSelectedProfile;
 
@@ -1247,7 +1335,7 @@ public final class WireGuardDialog {
             infoArea.addView(pSubView, pSubLp);
 
             infoArea.setOnClickListener(v -> {
-                if (state.connecting) {
+                if (WgTunnelStateMachine.isBusy()) {
                     return;
                 }
                 saveDraftIfDirty.run();
@@ -1264,8 +1352,9 @@ public final class WireGuardDialog {
                     return;
                 }
 
-                boolean currentlyRunning = WireGuardManager.isTunnelRunning(ctx, moduleApkPath);
-                String liveConnId = WireGuardManager.getConnectedProfileId(ctx, moduleApkPath);
+                WgTunnelStateMachine.Snapshot curSnap = WgTunnelStateMachine.getSnapshot();
+                boolean currentlyRunning = curSnap.phase == WgTunnelStateMachine.Phase.CONNECTED && curSnap.activePort > 0;
+                String liveConnId = curSnap.connectedProfileId;
 
                 if (currentlyRunning && !item.id.equals(liveConnId)) {
                     connectOrSwitchSelectedProfile.run();
@@ -1273,9 +1362,7 @@ public final class WireGuardDialog {
                     connectOrSwitchSelectedProfile.run();
                 } else {
                     state.configExpanded = false;
-                    state.verifyState = VerifyUiState.IDLE;
-                    state.verifyResult = null;
-                    state.lastVerifyError = null;
+                    WgTunnelStateMachine.resetVerifyState();
                     Toast.makeText(ctx, WgStrings.toastSelectedProfile(isAr, displayLabel), Toast.LENGTH_SHORT).show();
                     rebuildUi.run();
                 }
@@ -1287,9 +1374,11 @@ public final class WireGuardDialog {
 
             Button editRowBtn = createChipButton(ctx, WgStrings.editInlineBtn(isAr), theme, false);
             Button delRowBtn = createDangerChipButton(ctx, WgStrings.deleteInlineBtn(isAr), theme);
+            editRowBtn.setEnabled(!renderSnap.isBusy());
+            delRowBtn.setEnabled(!renderSnap.isBusy());
 
             editRowBtn.setOnClickListener(v -> {
-                if (state.connecting) {
+                if (WgTunnelStateMachine.isBusy()) {
                     return;
                 }
                 saveDraftIfDirty.run();
@@ -1302,7 +1391,7 @@ public final class WireGuardDialog {
             });
 
             delRowBtn.setOnClickListener(v -> {
-                if (state.connecting) {
+                if (WgTunnelStateMachine.isBusy()) {
                     return;
                 }
                 showDeleteConfirmDialog(
@@ -1311,28 +1400,25 @@ public final class WireGuardDialog {
                         isAr,
                         theme,
                         () -> {
+                            if (WgTunnelStateMachine.isBusy()) {
+                                return;
+                            }
                             if (!item.id.equals(state.draft.id)) {
                                 captureDraftInputs.run();
                                 WireGuardManager.saveConfig(ctx, state.draft);
                             }
-                            boolean deletingLiveConnected = WireGuardManager.isTunnelRunning(ctx, moduleApkPath)
-                                    && item.id.equals(WireGuardManager.getConnectedProfileId(ctx, moduleApkPath));
+                            WgTunnelStateMachine.Snapshot delSnap = WgTunnelStateMachine.getSnapshot();
+                            boolean deletingLiveConnected = delSnap.phase == WgTunnelStateMachine.Phase.CONNECTED
+                                    && item.id.equals(delSnap.connectedProfileId);
                             state.draft = WireGuardManager.deleteProfile(ctx, item.id);
+                            state.draftDirty = false;
                             state.configExpanded = !state.draft.hasPeerConfigured();
                             state.advancedExpanded = state.draft.hasAwgConfigured();
-                            state.verifyState = VerifyUiState.IDLE;
-                            state.verifyResult = null;
-                            state.lastVerifyError = null;
+                            WgTunnelStateMachine.resetVerifyState();
 
                             if (deletingLiveConnected) {
-                                new Thread(() -> {
-                                    WireGuardManager.stopAndUnbind(ctx, moduleApkPath, telegramClassLoader);
-                                    mainHandler.post(() -> {
-                                        Toast.makeText(ctx, WgStrings.toastDeletedProfile(isAr), Toast.LENGTH_SHORT).show();
-                                        rebuildUi.run();
-                                    });
-                                }, "wg-plus-del-stop").start();
-                            } else {
+                                WgTunnelStateMachine.disconnect(ctx, moduleApkPath, telegramClassLoader);
+                            } else if (dialog.isShowing()) {
                                 Toast.makeText(ctx, WgStrings.toastDeletedProfile(isAr), Toast.LENGTH_SHORT).show();
                                 rebuildUi.run();
                             }
@@ -1420,6 +1506,9 @@ public final class WireGuardDialog {
         });
 
         pingFastestBtn.setOnClickListener(v -> {
+            if (WgTunnelStateMachine.isBusy() || state.pingingAll) {
+                return;
+            }
             saveDraftIfDirty.run();
             state.pingingAll = true;
             rebuildUi.run();
@@ -1430,6 +1519,9 @@ public final class WireGuardDialog {
                             WireGuardManager.pingAllProfilesAndSelectFastest(ctx, moduleApkPath, telegramClassLoader);
                     mainHandler.post(() -> {
                         state.pingingAll = false;
+                        if (!dialog.isShowing()) {
+                            return;
+                        }
                         state.draft = winner.winner;
                         state.draftDirty = false;
                         state.advancedExpanded = state.draft.hasAwgConfigured();
@@ -1438,14 +1530,18 @@ public final class WireGuardDialog {
                                 WgStrings.toastPingWinner(isAr, winner.winner.name, winner.bestMs),
                                 Toast.LENGTH_SHORT
                         ).show();
-                        rebuildUi.run();
                         if (winner.switchedLive) {
-                            triggerVerification.run();
+                            WgTunnelStateMachine.refreshSnapshotAsync(ctx, moduleApkPath);
+                            WgTunnelStateMachine.triggerVerificationAsync(ctx, moduleApkPath);
                         }
+                        rebuildUi.run();
                     });
                 } catch (final Throwable err) {
                     mainHandler.post(() -> {
                         state.pingingAll = false;
+                        if (!dialog.isShowing()) {
+                            return;
+                        }
                         Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
                         rebuildUi.run();
                     });
@@ -1534,6 +1630,7 @@ public final class WireGuardDialog {
                 return;
             }
             try {
+                sPendingFileOwner = dialog;
                 sPendingFileCallback = applyImportedConf;
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1541,6 +1638,7 @@ public final class WireGuardDialog {
                 hostAct.startActivityForResult(intent, REQ_IMPORT_CONF_FILE);
             } catch (Throwable err) {
                 sPendingFileCallback = null;
+                sPendingFileOwner = null;
                 Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
             }
         });
@@ -1557,6 +1655,7 @@ public final class WireGuardDialog {
                 return;
             }
             try {
+                sPendingFileOwner = dialog;
                 sPendingFileCallback = applyImportedConf;
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1564,6 +1663,7 @@ public final class WireGuardDialog {
                 hostAct.startActivityForResult(intent, REQ_IMPORT_QR_IMAGE);
             } catch (Throwable err) {
                 sPendingFileCallback = null;
+                sPendingFileOwner = null;
                 Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
             }
         });
@@ -1630,19 +1730,21 @@ public final class WireGuardDialog {
 
         routeCallsSwitch.setOnCheckedChangeListener((btn, checked) -> {
             state.draft.routeCalls = checked;
-            WireGuardManager.setRouteCallsEnabled(ctx, checked);
-            if (telegramClassLoader != null && WireGuardManager.isTunnelRunning(ctx, moduleApkPath)) {
-                int port = WireGuardManager.getActivePort(ctx, moduleApkPath);
-                if (port > 0) {
-                    WireGuardManager.postBindTelegramProxy(ctx, telegramClassLoader, true, port, checked);
+            new Thread(() -> {
+                WireGuardManager.setRouteCallsEnabled(ctx, checked);
+                if (telegramClassLoader != null && WireGuardManager.isTunnelRunning(ctx, moduleApkPath)) {
+                    int port = WireGuardManager.getActivePort(ctx, moduleApkPath);
+                    if (port > 0) {
+                        WireGuardManager.postBindTelegramProxy(ctx, telegramClassLoader, true, port, checked);
+                    }
                 }
-            }
-            refreshStatusVisuals.run();
+                mainHandler.post(refreshStatusVisuals);
+            }, "wg-plus-calls-toggle").start();
         });
 
         autoStartSwitch.setOnCheckedChangeListener((btn, checked) -> {
             state.draft.enabled = checked;
-            WireGuardManager.setEnabled(ctx, checked);
+            new Thread(() -> WireGuardManager.setEnabled(ctx, checked), "wg-plus-autostart-toggle").start();
         });
 
         killSwitchToggle.setOnCheckedChangeListener((btn, checked) ->
@@ -1653,147 +1755,56 @@ public final class WireGuardDialog {
         );
 
         autoFailoverToggle.setOnCheckedChangeListener((btn, checked) ->
-                WireGuardManager.setAutoFailoverEnabled(ctx, moduleApkPath, telegramClassLoader, checked)
+                new Thread(() -> WireGuardManager.setAutoFailoverEnabled(ctx, moduleApkPath, telegramClassLoader, checked), "wg-plus-af-toggle").start()
         );
 
         dohToggle.setOnCheckedChangeListener((btn, checked) ->
-                WireGuardManager.setDohEnabled(ctx, checked)
+                new Thread(() -> WireGuardManager.setDohEnabled(ctx, checked), "wg-plus-doh-toggle").start()
         );
 
         smartKeepaliveToggle.setOnCheckedChangeListener((btn, checked) ->
-                WireGuardManager.setSmartKeepaliveEnabled(ctx, moduleApkPath, checked)
+                new Thread(() -> WireGuardManager.setSmartKeepaliveEnabled(ctx, moduleApkPath, checked), "wg-plus-sk-toggle").start()
         );
 
         verifyBtn.setOnClickListener(v -> triggerVerification.run());
 
         final Runnable startQuickWarpReuse = () -> {
-            if (state.generatingWarp || state.connecting) {
+            if (WgTunnelStateMachine.isBusy()) {
                 return;
             }
             saveDraftIfDirty.run();
-            state.generatingWarp = true;
-            state.connecting = true;
-            refreshStatusVisuals.run();
             scrollView.post(() -> scrollView.smoothScrollTo(0, 0));
-
-            new Thread(() -> {
-                try {
-                    final WireGuardManager.QuickWarpResult res = WireGuardManager.quickConnectFreeWarp(
-                            ctx,
-                            moduleApkPath,
-                            telegramClassLoader,
-                            false
-                    );
-                    mainHandler.post(() -> {
-                        state.generatingWarp = false;
-                        state.connecting = false;
-                        state.draft = res.profile;
-                        state.draftDirty = false;
-                        state.configExpanded = false;
-                        state.advancedExpanded = state.draft.hasAwgConfigured();
-                        Toast.makeText(
-                                ctx,
-                                WgStrings.toastQuickWarpConnected(isAr, res.createdNew, res.localPort),
-                                Toast.LENGTH_SHORT
-                        ).show();
-                        rebuildUi.run();
-                        triggerVerification.run();
-                        WireGuardManager.maybeInviteToOfficialChannel(ctx, isAr, dialog::dismiss);
-                    });
-                } catch (final Throwable err) {
-                    mainHandler.post(() -> {
-                        state.generatingWarp = false;
-                        state.connecting = false;
-                        state.verifyState = VerifyUiState.ERROR;
-                        state.lastVerifyError = err;
-                        rebuildUi.run();
-                    });
-                }
-            }, "wg-plus-quick-warp").start();
+            WgTunnelStateMachine.startQuickWarp(ctx, moduleApkPath, telegramClassLoader, false);
         };
 
         final Runnable startQuickWarpFresh = () -> {
-            if (state.generatingWarp || state.connecting) {
+            if (WgTunnelStateMachine.isBusy()) {
                 return;
             }
             captureDraftInputs.run();
             WireGuardManager.saveConfig(ctx, state.draft);
-            state.generatingWarp = true;
-            state.connecting = true;
-            refreshStatusVisuals.run();
+            state.draftDirty = false;
             scrollView.post(() -> scrollView.smoothScrollTo(0, 0));
-
-            new Thread(() -> {
-                try {
-                    final WireGuardManager.QuickWarpResult res = WireGuardManager.quickConnectFreeWarp(
-                            ctx,
-                            moduleApkPath,
-                            telegramClassLoader,
-                            true
-                    );
-                    mainHandler.post(() -> {
-                        state.generatingWarp = false;
-                        state.connecting = false;
-                        state.draft = res.profile;
-                        state.configExpanded = false;
-                        state.advancedExpanded = state.draft.hasAwgConfigured();
-                        Toast.makeText(
-                                ctx,
-                                WgStrings.toastQuickWarpConnected(isAr, res.createdNew, res.localPort),
-                                Toast.LENGTH_SHORT
-                        ).show();
-                        rebuildUi.run();
-                        triggerVerification.run();
-                        WireGuardManager.maybeInviteToOfficialChannel(ctx, isAr, dialog::dismiss);
-                    });
-                } catch (final Throwable err) {
-                    mainHandler.post(() -> {
-                        state.generatingWarp = false;
-                        state.connecting = false;
-                        state.verifyState = VerifyUiState.ERROR;
-                        state.lastVerifyError = err;
-                        rebuildUi.run();
-                    });
-                }
-            }, "wg-plus-new-warp").start();
+            WgTunnelStateMachine.startQuickWarp(ctx, moduleApkPath, telegramClassLoader, true);
         };
 
         quickWarpBtn.setOnClickListener(v -> startQuickWarpReuse.run());
         recoveryWarpBtn.setOnClickListener(v -> startQuickWarpReuse.run());
         recoveryAwgBtn.setOnClickListener(v -> {
-            if (state.generatingWarp || state.connecting) {
+            if (WgTunnelStateMachine.isBusy()) {
                 return;
             }
             captureDraftInputs.run();
             WireGuardManager.saveConfig(ctx, state.draft);
-            state.connecting = true;
-            state.observedActiveNoHsAtMs = 0L;
-            refreshStatusVisuals.run();
-            new Thread(() -> {
-                try {
-                    final int port = WireGuardManager.applyAwg15AndReconnect(ctx, moduleApkPath, telegramClassLoader);
-                    mainHandler.post(() -> {
-                        state.connecting = false;
-                        state.draft = WireGuardManager.loadConfig(ctx);
-                        state.advancedExpanded = true;
-                        Toast.makeText(ctx, WgStrings.toastAwgRecovered(isAr, port), Toast.LENGTH_SHORT).show();
-                        rebuildUi.run();
-                        triggerVerification.run();
-                        WireGuardManager.maybeInviteToOfficialChannel(ctx, isAr, dialog::dismiss);
-                    });
-                } catch (final Throwable err) {
-                    mainHandler.post(() -> {
-                        state.connecting = false;
-                        state.verifyState = VerifyUiState.ERROR;
-                        state.lastVerifyError = err;
-                        rebuildUi.run();
-                    });
-                }
-            }, "wg-plus-dlg-recover-awg").start();
+            state.draftDirty = false;
+            WgTunnelStateMachine.startRecoverAwg(ctx, moduleApkPath, telegramClassLoader);
         });
         newWarpBtn.setOnClickListener(v -> startQuickWarpFresh.run());
 
         connectBtn.setOnClickListener(v -> {
+            if (WgTunnelStateMachine.isBusy()) {
+                return;
+            }
             saveDraftIfDirty.run();
             WireGuardManager.selectProfile(ctx, state.draft.id);
             connectOrSwitchSelectedProfile.run();
@@ -1801,16 +1812,12 @@ public final class WireGuardDialog {
 
         disconnectBtn.setOnClickListener(v -> {
             disconnectBtn.setEnabled(false);
-            new Thread(() -> {
-                WireGuardManager.stopAndUnbind(ctx, moduleApkPath, telegramClassLoader);
-                mainHandler.post(() -> {
-                    state.verifyState = VerifyUiState.IDLE;
-                    state.verifyResult = null;
-                    state.lastVerifyError = null;
-                    rebuildUi.run();
-                    Toast.makeText(ctx, WgStrings.toastDisconnected(isAr), Toast.LENGTH_SHORT).show();
-                });
-            }, "wg-plus-disconnect").start();
+            WgTunnelStateMachine.Snapshot cur = WgTunnelStateMachine.getSnapshot();
+            if (cur.isCancellableOp()) {
+                WgTunnelStateMachine.cancelOperation(ctx, moduleApkPath, telegramClassLoader);
+            } else {
+                WgTunnelStateMachine.disconnect(ctx, moduleApkPath, telegramClassLoader);
+            }
         });
 
         return root;

@@ -117,6 +117,8 @@ public class KeepaliveStatusProvider extends ContentProvider {
     public static final String RESULT_EXT_SPEED_CONFLICT = "extSpeedConflict";
     public static final String RESULT_EXT_SPEED_SOURCE = "extSpeedSource";
     public static final String RESULT_EXT_SPEED_PKG = "extSpeedPkg";
+    public static final String RESULT_IPC_DENIED = "ipc_denied";
+    public static final String RESULT_IPC_DENY_REASON = "ipc_deny_reason";
 
     private static final String TELESPEED_PKG = "io.github.tehcneko.telespeed";
     private static final long EXT_SPEED_CACHE_TTL_MS = 60_000L;
@@ -159,16 +161,20 @@ public class KeepaliveStatusProvider extends ContentProvider {
         t.setDaemon(true);
         return t;
     });
-    private static final long VISIBILITY_GRANT_INTERVAL_MS = 15_000L;
+    private static final long VISIBILITY_GRANT_INTERVAL_MS = 900_000L;
     private static volatile long sLastVisibilityGrantMs = 0L;
     private static volatile String sLastGrantedPkgCsv = "";
 
     public static void grantVisibilityToInstalledTargets(Context ctx) {
+        grantVisibilityToInstalledTargets(ctx, false);
+    }
+
+    public static void grantVisibilityToInstalledTargets(Context ctx, boolean force) {
         if (ctx == null) {
             return;
         }
         long now = System.currentTimeMillis();
-        if (now - sLastVisibilityGrantMs < VISIBILITY_GRANT_INTERVAL_MS && !sLastGrantedPkgCsv.isEmpty()) {
+        if (!force && now - sLastVisibilityGrantMs < VISIBILITY_GRANT_INTERVAL_MS && !sLastGrantedPkgCsv.isEmpty()) {
             return;
         }
         sLastVisibilityGrantMs = now;
@@ -178,27 +184,46 @@ public class KeepaliveStatusProvider extends ContentProvider {
                 return;
             }
             Uri providerUri = Uri.parse("content://" + AUTHORITY);
+            PackageManager pm = null;
+            try {
+                pm = ctx.getPackageManager();
+            } catch (Throwable ignored) {
+            }
             String myPkg = ctx.getPackageName();
             StringBuilder csv = new StringBuilder();
             for (String pkg : targets) {
                 if (pkg == null || pkg.isEmpty() || pkg.equals(myPkg)) {
                     continue;
                 }
+                long installTs = 0L;
+                long updateTs = 0L;
+                if (pm != null) {
+                    try {
+                        PackageInfo pi = pm.getPackageInfo(pkg, 0);
+                        if (pi != null) {
+                            installTs = pi.firstInstallTime;
+                            updateTs = pi.lastUpdateTime;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
                 if (csv.length() > 0) {
                     csv.append(',');
                 }
-                csv.append(pkg);
+                csv.append(pkg).append('@').append(installTs).append('@').append(updateTs);
                 try {
                     ctx.grantUriPermission(
                             pkg,
                             providerUri,
                             Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     );
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
+                    WgDiagnosticsLog.record("IPC", "GRANT_URI_WARN",
+                            "pkg=" + pkg + " err=" + t.getClass().getSimpleName());
                 }
             }
             String joined = csv.toString();
-            if (!joined.equals(sLastGrantedPkgCsv)) {
+            if (force || !joined.equals(sLastGrantedPkgCsv)) {
                 sLastGrantedPkgCsv = joined;
                 WireGuardManager.publishWorldReadableSyncBundle(ctx);
             }
@@ -259,6 +284,20 @@ public class KeepaliveStatusProvider extends ContentProvider {
                 if (!tgState.isEmpty()) inst.put("tgState", tgState);
                 String lastEv = extras.getString("last_event", "");
                 if (!lastEv.isEmpty()) inst.put("lastEvent", lastEv);
+                if (extras.containsKey("state_rev")) inst.put("stateRev", extras.getLong("state_rev", 0L));
+                String syncHash = extras.getString("sync_hash", "");
+                if (!syncHash.isEmpty()) inst.put("syncHash", syncHash);
+                String syncSrc = extras.getString("sync_src", "");
+                if (!syncSrc.isEmpty()) inst.put("syncSrc", syncSrc);
+                if (extras.containsKey("profile_count")) inst.put("profileCount", extras.getInt("profile_count", 0));
+                String actProf = extras.getString("active_profile", "");
+                if (!actProf.isEmpty()) inst.put("activeProfile", actProf);
+                if (extras.containsKey("speed_boost")) inst.put("speedBoost", extras.getBoolean("speed_boost", true));
+                if (extras.containsKey("wg_enabled")) inst.put("wgEnabled", extras.getBoolean("wg_enabled", false));
+                if (extras.containsKey("wants_awake")) inst.put("wantsAwake", extras.getBoolean("wants_awake", false));
+                if (extras.containsKey("binding_ok")) inst.put("bindingOk", extras.getBoolean("binding_ok", false));
+                String passTag = extras.getString("pass_tag", "");
+                if (!passTag.isEmpty()) inst.put("passTag", passTag);
             }
         } catch (Throwable ignored) {
         }
@@ -268,6 +307,62 @@ public class KeepaliveStatusProvider extends ContentProvider {
                 .putString(KEY_HOOK_PACKAGES_JSON, map.toString())
                 .putString(KEY_INSTANCE_PREFIX + safe, inst.toString())
                 .apply();
+        if (extras != null && (extras.containsKey("wants_awake") || extras.containsKey("wg_enabled") || extras.containsKey("running"))) {
+            boolean activeWanted = extras.containsKey("wants_awake")
+                    ? extras.getBoolean("wants_awake", false)
+                    : (extras.getBoolean("wg_enabled", false) || extras.getBoolean("running", false));
+            ContinuityBridgeManager.syncActiveTargetStateFromHeartbeat(ctx, safe, activeWanted);
+        }
+    }
+
+    public static java.util.Map<String, Boolean> getHookedPackageAwakeStates(Context ctx) {
+        java.util.LinkedHashMap<String, Boolean> out = new java.util.LinkedHashMap<>();
+        if (ctx == null) {
+            return out;
+        }
+        try {
+            long now = System.currentTimeMillis();
+            PackageManager pm = null;
+            try {
+                pm = ctx.getPackageManager();
+            } catch (Throwable ignored) {
+            }
+            SharedPreferences p = hookPrefs(ctx);
+            Map<String, ?> all = p.getAll();
+            if (all != null) {
+                for (Map.Entry<String, ?> e : all.entrySet()) {
+                    if (e.getKey() == null || !e.getKey().startsWith(KEY_INSTANCE_PREFIX) || !(e.getValue() instanceof String)) {
+                        continue;
+                    }
+                    try {
+                        JSONObject o = new JSONObject((String) e.getValue());
+                        String pkg = sanitizePackageName(o.optString("pkg", e.getKey().substring(KEY_INSTANCE_PREFIX.length())));
+                        if (pkg.isEmpty() || pkg.equals(ctx.getPackageName())) {
+                            continue;
+                        }
+                        long ts = o.optLong("ts", 0L);
+                        if (ts <= 0L || (now - ts) > STALE_INSTANCE_MAX_AGE_MS) {
+                            continue;
+                        }
+                        if (pm != null && !isPackageInstalled(pm, pkg)) {
+                            continue;
+                        }
+                        boolean wants;
+                        if (o.has("wantsAwake")) {
+                            wants = o.optBoolean("wantsAwake", false);
+                        } else if (o.has("wgEnabled") || o.has("running")) {
+                            wants = o.optBoolean("wgEnabled", false) || o.optBoolean("running", false);
+                        } else {
+                            wants = true;
+                        }
+                        out.put(pkg, wants);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     public static void requestRemoteHygieneLocal(Context ctx) {
@@ -314,9 +409,10 @@ public class KeepaliveStatusProvider extends ContentProvider {
                 }
                 sUpgradeHygieneChecked.set(true);
                 invalidateExternalSpeedConflictCache();
+                ContinuityBridgeManager.resetRevocationCache(appCtx);
                 try {
                     appCtx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE)
-                            .edit().clear().commit();
+                            .edit().clear().apply();
                 } catch (Throwable ignored) {
                 }
                 ModuleHygieneManager.cleanCachesImmediateForTransition(appCtx, "module_update");
@@ -325,7 +421,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
                 ContinuityBridgeManager.onDeviceBootOrPackageUpdated(appCtx);
 
                 // Briefly wait for fresh wgplus_daemon registration if root/ADB is active, then purge
-                // target app temp caches & restart backgrounded hooked clients cleanly without su toasts.
+                // target app temp caches & restart only active hooked clients cleanly without su toasts.
                 for (int i = 0; i < 8 && !PrivilegeBridge.isStandaloneDaemonAlive(appCtx); i++) {
                     try {
                         Thread.sleep(150L);
@@ -333,8 +429,10 @@ public class KeepaliveStatusProvider extends ContentProvider {
                         break;
                     }
                 }
+                ContinuityBridgeManager.reconcileScopedContinuityTargetsAsync(appCtx, true);
                 if (PrivilegeBridge.isStandaloneDaemonAlive(appCtx) || BuiltinAdbKeyManager.isPaired(appCtx)) {
                     List<String> targets = ContinuityBridgeManager.getInstalledTargetPackages(appCtx);
+                    java.util.Set<String> activeHooked = ContinuityBridgeManager.getWantedPackages(appCtx);
                     StringBuilder cmd = new StringBuilder();
                     String ownPkg = appCtx.getPackageName();
                     for (String pkg : targets) {
@@ -346,15 +444,17 @@ public class KeepaliveStatusProvider extends ContentProvider {
                                 .append("! -path '*lspatch*' ! -path '*lsposed*' ! -path '*xposed*' ")
                                 .append("! -path '*televip*' ! -path '*webview*' ! -path '*chromium*' ")
                                 .append("! -name '*.dex' ! -name '*.oat' ! -name '*.so' -delete 2>/dev/null || true; ")
-                                .append("fi; ")
-                                .append("pids=$(pidof '").append(pkg).append("' 2>/dev/null); ")
-                                .append("if [ -n \"$pids\" ]; then ")
-                                .append("fg=0; for p in $pids; do ")
-                                .append("adj=$(cat /proc/$p/oom_score_adj 2>/dev/null || echo 999); ")
-                                .append("if [ \"$adj\" -le 100 ] 2>/dev/null; then fg=1; break; fi; ")
-                                .append("done; ")
-                                .append("if [ \"$fg\" -eq 0 ]; then am force-stop '").append(pkg).append("' 2>/dev/null || true; fi; ")
                                 .append("fi; ");
+                        if (activeHooked.contains(pkg)) {
+                            cmd.append("pids=$(pidof '").append(pkg).append("' 2>/dev/null); ")
+                                    .append("if [ -n \"$pids\" ]; then ")
+                                    .append("fg=0; for p in $pids; do ")
+                                    .append("adj=$(cat /proc/$p/oom_score_adj 2>/dev/null || echo 999); ")
+                                    .append("if [ \"$adj\" -le 100 ] 2>/dev/null; then fg=1; break; fi; ")
+                                    .append("done; ")
+                                    .append("if [ \"$fg\" -eq 0 ]; then am force-stop '").append(pkg).append("' 2>/dev/null || true; fi; ")
+                                    .append("fi; ");
+                        }
                     }
                     if (cmd.length() > 0) {
                         if (PrivilegeBridge.isStandaloneDaemonAlive(appCtx)) {
@@ -514,10 +614,12 @@ public class KeepaliveStatusProvider extends ContentProvider {
             sDeniedIpcCalls.incrementAndGet();
             int uid = Binder.getCallingUid();
             String deniedPkg = "?";
+            boolean supportedPkg = false;
             try {
                 String[] pkgs = ctx.getPackageManager().getPackagesForUid(uid);
                 if (pkgs != null && pkgs.length > 0 && pkgs[0] != null) {
                     deniedPkg = pkgs[0];
+                    supportedPkg = isSupportedTelegramPackage(deniedPkg);
                 }
             } catch (Throwable ignored) {
             }
@@ -529,6 +631,12 @@ public class KeepaliveStatusProvider extends ContentProvider {
             if (prevMs == null || (nowMs - prevMs) >= 60_000L) {
                 sLastDenyLogMs.put(uid, nowMs);
                 WgDiagnosticsLog.record("SEC", "PROVIDER_DENY", "rejected uid=" + uid + " pkg=" + deniedPkg + " method=" + method);
+            }
+            if (supportedPkg) {
+                Bundle denyOut = new Bundle();
+                denyOut.putBoolean(RESULT_IPC_DENIED, true);
+                denyOut.putString(RESULT_IPC_DENY_REASON, "CERT_APPROVAL_REQUIRED");
+                return denyOut;
             }
             return null;
         }
@@ -577,7 +685,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
         if (METHOD_SYNC_PUSH_STATE.equals(method)) {
             sSyncPushCount.incrementAndGet();
             String json = extras != null ? extras.getString(EXTRA_JSON, "") : "";
-            long rev = WireGuardManager.importSharedSyncBundleJson(ctx, json, false);
+            long rev = WireGuardManager.importSharedSyncBundleJsonFromPush(ctx, json);
             if (rev >= 0L) {
                 WireGuardManager.publishWorldReadableSyncBundle(ctx);
                 notifySyncChanged(ctx);
@@ -589,27 +697,38 @@ public class KeepaliveStatusProvider extends ContentProvider {
         }
         if (METHOD_REGISTER_SHARED_TUNNEL.equals(method)) {
             int port = extras != null ? extras.getInt("port", -1) : -1;
-            String sig = extras != null ? extras.getString("sig", "") : "";
+            String sig = extras != null && extras.getString("sig", "") != null ? extras.getString("sig", "") : "";
             String owner = !safePkg.isEmpty() ? safePkg : (extras != null ? sanitizePackageName(extras.getString("owner", "")) : "");
-            String profileId = extras != null ? extras.getString("profileId", "") : "";
-            String profileName = extras != null ? extras.getString("profileName", "") : "";
-            String socksUser = extras != null ? extras.getString("socksUser", "") : "";
-            String socksPass = extras != null ? extras.getString("socksPass", "") : "";
+            if (owner == null) owner = "";
+            String profileId = extras != null && extras.getString("profileId", "") != null ? extras.getString("profileId", "") : "";
+            String profileName = extras != null && extras.getString("profileName", "") != null ? extras.getString("profileName", "") : "";
+            String socksUser = extras != null && extras.getString("socksUser", "") != null ? extras.getString("socksUser", "") : "";
+            String socksPass = extras != null && extras.getString("socksPass", "") != null ? extras.getString("socksPass", "") : "";
             long lastHsSec = extras != null ? extras.getLong("lastHsSec", 0L) : 0L;
             boolean hsHealthy = extras != null && extras.getBoolean("hsHealthy", false);
-            ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE).edit()
+            SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
+            boolean endpointOrCredsChanged = sp.getInt("port", -1) != port
+                    || !sig.equals(sp.getString("sig", ""))
+                    || !owner.equals(sp.getString("owner", ""))
+                    || !profileId.equals(sp.getString("profileId", ""))
+                    || !socksUser.equals(sp.getString("socksUser", ""))
+                    || !socksPass.equals(sp.getString("socksPass", ""))
+                    || sp.getBoolean("hsHealthy", false) != hsHealthy;
+            sp.edit()
                     .putInt("port", port)
-                    .putString("sig", sig != null ? sig : "")
-                    .putString("owner", owner != null ? owner : "")
-                    .putString("profileId", profileId != null ? profileId : "")
-                    .putString("profileName", profileName != null ? profileName : "")
-                    .putString("socksUser", socksUser != null ? socksUser : "")
-                    .putString("socksPass", socksPass != null ? socksPass : "")
+                    .putString("sig", sig)
+                    .putString("owner", owner)
+                    .putString("profileId", profileId)
+                    .putString("profileName", profileName)
+                    .putString("socksUser", socksUser)
+                    .putString("socksPass", socksPass)
                     .putLong("lastHsSec", lastHsSec)
                     .putBoolean("hsHealthy", hsHealthy)
                     .putLong("updatedAt", System.currentTimeMillis())
-                    .commit();
-            notifySyncChanged(ctx);
+                    .apply();
+            if (endpointOrCredsChanged) {
+                notifySyncChanged(ctx);
+            }
             Bundle out = new Bundle();
             out.putBoolean("ok", true);
             return out;
@@ -624,7 +743,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
                         .putLong("lastHsSec", liveLocal.getLong("lastHsSec", 0L))
                         .putBoolean("hsHealthy", liveLocal.getBoolean("hsHealthy", false))
                         .putLong("updatedAt", liveLocal.getLong("updatedAt", System.currentTimeMillis()))
-                        .commit();
+                        .apply();
                 liveLocal.putBoolean("daemonOrRootActive", daemonOrRootActive);
                 return liveLocal;
             }
@@ -648,7 +767,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
             android.content.SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
             String curOwner = sp.getString("owner", "");
             if ("org.telegram.wgplus.module".equals(curOwner)) {
-                sp.edit().clear().commit();
+                sp.edit().clear().apply();
             }
             Bundle out = new Bundle();
             out.putBoolean("yielded", yielded);
@@ -662,7 +781,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
             int curPort = sp.getInt("port", -1);
             if ((curOwner.isEmpty() || curOwner.equals(callerOwner))
                     && (clearPort <= 0 || curPort <= 0 || clearPort == curPort)) {
-                sp.edit().clear().commit();
+                sp.edit().clear().apply();
                 notifySyncChanged(ctx);
             }
             Bundle out = new Bundle();
@@ -1051,12 +1170,15 @@ public class KeepaliveStatusProvider extends ContentProvider {
     private static Bundle handleAutomationCleanCache(Context ctx) {
         Bundle out = new Bundle();
         try {
-            requestRemoteHygieneLocal(ctx);
-            ModuleHygieneManager.HygieneReport report = ModuleHygieneManager.cleanCachesSafely(ctx, true);
+            ModuleHygieneManager.EcosystemHygieneReport report =
+                    ModuleHygieneManager.cleanCompanionAndAllLinkedClientsSafely(ctx);
             JSONObject obj = new JSONObject();
             obj.put("ok", true);
             obj.put("freedBytes", report.freedBytes);
             obj.put("filesDeleted", report.filesDeleted);
+            obj.put("clientsTargeted", report.clientsTargeted);
+            obj.put("clientsCleanedViaDaemon", report.clientsCleanedViaDaemon);
+            obj.put("remoteSignalSent", report.remoteSignalSent);
             obj.put("ramTrimmed", report.ramTrimmed);
             out.putString(RESULT_JSON, obj.toString());
         } catch (Throwable t) {
@@ -1095,7 +1217,9 @@ public class KeepaliveStatusProvider extends ContentProvider {
             // OctoGram v3.5.1_3801 (OctoGram_arm32.apk; apksigner)
             "9bd25f08e031a7c878f468336795191adb23ad8044c1ace4c7cf0f34cdf8d4cd",
             // Forkgram 13.2.3.0 (ForkClient.13.2.3.0.apk; apksigner)
-            "0880f186d777f3cb6d82a66d02bd58850e3a270a26b678175459a95511235ae5"
+            "0880f186d777f3cb6d82a66d02bd58850e3a270a26b678175459a95511235ae5",
+            // AyuGram v13.1.1 (com.radolyn.ayugram; O=Radolyn Labs, CN=AlexeyZavar; apksigner on device)
+            "50fdf87a75d5e522d08d5fc9f15cfd1fed8a93eaebc06c968793c8871d9a22b3"
     ));
 
     public static final class PendingClientApproval {
@@ -1315,9 +1439,50 @@ public class KeepaliveStatusProvider extends ContentProvider {
                 .remove(KEY_PENDING_TS_PREFIX + pkg)
                 .remove(KEY_REJECTED_PREFIX + pkg)
                 .apply();
+        grantVisibilityToInstalledTargets(ctx, true);
+        WireGuardManager.publishWorldReadableSyncBundle(ctx);
         notifySyncChanged(ctx);
         WgDiagnosticsLog.record("SEC", "CERT_USER_APPROVED",
                 "pkg=" + pkg + " cert12=" + norm.substring(0, 12));
+    }
+
+    static String getClientTrustStatus(Context ctx, String pkg) {
+        if (ctx == null || !isSupportedTelegramPackage(pkg)) {
+            return "unsupported";
+        }
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            if (pm == null || !isPackageInstalled(pm, pkg)) {
+                return "uninstalled";
+            }
+            String certHash = computePrimarySigningCertSha256(pm, pkg);
+            if (certHash.isEmpty()) {
+                return "no_cert";
+            }
+            String cert12 = certHash.substring(0, Math.min(12, certHash.length()));
+            String ownCert = computePrimarySigningCertSha256(pm, ctx.getPackageName());
+            if (KNOWN_OFFICIAL_CERTS.contains(certHash)) {
+                return "official(" + cert12 + ")";
+            }
+            if (!ownCert.isEmpty() && ownCert.equals(certHash)) {
+                return "own_cert(" + cert12 + ")";
+            }
+            SharedPreferences pins = ctx.getSharedPreferences(CERT_PINS_PREFS, Context.MODE_PRIVATE);
+            String approved = pins.getString(KEY_APPROVED_PREFIX + pkg, "");
+            if (!approved.isEmpty() && approved.equals(certHash)) {
+                return "user_approved(" + cert12 + ")";
+            }
+            String rejected = pins.getString(KEY_REJECTED_PREFIX + pkg, "");
+            if (!rejected.isEmpty() && rejected.equals(certHash)) {
+                return "rejected(" + cert12 + ")";
+            }
+            if (!approved.isEmpty() && !approved.equals(certHash)) {
+                return "cert_changed(" + cert12 + ")";
+            }
+            return "pending_approval(" + cert12 + ")";
+        } catch (Throwable ignored) {
+            return "unknown";
+        }
     }
 
     public static void rejectClientCertificate(Context ctx, String pkg, String certSha256) {

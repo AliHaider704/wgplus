@@ -475,6 +475,13 @@ public final class WgDiagnosticsLog {
                 .append(", uptimeSec=").append(uptimeSec).append(")\n");
 
         if (context != null) {
+            boolean localRunningNow = NativeBridgeLoader.isLoaded() && safeBridgeIsRunning();
+            boolean runningNow = WireGuardManager.isTunnelRunning(context, moduleApkPath);
+            int portNow = WireGuardManager.getEffectiveProxyPort(context, moduleApkPath);
+            WgMultiClientAudit.appendTopologyAndEmittingIdentity(
+                    sb, context, pkg, hostVer, targetSdk, inModule,
+                    runningNow || localRunningNow, portNow
+            );
             appendPowerAndNetworkSections(sb, context);
 
             boolean localRunning = NativeBridgeLoader.isLoaded() && safeBridgeIsRunning();
@@ -889,6 +896,7 @@ public final class WgDiagnosticsLog {
             if (!matrixMd.isEmpty()) {
                 sb.append(matrixMd);
             }
+            WgMultiClientAudit.appendFullClientMatrix(sb, ctx, inModule, instancesJson, installed);
         } catch (Throwable ignored) {
         }
     }

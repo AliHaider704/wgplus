@@ -490,6 +490,16 @@ final class WgSharedHubAndVoip {
                         null
                 );
                 if (out != null) {
+                    if (out.getBoolean(KeepaliveStatusProvider.RESULT_IPC_DENIED, false)) {
+                        WgSyncAndCreds.markProviderApprovalRequired(
+                                out.getString(KeepaliveStatusProvider.RESULT_IPC_DENY_REASON, "CERT_APPROVAL_REQUIRED")
+                        );
+                        WireGuardManager.clearSharedHubState();
+                        WireGuardManager.sCachedExternalSharedPort = -1;
+                        WireGuardManager.sLastSharedHubCheckMs = now;
+                        return -1;
+                    }
+                    WgSyncAndCreds.clearProviderApprovalRequired();
                     port = out.getInt("port", -1);
                     owner = out.getString("owner", "");
                     sharedUser = out.getString("socksUser", "");
@@ -545,6 +555,11 @@ final class WgSharedHubAndVoip {
                 }
             }
         } catch (Throwable ignored) {
+        }
+        if (WgSyncAndCreds.isProviderApprovalRequired()) {
+            WireGuardManager.sLastSharedHubCheckMs = now;
+            WireGuardManager.sCachedExternalSharedPort = -1;
+            return -1;
         }
         // Fallback when package-visibility restrictions block ContentResolver IPC:
         // probe localhost WGP1 mux ports directly via Go (safe on Main Thread too once libgojni is loaded).
@@ -640,7 +655,7 @@ final class WgSharedHubAndVoip {
         String passTok = (socksPass != null && !socksPass.trim().isEmpty()) ? socksPass.trim() : "-";
         try {
             if (NativeBridgeLoader.isLoaded()) {
-                String resp = Wgbridge.sendLocalWgp1Command(muxPort, passTok, command, 350L);
+                String resp = Wgbridge.sendLocalWgp1Command(muxPort, passTok, command, 180L);
                 if (resp != null) {
                     return resp.trim();
                 }
@@ -652,8 +667,8 @@ final class WgSharedHubAndVoip {
         }
         String line = "WGP1 " + passTok + " " + command + "\n";
         try (Socket sock = new Socket()) {
-            sock.connect(new InetSocketAddress("127.0.0.1", muxPort), 350);
-            sock.setSoTimeout(450);
+            sock.connect(new InetSocketAddress("127.0.0.1", muxPort), 150);
+            sock.setSoTimeout(220);
             OutputStream os = sock.getOutputStream();
             os.write(line.getBytes(StandardCharsets.UTF_8));
             os.flush();
@@ -904,7 +919,10 @@ final class WgSharedHubAndVoip {
      * (e.g. official Telegram 13.3.1 on targetSdk 34+), preventing duplicate concurrent tunnels.
      */
     private static int probeSharedTunnelOverWgp1(Context context, String requiredProfileSig) {
-        if (context == null) {
+        if (context == null || WgSyncAndCreds.isProviderApprovalRequired()) {
+            return -1;
+        }
+        if (!WireGuardManager.hasAnyConfiguredProfile(context)) {
             return -1;
         }
         try {
@@ -926,6 +944,9 @@ final class WgSharedHubAndVoip {
             } catch (Throwable ignored) {
             }
         }
+        if (pass == null || pass.trim().isEmpty()) {
+            return -1;
+        }
 
         int myPort = -1;
         try {
@@ -940,11 +961,13 @@ final class WgSharedHubAndVoip {
             if (p == myPort) {
                 continue;
             }
-            Wgp1StatusResult res = queryLiveStatusWithFallback(context, null, p, pass, requiredProfileSig);
-            if (res != null && res.running && wgp1ProfileSigMatches(context, requiredProfileSig, res.profileSig)) {
+            Wgp1StatusResult full = NativeBridgeLoader.isLoaded() ? queryLiveStatusFullOverWgp1(p, pass) : null;
+            boolean authed = full != null && full.running;
+            Wgp1StatusResult res = authed ? full : queryPublicStatusOverWgp1(p);
+            if (res != null && res.running && (authed || wgp1ProfileSigMatches(context, requiredProfileSig, res.profileSig))) {
                 WireGuardManager.SharedHubSnapshot prev = WireGuardManager.sSharedHub;
-                String effUser = (user != null && !user.isEmpty() && pass != null && !pass.isEmpty()) ? user : prev.user;
-                String effPass = (user != null && !user.isEmpty() && pass != null && !pass.isEmpty()) ? pass : prev.pass;
+                String effUser = !user.isEmpty() ? user : prev.user;
+                String effPass = !pass.isEmpty() ? pass : prev.pass;
                 WireGuardManager.updateSharedHubClient(p, effUser, effPass, res.hsSec, res.hsHealthy);
                 WireGuardManager.sCachedExternalSharedPort = p;
                 WireGuardManager.sLastSharedHubCheckMs = SystemClock.elapsedRealtime();

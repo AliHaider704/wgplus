@@ -175,6 +175,9 @@ final class WgHealthAndContinuity {
     private static final AtomicBoolean sScreenPreWarmRegistered = new AtomicBoolean(false);
     private static volatile long sLastScreenPreWarmMs = 0L;
     private static volatile long sWakeLeaseUntilElapsedMs = 0L;
+    private static volatile long sWakeLockExpiresElapsedMs = 0L;
+    private static volatile int sCachedKeepAliveSec = -1;
+    private static volatile boolean sHostLinkMtuDirty = true;
     private static volatile int sGuardianToken = 0;
     private static ConnectivityManager.NetworkCallback sVpnNetworkCallback = null;
     private static volatile boolean sLastKnownOuterVpn = false;
@@ -299,6 +302,7 @@ final class WgHealthAndContinuity {
 
     static void markKnownOuterVpn(Context context) {
         sLastKnownOuterVpn = isOuterVpnActive(context);
+        sHostLinkMtuDirty = true;
     }
 
     static boolean isOsNetworkValidated(Context context) {
@@ -348,7 +352,14 @@ final class WgHealthAndContinuity {
         return false;
     }
 
+    static void syncHostLinkMtuSensorIfDirty(Context context) {
+        if (sHostLinkMtuDirty) {
+            syncHostLinkMtuSensor(context);
+        }
+    }
+
     static void syncHostLinkMtuSensor(Context context) {
+        sHostLinkMtuDirty = false;
         if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return;
         }
@@ -496,13 +507,19 @@ final class WgHealthAndContinuity {
                         long holdMs = wantContinuousWake
                                 ? 180_000L
                                 : Math.max(1000L, Math.min(remainingLeaseMs, 15_000L));
-                        WireGuardManager.sForcedWakeLock.acquire(holdMs);
+                        boolean held = WireGuardManager.sForcedWakeLock.isHeld();
+                        long remMs = sWakeLockExpiresElapsedMs - nowElapsed;
+                        if (!held || !wantContinuousWake || remMs < 60_000L) {
+                            WireGuardManager.sForcedWakeLock.acquire(holdMs);
+                            sWakeLockExpiresElapsedMs = nowElapsed + holdMs;
+                        }
                     }
                 } else {
                     if (WireGuardManager.sForcedWakeLock != null && WireGuardManager.sForcedWakeLock.isHeld()) {
                         WireGuardManager.sForcedWakeLock.release();
                     }
                     sWakeLeaseUntilElapsedMs = 0L;
+                    sWakeLockExpiresElapsedMs = 0L;
                 }
             } catch (Throwable ignored) {
             }
@@ -531,6 +548,7 @@ final class WgHealthAndContinuity {
 
     static void releaseForcedContinuityLocks() {
         sWakeLeaseUntilElapsedMs = 0L;
+        sWakeLockExpiresElapsedMs = 0L;
         synchronized (WireGuardManager.LOCK_SYNC) {
             try {
                 if (WireGuardManager.sForcedWakeLock != null && WireGuardManager.sForcedWakeLock.isHeld()) {
@@ -638,7 +656,7 @@ final class WgHealthAndContinuity {
                 }
                 return;
             }
-            if (queryAndSyncStealthContinuity(appCtx, true, true)) {
+            if (queryAndSyncStealthContinuity(appCtx, true, false)) {
                 // Stealth protection active (elevated force-imp and/or silent NotificationListener bind):
                 // Do NOT call startForegroundService (avoids 5s timer crash and removes any old FG notification).
                 intent.setAction(WireGuardManager.ACTION_SYNC_CONTINUITY);
@@ -746,48 +764,102 @@ final class WgHealthAndContinuity {
         }
     }
 
+    private static volatile String sLastImportedDnsCache = "";
+
     static void syncEndpointDnsHintsToNative(Context context, String rawEndpoint) {
         if (context == null) {
             return;
         }
+        String rawCache = "";
         try {
             SharedPreferences prefs = WireGuardManager.getPrefs(context);
-            String rawCache = prefs.getString(WireGuardManager.KEY_DNS_LKG_CACHE_JSON, "");
-            if (NativeBridgeLoader.isLoaded() && rawCache != null && !rawCache.isEmpty()) {
-                JSONObject obj = new JSONObject(rawCache);
-                Iterator<String> keys = obj.keys();
-                while (keys.hasNext()) {
-                    String host = keys.next();
-                    String ip = obj.optString(host, "");
-                    if (!host.isEmpty() && !ip.isEmpty()) {
-                        Wgbridge.registerEndpointIpHint(host, ip);
-                    }
+            rawCache = prefs.getString(WireGuardManager.KEY_DNS_LKG_CACHE_JSON, "");
+            if (NativeBridgeLoader.isLoaded() && rawCache != null && !rawCache.isEmpty()
+                    && !rawCache.equals(sLastImportedDnsCache)) {
+                try {
+                    Wgbridge.importDnsLkgCacheJSON(rawCache);
+                    sLastImportedDnsCache = rawCache;
+                } catch (Throwable ignored) {
                 }
             }
         } catch (Throwable ignored) {
         }
-        String host = extractEndpointHost(rawEndpoint);
-        if (host.isEmpty()) {
+        final String host = extractEndpointHost(rawEndpoint);
+        if (host.isEmpty() || isIpv4OrIpv6Literal(host)) {
+            return;
+        }
+        if (WireGuardManager.isDohEnabled(context)) {
+            return;
+        }
+        if (rawCache != null && rawCache.contains("\"" + host + "\"")) {
+            return;
+        }
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        WireGuardManager.SYNC_EXEC.execute(() -> {
+            try {
+                InetAddress[] addrs = InetAddress.getAllByName(host);
+                if (addrs != null && addrs.length > 0) {
+                    InetAddress chosen = addrs[0];
+                    for (InetAddress cand : addrs) {
+                        if (cand instanceof Inet4Address) {
+                            chosen = cand;
+                            break;
+                        }
+                    }
+                    String ip = chosen.getHostAddress();
+                    if (ip != null && !ip.isEmpty()) {
+                        if (NativeBridgeLoader.isLoaded()) {
+                            Wgbridge.registerEndpointIpHint(host, ip);
+                        }
+                        persistEndpointDnsHint(appCtx, host, ip);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    private static boolean isIpv4OrIpv6Literal(String host) {
+        if (host == null || host.isEmpty()) {
+            return false;
+        }
+        if (host.indexOf(':') >= 0) {
+            return true;
+        }
+        for (int i = 0; i < host.length(); i++) {
+            char c = host.charAt(i);
+            if ((c < '0' || c > '9') && c != '.') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static void persistNativeDnsLkgCache(Context context) {
+        if (context == null || !NativeBridgeLoader.isLoaded()) {
             return;
         }
         try {
-            InetAddress[] addrs = InetAddress.getAllByName(host);
-            if (addrs != null && addrs.length > 0) {
-                InetAddress chosen = addrs[0];
-                for (InetAddress cand : addrs) {
-                    if (cand instanceof Inet4Address) {
-                        chosen = cand;
-                        break;
-                    }
-                }
-                String ip = chosen.getHostAddress();
-                if (ip != null && !ip.isEmpty()) {
-                    if (NativeBridgeLoader.isLoaded()) {
-                        Wgbridge.registerEndpointIpHint(host, ip);
-                    }
-                    persistEndpointDnsHint(context, host, ip);
+            String rawNative = Wgbridge.exportDnsLkgCacheJSON();
+            if (rawNative == null || rawNative.isEmpty() || "{}".equals(rawNative.trim())) {
+                return;
+            }
+            JSONObject incoming = new JSONObject(rawNative);
+            if (incoming.length() == 0) {
+                return;
+            }
+            SharedPreferences prefs = WireGuardManager.getPrefs(context);
+            String rawExisting = prefs.getString(WireGuardManager.KEY_DNS_LKG_CACHE_JSON, "");
+            JSONObject merged = (rawExisting != null && !rawExisting.isEmpty()) ? new JSONObject(rawExisting) : new JSONObject();
+            Iterator<String> keys = incoming.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                String v = incoming.optString(k, "");
+                if (k != null && !k.isEmpty() && v != null && !v.isEmpty()) {
+                    merged.put(k.toLowerCase(Locale.ROOT), v);
                 }
             }
+            prefs.edit().putString(WireGuardManager.KEY_DNS_LKG_CACHE_JSON, merged.toString()).apply();
         } catch (Throwable ignored) {
         }
     }
@@ -955,7 +1027,7 @@ final class WgHealthAndContinuity {
                         syncContinuityPowerLocks(context, 0L);
                         syncForegroundKeepaliveService(context, true);
                         if (NativeBridgeLoader.isLoaded() && Wgbridge.isRunning() && !safeHasActiveVoipStreams()) {
-                            long bgKa = isCellularNetworkActive(context) ? 29L : 45L;
+                            long bgKa = isCellularNetworkActive(context) ? 20L : 25L;
                             Wgbridge.setPeerKeepalive(bgKa);
                             WireGuardManager.sKeepalivePausedForIdle = true;
                         }
@@ -971,10 +1043,16 @@ final class WgHealthAndContinuity {
             try {
                 if (!WireGuardManager.isTunnelRunning(context, moduleApkPath)) {
                     WireGuardManager.sKeepalivePausedForIdle = false;
+                    sCachedKeepAliveSec = -1;
                     return;
                 }
-                WireGuardManager.TunnelConfig activeCfg = WireGuardManager.getConnectedProfile(context, moduleApkPath);
-                int ka = effectiveKeepAlive(context, activeCfg != null ? activeCfg.keepAlive : 20);
+                int baseKa = sCachedKeepAliveSec;
+                if (baseKa <= 0) {
+                    WireGuardManager.TunnelConfig activeCfg = WireGuardManager.getConnectedProfile(context, moduleApkPath);
+                    baseKa = activeCfg != null ? activeCfg.keepAlive : 20;
+                    sCachedKeepAliveSec = baseKa;
+                }
+                int ka = effectiveKeepAlive(context, baseKa);
                 Wgbridge.setPeerKeepalive(ka);
                 WireGuardManager.sKeepalivePausedForIdle = false;
             } catch (Throwable ignored) {
@@ -1089,7 +1167,7 @@ final class WgHealthAndContinuity {
             final String moduleApkPath,
             final ClassLoader telegramClassLoader
     ) {
-        if (WireGuardManager.sUserManuallyStopped || WireGuardManager.isExplicitlyDisconnectedLocally(appCtx)) {
+        if (WireGuardManager.sUserManuallyStopped || WireGuardManager.isExplicitlyDisconnectedLocally(appCtx) || WgTunnelStateMachine.isBusy()) {
             return;
         }
         try {
@@ -1098,7 +1176,10 @@ final class WgHealthAndContinuity {
             return;
         }
 
-        if (WgSyncAndCreds.syncPullSharedStateFromProvider(appCtx, false) && Wgbridge.isRunning()) {
+        final boolean osOnlineBeforeSync = hasActiveOsNetwork(appCtx);
+        if (osOnlineBeforeSync && !shouldQuiesceBackgroundHealthTick(appCtx)
+                && WgSyncAndCreds.syncPullSharedStateFromProvider(appCtx, false)
+                && Wgbridge.isRunning()) {
             WgSyncAndCreds.syncAllowedProfilePasswordsToNative(appCtx);
         }
 
@@ -1186,7 +1267,7 @@ final class WgHealthAndContinuity {
         }
 
         syncContinuityPowerLocks(appCtx, 0L);
-        syncHostLinkMtuSensor(appCtx);
+        syncHostLinkMtuSensorIfDirty(appCtx);
 
         // 1a. Multi-app single-tunnel convergence: if a cold-start race bound port > 48729 while
         // canonical port 48729 already runs the same profile, yield immediately onto 48729 so
@@ -1283,7 +1364,7 @@ final class WgHealthAndContinuity {
                         );
                     }
                 }
-            } else if (rejectCount == 0L && !isLocalHostTelegramDegraded(appCtx)) {
+            } else if (rejectCount == 0L && sDesyncConsecCount > 0 && !isLocalHostTelegramDegraded(appCtx)) {
                 noteHealthyDesyncResetIfElapsed(nowElapsedDesync);
             }
         } catch (Throwable ignored) {
@@ -1298,9 +1379,12 @@ final class WgHealthAndContinuity {
         if (alive) {
             WireGuardManager.sConsecutiveHealthFailures = 0;
             WgSyncAndCreds.scheduleHookHeartbeatThrottled(appCtx);
-            WireGuardManager.TunnelConfig activeCfg = WireGuardManager.getConnectedProfile(appCtx, moduleApkPath);
             boolean hsNow = WgSharedHubAndVoip.isHandshakeHealthyNow(appCtx, moduleApkPath);
             if (hsNow && (!WireGuardManager.sLastReportedHsHealthy || Math.abs(System.currentTimeMillis() - WireGuardManager.sLastSharedTunnelHeartbeatMs) >= 60_000L)) {
+                WireGuardManager.TunnelConfig activeCfg = WireGuardManager.getConnectedProfile(appCtx, moduleApkPath);
+                if (activeCfg != null && activeCfg.keepAlive > 0) {
+                    sCachedKeepAliveSec = activeCfg.keepAlive;
+                }
                 boolean wasReportedHealthy = WireGuardManager.sLastReportedHsHealthy;
                 WireGuardManager.sLastReportedHsHealthy = true;
                 int activePort = 0;
@@ -1475,11 +1559,13 @@ final class WgHealthAndContinuity {
                 ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
                     @Override
                     public void onAvailable(Network network) {
+                        sHostLinkMtuDirty = true;
                         scheduleDebouncedRoamingEvent(appCtx, moduleApkPath, telegramClassLoader, 160L, true);
                     }
 
                     @Override
                     public void onLost(Network network) {
+                        sHostLinkMtuDirty = true;
                         WireGuardManager.sNetworkLostAtElapsedMs = SystemClock.elapsedRealtime();
                         WireGuardManager.sLastActiveNetworkSignature = "";
                         scheduleDebouncedRoamingEvent(appCtx, moduleApkPath, telegramClassLoader, 400L, true);
@@ -1487,6 +1573,7 @@ final class WgHealthAndContinuity {
 
                     @Override
                     public void onCapabilitiesChanged(Network network, NetworkCapabilities networkCapabilities) {
+                        sHostLinkMtuDirty = true;
                         String sig = computeActiveNetworkSignature(appCtx);
                         if (!sig.isEmpty() && sig.equals(WireGuardManager.sLastActiveNetworkSignature)) {
                             return;
@@ -1496,6 +1583,7 @@ final class WgHealthAndContinuity {
 
                     @Override
                     public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
+                        sHostLinkMtuDirty = true;
                         String sig = computeActiveNetworkSignature(appCtx);
                         if (!sig.isEmpty() && sig.equals(WireGuardManager.sLastActiveNetworkSignature)) {
                             return;
@@ -1516,16 +1604,19 @@ final class WgHealthAndContinuity {
                 ConnectivityManager.NetworkCallback vpnCb = new ConnectivityManager.NetworkCallback() {
                     @Override
                     public void onAvailable(Network network) {
+                        sHostLinkMtuDirty = true;
                         scheduleDebouncedRoamingEvent(appCtx, moduleApkPath, telegramClassLoader, 180L, true);
                     }
 
                     @Override
                     public void onLost(Network network) {
+                        sHostLinkMtuDirty = true;
                         scheduleDebouncedRoamingEvent(appCtx, moduleApkPath, telegramClassLoader, 240L, true);
                     }
 
                     @Override
                     public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
+                        sHostLinkMtuDirty = true;
                         scheduleDebouncedRoamingEvent(appCtx, moduleApkPath, telegramClassLoader, 180L, false);
                     }
                 };
@@ -1622,6 +1713,12 @@ final class WgHealthAndContinuity {
             WgDiagnosticsLog.record("ROAM", "OFFLINE_SLEEP", "released wakelocks & paused tgnet");
             return;
         }
+        try {
+            if (NativeBridgeLoader.isLoaded()) {
+                Wgbridge.setHostNetworkSignature(currentSig);
+            }
+        } catch (Throwable ignored) {
+        }
 
         long now = System.currentTimeMillis();
         boolean sigChanged = !currentSig.equals(WireGuardManager.sLastActiveNetworkSignature);
@@ -1634,6 +1731,9 @@ final class WgHealthAndContinuity {
         WireGuardManager.sLastRoamingUpdateMs = now;
 
         try {
+            if (WgTunnelStateMachine.isBusy()) {
+                return;
+            }
             if (!WireGuardManager.isTunnelRunning(appCtx, moduleApkPath)) {
                 if (!WireGuardManager.sUserManuallyStopped && (WireGuardManager.isAutoConnectEnabled(appCtx) || !WireGuardManager.sConnectedProfileId.isEmpty())) {
                     WireGuardManager.TunnelConfig cfg = WireGuardManager.loadConfig(appCtx);
@@ -1792,7 +1892,7 @@ final class WgHealthAndContinuity {
 
             int desiredKa = WireGuardManager.sAppInForeground || safeHasActiveVoipStreams()
                     ? effectiveKeepAlive(appCtx, activeCfg != null ? activeCfg.keepAlive : 20)
-                    : (onCellular ? 29 : 45);
+                    : (onCellular ? 20 : 25);
             WireGuardManager.sKeepalivePausedForIdle = !(WireGuardManager.sAppInForeground || safeHasActiveVoipStreams());
             try {
                 Wgbridge.setPeerKeepalive(desiredKa);

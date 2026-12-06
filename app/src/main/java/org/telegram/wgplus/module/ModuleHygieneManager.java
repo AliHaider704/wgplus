@@ -6,6 +6,7 @@ import android.os.Process;
 import android.util.Log;
 
 import java.io.File;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -58,6 +59,31 @@ public final class ModuleHygieneManager {
         public HygieneReport(long freedBytes, int filesDeleted, boolean ramTrimmed) {
             this.freedBytes = freedBytes;
             this.filesDeleted = filesDeleted;
+            this.ramTrimmed = ramTrimmed;
+        }
+    }
+
+    public static final class EcosystemHygieneReport {
+        public final long freedBytes;
+        public final int filesDeleted;
+        public final int clientsTargeted;
+        public final int clientsCleanedViaDaemon;
+        public final boolean remoteSignalSent;
+        public final boolean ramTrimmed;
+
+        public EcosystemHygieneReport(
+                long freedBytes,
+                int filesDeleted,
+                int clientsTargeted,
+                int clientsCleanedViaDaemon,
+                boolean remoteSignalSent,
+                boolean ramTrimmed
+        ) {
+            this.freedBytes = freedBytes;
+            this.filesDeleted = filesDeleted;
+            this.clientsTargeted = clientsTargeted;
+            this.clientsCleanedViaDaemon = clientsCleanedViaDaemon;
+            this.remoteSignalSent = remoteSignalSent;
             this.ramTrimmed = ramTrimmed;
         }
     }
@@ -293,7 +319,124 @@ public final class ModuleHygieneManager {
         return cleanCachesSafely(ctx, forceThresholdBypass, -1L);
     }
 
+    /**
+     * Scoped single-app cleanup for injected WireGuardDialog inside a hooked Telegram app:
+     * cleans ONLY the current host app's disposable cacheDir, wg_native/*.tmp, and in-memory caches,
+     * never triggering cross-app remote hygiene or disturbing sibling Telegram apps.
+     */
+    public static HygieneReport cleanHostAppOnlySafely(Context hostCtx) {
+        HygieneReport r = cleanCachesSafely(hostCtx, true, 0L, false);
+        WgDiagnosticsLog.record("HYGIENE", "HOST_ONLY_CLEAN",
+                "pkg=" + (hostCtx != null ? hostCtx.getPackageName() : "?")
+                        + " files=" + r.filesDeleted + " bytes=" + r.freedBytes);
+        return r;
+    }
+
+    /**
+     * Companion-scoped ecosystem cleanup: cleans the companion app itself, notifies all active
+     * hooked Telegram clients (Root and Non-Root LSPatch) via KeepaliveStatusProvider, and when
+     * daemon/ADB privilege is active, also sweeps safe disposable temp cache dirs across every
+     * installed Telegram client without deleting LSPatch/Xposed/TeleVip/webview/db/SO files.
+     */
+    public static EcosystemHygieneReport cleanCompanionAndAllLinkedClientsSafely(Context moduleCtx) {
+        if (moduleCtx == null) {
+            return new EcosystemHygieneReport(0L, 0, 0, 0, false, false);
+        }
+        Context appCtx = moduleCtx.getApplicationContext() != null ? moduleCtx.getApplicationContext() : moduleCtx;
+        HygieneReport selfRep = cleanCachesSafely(appCtx, true, 0L, true);
+        long totalBytes = selfRep.freedBytes;
+        int totalFiles = selfRep.filesDeleted;
+        int daemonClients = 0;
+
+        KeepaliveStatusProvider.requestRemoteHygieneLocal(appCtx, "companion_clean_all");
+        KeepaliveStatusProvider.notifySyncChanged(appCtx);
+
+        List<String> targets = ContinuityBridgeManager.getInstalledTargetPackages(appCtx);
+        String ownPkg = appCtx.getPackageName();
+        int targeted = 0;
+        StringBuilder daemonCmd = new StringBuilder();
+        for (String pkg : targets) {
+            if (pkg == null || pkg.equals(ownPkg) || !DaemonProcessHelper.isSafeToken(pkg)) {
+                continue;
+            }
+            targeted++;
+            String dataDir = "/data/data/" + pkg;
+            try {
+                android.content.pm.ApplicationInfo ai = appCtx.getPackageManager().getApplicationInfo(pkg, 0);
+                if (ai != null && ai.dataDir != null && ai.dataDir.startsWith("/data/")) {
+                    dataDir = ai.dataDir;
+                }
+            } catch (Throwable ignored) {
+            }
+            daemonCmd.append("if [ -d '").append(dataDir).append("/cache' ]; then ")
+                    .append("find '").append(dataDir).append("/cache' -maxdepth 3 -type f ")
+                    .append("! -path '*lspatch*' ! -path '*lsposed*' ! -path '*xposed*' ")
+                    .append("! -path '*televip*' ! -path '*webview*' ! -path '*chromium*' ")
+                    .append("! -name '*.dex' ! -name '*.oat' ! -name '*.so' ! -name 'cache4.db*' ")
+                    .append("-print0 2>/dev/null | wc -c 2>/dev/null >/dev/null || true; ")
+                    .append("c=$(find '").append(dataDir).append("/cache' -maxdepth 3 -type f ")
+                    .append("! -path '*lspatch*' ! -path '*lsposed*' ! -path '*xposed*' ")
+                    .append("! -path '*televip*' ! -path '*webview*' ! -path '*chromium*' ")
+                    .append("! -name '*.dex' ! -name '*.oat' ! -name '*.so' ! -name 'cache4.db*' 2>/dev/null | wc -l); ")
+                    .append("b=$(find '").append(dataDir).append("/cache' -maxdepth 3 -type f ")
+                    .append("! -path '*lspatch*' ! -path '*lsposed*' ! -path '*xposed*' ")
+                    .append("! -path '*televip*' ! -path '*webview*' ! -path '*chromium*' ")
+                    .append("! -name '*.dex' ! -name '*.oat' ! -name '*.so' ! -name 'cache4.db*' -exec wc -c {} + 2>/dev/null | tail -n 1 | awk '{print $1}'); ")
+                    .append("find '").append(dataDir).append("/cache' -maxdepth 3 -type f ")
+                    .append("! -path '*lspatch*' ! -path '*lsposed*' ! -path '*xposed*' ")
+                    .append("! -path '*televip*' ! -path '*webview*' ! -path '*chromium*' ")
+                    .append("! -name '*.dex' ! -name '*.oat' ! -name '*.so' ! -name 'cache4.db*' -delete 2>/dev/null || true; ")
+                    .append("echo \"WGP_CLEAN:").append(pkg).append(":$c:$b\"; fi; ")
+                    .append("find '").append(dataDir).append("/files/wg_native' -maxdepth 1 -type f -name '*.tmp' -delete 2>/dev/null || true; ");
+        }
+
+        if (daemonCmd.length() > 0 && (PrivilegeBridge.isStandaloneDaemonAlive(appCtx) || BuiltinAdbKeyManager.isPaired(appCtx))) {
+            PrivilegeBridge.ShellResult sr = null;
+            try {
+                if (PrivilegeBridge.isStandaloneDaemonAlive(appCtx)) {
+                    sr = PrivilegeBridge.runDaemonOnlyCommand(appCtx, daemonCmd.toString(), 6000);
+                } else if (BuiltinAdbKeyManager.isPaired(appCtx)) {
+                    sr = WgAdbConnectionManager.getInstance(appCtx).runShellCommand(daemonCmd.toString(), 6000);
+                }
+            } catch (Throwable ignored) {
+            }
+            if (sr != null && sr.output != null) {
+                for (String line : sr.output.split("\\r?\\n")) {
+                    String trimmed = line.trim();
+                    if (trimmed.startsWith("WGP_CLEAN:")) {
+                        daemonClients++;
+                        String[] parts = trimmed.split(":");
+                        if (parts.length >= 4) {
+                            try {
+                                totalFiles += Math.max(0, Integer.parseInt(parts[2].trim()));
+                            } catch (Throwable ignored) {
+                            }
+                            try {
+                                totalBytes += Math.max(0L, Long.parseLong(parts[3].trim()));
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        WgDiagnosticsLog.record("HYGIENE", "ECOSYSTEM_CLEAN",
+                "targets=" + targeted + " daemonCleaned=" + daemonClients
+                        + " files=" + totalFiles + " bytes=" + totalBytes);
+        return new EcosystemHygieneReport(totalBytes, totalFiles, targeted, daemonClients, true, selfRep.ramTrimmed);
+    }
+
     static HygieneReport cleanCachesSafely(Context ctx, boolean forceThresholdBypass, long minAgeOverrideMs) {
+        return cleanCachesSafely(ctx, forceThresholdBypass, minAgeOverrideMs, true);
+    }
+
+    static HygieneReport cleanCachesSafely(
+            Context ctx,
+            boolean forceThresholdBypass,
+            long minAgeOverrideMs,
+            boolean includeExternalCache
+    ) {
         boolean ramTrimmed = trimInMemoryCaches();
         if (ctx == null) {
             return new HygieneReport(0L, 0, ramTrimmed);
@@ -336,8 +479,8 @@ public final class ModuleHygieneManager {
             }
         }
 
-        // 3. Trim stale external cache files during manual or immediate transition optimization
-        if (forceThresholdBypass) {
+        // 3. Trim stale external cache files during manual companion or immediate transition optimization
+        if (forceThresholdBypass && includeExternalCache) {
             try {
                 File extCache = appCtx.getExternalCacheDir();
                 if (extCache != null && extCache.isDirectory()) {

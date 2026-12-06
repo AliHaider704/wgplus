@@ -289,8 +289,18 @@ function renderStatusAndTelemetry() {
   let dotClass = "dot-idle";
   let titleText = tr.statusDisconnected;
   let showRecovery = false;
+  const phase = state.phase || (state.connecting ? "connecting" : (state.connected ? "connected" : "idle"));
+  const isCancelling = phase === "cancelling";
+  const isProvisioning = phase === "provisioning";
+  const isBusy = phase === "connecting" || isProvisioning || isCancelling;
 
-  if (state.connecting) {
+  if (isCancelling) {
+    dotClass = "dot-warn";
+    titleText = tr.statusCancelling;
+  } else if (isProvisioning) {
+    dotClass = "dot-warn";
+    titleText = tr.statusProvisioning;
+  } else if (isBusy || state.connecting) {
     dotClass = "dot-warn";
     titleText = tr.statusConnecting;
   } else if (state.connected) {
@@ -321,16 +331,16 @@ function renderStatusAndTelemetry() {
     ? `${activeProf.name} (${lri(s.resolvedEndpoint || activeProf.endpoint)})`
     : tr.noActiveServer;
 
-  el("recovery-banner").classList.toggle("hidden", !showRecovery);
-  el("btn-recovery-awg").disabled = recoveringAwg || generatingWarp || state.connecting;
-  el("btn-recovery-warp").disabled = recoveringAwg || generatingWarp || state.connecting;
+  el("recovery-banner").classList.toggle("hidden", !showRecovery || isBusy);
+  el("btn-recovery-awg").disabled = recoveringAwg || generatingWarp || isBusy;
+  el("btn-recovery-warp").disabled = recoveringAwg || generatingWarp || isBusy;
 
   const showVoipAdmin = !s.voipTunActive && !s.isAdmin;
   el("voip-admin-banner").classList.toggle("hidden", !showVoipAdmin);
-  el("btn-voip-admin").disabled = state.connecting;
+  el("btn-voip-admin").disabled = isBusy;
 
   const runningClients = (state.clients || []).filter((c) => c.running && c.enabled !== false);
-  const showQuickBind = !!(state.connected && runningClients.length > 0);
+  const showQuickBind = !!(state.connected && !isBusy && runningClients.length > 0);
   el("telegram-quick-bind").classList.toggle("hidden", !showQuickBind);
   if (showQuickBind) {
     el("lbl-quick-bind").textContent = tr.quickBindText(runningClients.map((c) => c.displayName).join(", "));
@@ -338,21 +348,33 @@ function renderStatusAndTelemetry() {
 
   const hasProfiles = profiles.length > 0;
   const btnConn = el("btn-primary-connect");
-  btnConn.textContent = state.connected ? tr.disconnect : tr.connect;
-  btnConn.disabled = state.connecting || generatingWarp || recoveringAwg || (!state.connected && !hasProfiles);
-  btnConn.classList.toggle("btn-primary", hasProfiles);
-  btnConn.classList.toggle("btn-secondary", !hasProfiles);
+  if (isCancelling) {
+    btnConn.textContent = tr.cancellingConnect;
+    btnConn.disabled = true;
+    btnConn.classList.remove("btn-primary");
+    btnConn.classList.add("btn-secondary");
+  } else if (isBusy) {
+    btnConn.textContent = tr.cancelConnect;
+    btnConn.disabled = false;
+    btnConn.classList.remove("btn-primary");
+    btnConn.classList.add("btn-secondary");
+  } else {
+    btnConn.textContent = state.connected ? tr.disconnect : tr.connect;
+    btnConn.disabled = generatingWarp || recoveringAwg || (!state.connected && !hasProfiles);
+    btnConn.classList.toggle("btn-primary", hasProfiles);
+    btnConn.classList.toggle("btn-secondary", !hasProfiles);
+  }
 
   const btnOnboardWarp = el("btn-onboard-warp");
   if (btnOnboardWarp) {
-    btnOnboardWarp.textContent = generatingWarp ? tr.quickWarpBusy : tr.quickWarpBtn;
-    btnOnboardWarp.disabled = generatingWarp || state.connecting;
+    btnOnboardWarp.textContent = (generatingWarp || isProvisioning) ? tr.quickWarpBusy : tr.quickWarpBtn;
+    btnOnboardWarp.disabled = generatingWarp || isBusy;
   }
 
   const btnQuickWarp = el("btn-quick-warp");
   if (btnQuickWarp) {
-    btnQuickWarp.textContent = generatingWarp ? tr.quickWarpBusy : tr.quickWarpBtn;
-    btnQuickWarp.disabled = generatingWarp || state.connecting;
+    btnQuickWarp.textContent = (generatingWarp || isProvisioning) ? tr.quickWarpBusy : tr.quickWarpBtn;
+    btnQuickWarp.disabled = generatingWarp || isBusy;
     btnQuickWarp.classList.toggle("btn-primary", !hasProfiles);
     btnQuickWarp.classList.toggle("btn-secondary", hasProfiles);
   }
@@ -377,6 +399,8 @@ function renderStatusAndTelemetry() {
   el("val-proxy-uri").textContent = lri(state.proxyUri || "");
   if (state.lastError) {
     showError(state.lastError);
+  } else {
+    showError("");
   }
   const chModal = el("modal-channel");
   if (chModal) {
@@ -899,6 +923,9 @@ async function runQuickWarp(forceNew) {
   try {
     const res = await api().QuickConnectWarp(!!forceNew);
     await refreshBootstrap();
+    if (!res || res.cancelled) {
+      return;
+    }
     const tr = t();
     if (Array.isArray(res?.appliedClients) && res.appliedClients.length > 0) {
       showToast(tr.toastQuickWarpApplied(res.appliedClients.join(", ")));
@@ -909,7 +936,9 @@ async function runQuickWarp(forceNew) {
     }
     await runVerifyRoute();
   } catch (err) {
-    showError(String(err));
+    if (!/cancelled|canceled/i.test(String(err))) {
+      showError(String(err));
+    }
   } finally {
     generatingWarp = false;
     applyStaticLabels();
@@ -1069,7 +1098,10 @@ function wireEvents() {
       s.theme = s.theme === "dark" ? "light" : "dark";
     })
   );
-  el("btn-dismiss-error").addEventListener("click", () => showError(""));
+  el("btn-dismiss-error").addEventListener("click", () => {
+    showError("");
+    api().ClearLastError?.(state?.lastErrorEpoch || 0);
+  });
 
   el("btn-onboard-warp").addEventListener("click", () => runQuickWarp(false));
   el("btn-onboard-conf").addEventListener("click", () => el("btn-import-conf").click());
@@ -1083,7 +1115,14 @@ function wireEvents() {
   el("btn-primary-connect").addEventListener("click", async () => {
     try {
       showError("");
-      if (state.connected) {
+      const ph = state?.phase || (state?.connecting ? "connecting" : (state?.connected ? "connected" : "idle"));
+      if (ph === "connecting" || ph === "provisioning") {
+        if (api().CancelOrDisconnect) {
+          await api().CancelOrDisconnect();
+        } else {
+          await api().Disconnect();
+        }
+      } else if (state.connected) {
         await api().Disconnect();
       } else {
         const target = state.activeProfileId || state.settings.activeProfileId || state.profiles?.[0]?.id || "";
@@ -1442,9 +1481,12 @@ function subscribeRuntimeEvents() {
     if (!state || !snap) return;
     state.connected = snap.connected;
     state.connecting = snap.connecting;
+    state.phase = snap.phase;
+    state.opEpoch = snap.opEpoch;
     state.connectedSinceUnix = snap.connectedSinceUnix;
     state.activeProfileId = snap.activeProfileId;
     state.lastError = snap.lastError;
+    state.lastErrorEpoch = snap.lastErrorEpoch;
     state.stats = snap.stats;
     state.clients = snap.clients;
     state.guardEvents = snap.guardEvents;

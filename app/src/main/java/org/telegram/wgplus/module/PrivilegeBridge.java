@@ -26,7 +26,9 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -68,6 +70,7 @@ public final class PrivilegeBridge {
     private static volatile boolean sLastDaemonAlive;
     private static volatile int sLastDaemonUid = -1;
     private static volatile long sLastDaemonLaunchMs;
+    private static final ConcurrentHashMap<Integer, Boolean> sLastDaemonImpSent = new ConcurrentHashMap<>();
     private static final AtomicLong sSuInvocations = new AtomicLong(0L);
     private static final AtomicLong sDaemonBootstrapCount = new AtomicLong(0L);
     private static volatile String sLastSuReason = "none";
@@ -351,6 +354,7 @@ public final class PrivilegeBridge {
         sLastDaemonAlive = false;
         sLastDaemonUid = -1;
         sLastDaemonPingMs = 0L;
+        sLastDaemonImpSent.clear();
         resetDaemonBootstrapBackoff();
         return stopped;
     }
@@ -487,6 +491,7 @@ public final class PrivilegeBridge {
         sLastDaemonAlive = true;
         sLastDaemonUid = uid;
         sLastDaemonPingMs = System.currentTimeMillis();
+        sLastDaemonImpSent.clear();
     }
 
     public static void cacheResolvedTxCode(Context context, int txCode) {
@@ -591,9 +596,12 @@ public final class PrivilegeBridge {
             return "";
         }
         StringBuilder csv = new StringBuilder();
+        String modulePkg = context.getPackageName();
         if (targets != null) {
             for (String t : targets) {
-                if (DaemonProcessHelper.isSafeToken(t)) {
+                if (DaemonProcessHelper.isSafeToken(t)
+                        && !"NONE".equalsIgnoreCase(t)
+                        && !t.equals(modulePkg)) {
                     if (csv.length() > 0) {
                         csv.append(',');
                     }
@@ -601,9 +609,8 @@ public final class PrivilegeBridge {
                 }
             }
         }
-        String targetArg = csv.length() > 0 ? csv.toString() : "org.telegram.plus,org.telegram.messenger,org.telegram.gold";
+        String targetArg = csv.length() > 0 ? csv.toString() : "NONE";
         String quotedApk = DaemonProcessHelper.shellQuoteSingle(apkPath);
-        String modulePkg = context.getPackageName();
         if (quotedApk.isEmpty() || !DaemonProcessHelper.isSafeToken(modulePkg)) {
             return "";
         }
@@ -783,14 +790,119 @@ public final class PrivilegeBridge {
         }
 
         // Tier 2: Built-in standalone wgplus_daemon (applies BOTH setProcessImportant & oom_score_adj under uid=0)
+        // Skip redundant daemon socket RPC when direct Binder succeeded on non-root and daemon was already notified.
+        Boolean prevImp = sLastDaemonImpSent.get(pid);
+        boolean needDaemonCall = !important
+                || prevImp == null
+                || !prevImp
+                || !binderOk
+                || sLastDaemonUid == 0;
+        if (needDaemonCall && isStandaloneDaemonAlive(context)) {
+            if (!important || !(binderOk && sLastDaemonUid > 0 && Boolean.TRUE.equals(prevImp))) {
+                String resp = sendDaemonCommand(context, "IMP " + pid + " " + (important ? "1" : "0"), 1500);
+                if (resp != null && resp.startsWith("OK")) {
+                    if (important) {
+                        if (sLastDaemonImpSent.size() > 64) {
+                            sLastDaemonImpSent.clear();
+                        }
+                        sLastDaemonImpSent.put(pid, Boolean.TRUE);
+                    } else {
+                        sLastDaemonImpSent.remove(pid);
+                    }
+                    return true;
+                }
+            }
+        }
+        if (binderOk) {
+            if (important) {
+                sLastDaemonImpSent.put(pid, Boolean.TRUE);
+            } else {
+                sLastDaemonImpSent.remove(pid);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    public static boolean syncDaemonTargets(Context context, Collection<String> targets) {
+        if (context == null || Looper.myLooper() == Looper.getMainLooper()) {
+            return false;
+        }
+        String modulePkg = context.getPackageName();
+        StringBuilder csv = new StringBuilder();
+        if (targets != null) {
+            for (String t : targets) {
+                if (DaemonProcessHelper.isSafeToken(t)
+                        && !"NONE".equalsIgnoreCase(t)
+                        && !t.equals(modulePkg)) {
+                    if (csv.length() > 0) {
+                        csv.append(',');
+                    }
+                    csv.append(t);
+                }
+            }
+        }
+        String arg = csv.length() > 0 ? csv.toString() : "NONE";
+        if (!isStandaloneDaemonAlive(context)) {
+            return false;
+        }
+        String resp = sendDaemonCommand(context, "SET_TARGETS " + arg, 3000);
+        return resp != null && resp.startsWith("OK");
+    }
+
+    public static boolean applyPackageContinuityExemptions(Context context, String pkg) {
+        if (context == null || !DaemonProcessHelper.isSafeToken(pkg) || Looper.myLooper() == Looper.getMainLooper()) {
+            return false;
+        }
         if (isStandaloneDaemonAlive(context)) {
-            String resp = sendDaemonCommand(context, "IMP " + pid + " " + (important ? "1" : "0"), 1500);
+            String resp = sendDaemonCommand(context, "EXEMPT_PKG " + pkg, 8000);
             if (resp != null && resp.startsWith("OK")) {
                 return true;
             }
         }
-        if (binderOk) {
-            return true;
+        String modulePkg = context.getPackageName();
+        String listenerComp = modulePkg + "/" + KeepaliveBridgeListenerService.class.getName();
+        String cmd = DaemonProcessHelper.buildSinglePackageExemptionsShellScript(modulePkg, pkg, listenerComp, false);
+        if (cmd.isEmpty()) {
+            return false;
+        }
+        if (BuiltinAdbKeyManager.isPaired(context)) {
+            try {
+                return WgAdbConnectionManager.getInstance(context).runShellCommand(cmd, 8000).ok;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (hasRootAccess()) {
+            return runRootCommand(cmd, 8000).ok;
+        }
+        return false;
+    }
+
+    public static boolean revokePackageContinuity(Context context, String pkg) {
+        if (context == null
+                || !DaemonProcessHelper.isSafeToken(pkg)
+                || pkg.equals(context.getPackageName())
+                || Looper.myLooper() == Looper.getMainLooper()) {
+            return false;
+        }
+        if (isStandaloneDaemonAlive(context)) {
+            String resp = sendDaemonCommand(context, "REVOKE " + pkg, 8000);
+            if (resp != null && resp.startsWith("OK")) {
+                return true;
+            }
+        }
+        String cmd = DaemonProcessHelper.buildRevokePackageExemptionsShellScript(context.getPackageName(), pkg);
+        if (cmd.isEmpty()) {
+            return false;
+        }
+        if (BuiltinAdbKeyManager.isPaired(context)) {
+            try {
+                return WgAdbConnectionManager.getInstance(context).runShellCommand(cmd, 8000).ok;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (hasRootAccess()) {
+            return runRootCommand(cmd, 8000).ok;
         }
         return false;
     }

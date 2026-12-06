@@ -18,6 +18,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -36,6 +37,8 @@ public final class ContinuityBridgeManager {
     private static final String PREFS_NAME = "wg_plus_module_continuity_prefs";
     private static final String KEY_STEALTH_HYBRID_ENABLED = "stealth_hybrid_enabled";
     private static final String KEY_WANTED_PACKAGES = "wanted_telegram_packages";
+    private static final String KEY_DISALLOWED_PACKAGES = "disallowed_telegram_packages";
+    private static final String KEY_REVOKED_CLEANED_PACKAGES = "revoked_cleaned_telegram_packages";
 
     public static final String TELEGRAM_KEEPALIVE_SERVICE = "org.telegram.messenger.NotificationsService";
     private static final String PKG_PLUS = "org.telegram.plus";
@@ -64,6 +67,8 @@ public final class ContinuityBridgeManager {
     );
 
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+    private static final Object PREFS_STATE_LOCK = new Object();
+    private static final Set<String> sAppliedExemptPackages = ConcurrentHashMap.newKeySet();
     private static final ConcurrentHashMap<Integer, Long> sElevatedPids = new ConcurrentHashMap<>();
     private static volatile boolean sExemptionsAppliedOnce;
     private static final AtomicBoolean sWifiCallbackRegistered = new AtomicBoolean(false);
@@ -158,32 +163,197 @@ public final class ContinuityBridgeManager {
         if (context == null) {
             return Collections.emptySet();
         }
-        Set<String> stored = prefs(context).getStringSet(KEY_WANTED_PACKAGES, null);
-        HashSet<String> result = new HashSet<>();
-        if (stored != null && !stored.isEmpty()) {
-            result.addAll(stored);
+        Set<String> stored;
+        Set<String> disallowed;
+        synchronized (PREFS_STATE_LOCK) {
+            SharedPreferences p = prefs(context);
+            stored = new HashSet<>(p.getStringSet(KEY_WANTED_PACKAGES, Collections.emptySet()));
+            disallowed = new HashSet<>(p.getStringSet(KEY_DISALLOWED_PACKAGES, Collections.emptySet()));
         }
-        for (String pkg : DEFAULT_TARGET_PACKAGES) {
-            if (isPackageInstalled(context, pkg)) {
+        Map<String, Boolean> hookStates = KeepaliveStatusProvider.getHookedPackageAwakeStates(context);
+        PackageManager pm = null;
+        try {
+            pm = context.getPackageManager();
+        } catch (Throwable ignored) {
+        }
+        String selfPkg = context.getPackageName();
+
+        HashSet<String> result = new HashSet<>();
+        if (stored != null) {
+            for (String pkg : stored) {
+                if (pkg == null || pkg.isEmpty() || pkg.equals(selfPkg)) {
+                    continue;
+                }
+                if (disallowed != null && disallowed.contains(pkg)) {
+                    continue;
+                }
+                if (Boolean.FALSE.equals(hookStates.get(pkg))) {
+                    continue;
+                }
+                if (pm == null || isPackageInstalled(context, pkg)) {
+                    result.add(pkg);
+                }
+            }
+        }
+        for (Map.Entry<String, Boolean> e : hookStates.entrySet()) {
+            String pkg = e.getKey();
+            if (pkg == null || pkg.isEmpty() || pkg.equals(selfPkg) || !Boolean.TRUE.equals(e.getValue())) {
+                continue;
+            }
+            if (disallowed != null && disallowed.contains(pkg)) {
+                continue;
+            }
+            if (pm == null || isPackageInstalled(context, pkg)) {
                 result.add(pkg);
             }
         }
         return result;
     }
 
-    public static void markPackageAwakeWanted(Context context, String pkg, boolean wanted) {
-        if (context == null || pkg == null || pkg.isEmpty()) {
+    public static boolean markPackageAwakeWanted(Context context, String pkg, boolean wanted) {
+        if (context == null || pkg == null || pkg.isEmpty() || pkg.equals(context.getPackageName())) {
+            return false;
+        }
+        synchronized (PREFS_STATE_LOCK) {
+            SharedPreferences p = prefs(context);
+            HashSet<String> wantedSet = new HashSet<>(p.getStringSet(KEY_WANTED_PACKAGES, Collections.emptySet()));
+            HashSet<String> disallowedSet = new HashSet<>(p.getStringSet(KEY_DISALLOWED_PACKAGES, Collections.emptySet()));
+            boolean changed;
+            if (wanted) {
+                boolean added = wantedSet.add(pkg);
+                boolean removedDis = disallowedSet.remove(pkg);
+                changed = added || removedDis;
+            } else {
+                boolean removed = wantedSet.remove(pkg);
+                boolean addedDis = disallowedSet.add(pkg);
+                changed = removed || addedDis;
+                sAppliedExemptPackages.remove(pkg);
+            }
+            if (changed) {
+                p.edit()
+                        .putStringSet(KEY_WANTED_PACKAGES, wantedSet)
+                        .putStringSet(KEY_DISALLOWED_PACKAGES, disallowedSet)
+                        .apply();
+            }
+            return changed;
+        }
+    }
+
+    public static void resetRevocationCache(Context context) {
+        sAppliedExemptPackages.clear();
+        if (context == null) {
             return;
         }
-        HashSet<String> set = new HashSet<>(prefs(context).getStringSet(KEY_WANTED_PACKAGES, new HashSet<>()));
-        boolean changed;
-        if (wanted) {
-            changed = set.add(pkg);
-        } else {
-            changed = set.remove(pkg);
+        synchronized (PREFS_STATE_LOCK) {
+            prefs(context).edit().remove(KEY_REVOKED_CLEANED_PACKAGES).apply();
         }
+    }
+
+    public static void syncActiveTargetStateFromHeartbeat(Context context, String pkg, boolean activeWanted) {
+        if (context == null || pkg == null || pkg.isEmpty() || pkg.equals(context.getPackageName())) {
+            return;
+        }
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        boolean changed = markPackageAwakeWanted(appCtx, pkg, activeWanted);
         if (changed) {
-            prefs(context).edit().putStringSet(KEY_WANTED_PACKAGES, set).apply();
+            reconcileScopedContinuityTargetsAsync(appCtx, false);
+        }
+    }
+
+    public static List<String> collectActiveContinuityTargetsAndModule(Context context) {
+        if (context == null) {
+            return Collections.emptyList();
+        }
+        ArrayList<String> pkgs = new ArrayList<>();
+        String selfPkg = context.getPackageName();
+        if (selfPkg != null && !selfPkg.isEmpty()) {
+            pkgs.add(selfPkg);
+        }
+        for (String p : getWantedPackages(context)) {
+            if (p != null && !p.isEmpty() && !pkgs.contains(p) && isPackageInstalled(context, p)) {
+                pkgs.add(p);
+            }
+        }
+        return pkgs;
+    }
+
+    public static void reconcileScopedContinuityTargetsAsync(Context context, boolean forceRevokeSweep) {
+        if (context == null) {
+            return;
+        }
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        WORKER.execute(() -> reconcileScopedContinuityTargetsInternal(appCtx, forceRevokeSweep));
+    }
+
+    static void reconcileScopedContinuityTargetsInternal(Context appCtx, boolean forceRevokeSweep) {
+        if (appCtx == null) {
+            return;
+        }
+        try {
+            boolean stealthEnabled = isStealthHybridEnabled(appCtx);
+            Set<String> activeWanted = stealthEnabled ? getWantedPackages(appCtx) : Collections.emptySet();
+            KeepaliveBridgeListenerService.syncBindings();
+
+            boolean daemonAlive = PrivilegeBridge.isStandaloneDaemonAlive(appCtx);
+            if (daemonAlive) {
+                PrivilegeBridge.syncDaemonTargets(appCtx, activeWanted);
+            }
+
+            boolean canRevokeOs = daemonAlive
+                    || BuiltinAdbKeyManager.isPaired(appCtx)
+                    || PrivilegeBridge.isRootAvailablePassive(appCtx);
+            if (!canRevokeOs) {
+                return;
+            }
+
+            HashSet<String> cleanedSnapshot;
+            synchronized (PREFS_STATE_LOCK) {
+                cleanedSnapshot = new HashSet<>(
+                        prefs(appCtx).getStringSet(KEY_REVOKED_CLEANED_PACKAGES, Collections.emptySet())
+                );
+            }
+            HashSet<String> removedCleaned = new HashSet<>();
+            HashSet<String> addedCleaned = new HashSet<>();
+
+            for (String activePkg : activeWanted) {
+                if (cleanedSnapshot.contains(activePkg) || !sAppliedExemptPackages.contains(activePkg)) {
+                    if (PrivilegeBridge.applyPackageContinuityExemptions(appCtx, activePkg)) {
+                        sAppliedExemptPackages.add(activePkg);
+                        if (cleanedSnapshot.contains(activePkg)) {
+                            removedCleaned.add(activePkg);
+                        }
+                    }
+                }
+            }
+
+            String selfPkg = appCtx.getPackageName();
+            for (String installedPkg : getInstalledTargetPackages(appCtx)) {
+                if (installedPkg == null || installedPkg.equals(selfPkg) || activeWanted.contains(installedPkg)) {
+                    continue;
+                }
+                if (forceRevokeSweep || !cleanedSnapshot.contains(installedPkg)) {
+                    if (PrivilegeBridge.revokePackageContinuity(appCtx, installedPkg)) {
+                        sAppliedExemptPackages.remove(installedPkg);
+                        if (!cleanedSnapshot.contains(installedPkg)) {
+                            addedCleaned.add(installedPkg);
+                        }
+                    }
+                }
+            }
+
+            if (!removedCleaned.isEmpty() || !addedCleaned.isEmpty()) {
+                synchronized (PREFS_STATE_LOCK) {
+                    SharedPreferences p = prefs(appCtx);
+                    HashSet<String> latest = new HashSet<>(
+                            p.getStringSet(KEY_REVOKED_CLEANED_PACKAGES, Collections.emptySet())
+                    );
+                    latest.removeAll(removedCleaned);
+                    latest.addAll(addedCleaned);
+                    p.edit().putStringSet(KEY_REVOKED_CLEANED_PACKAGES, latest).apply();
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "reconcileScopedContinuityTargets warning: " + t.getMessage());
         }
     }
 
@@ -316,13 +486,14 @@ public final class ContinuityBridgeManager {
                         try {
                             if (!PrivilegeBridge.isStandaloneDaemonAlive(appCtx)) {
                                 if (PrivilegeBridge.isRootAvailablePassive(appCtx)) {
-                                    List<String> pkgs = collectInstalledTargetsAndModule(appCtx);
+                                    List<String> pkgs = collectActiveContinuityTargetsAndModule(appCtx);
                                     String listenerComp = appCtx.getPackageName() + "/" + KeepaliveBridgeListenerService.class.getName();
                                     PrivilegeBridge.bootstrapRootOncePerBoot(appCtx, pkgs, listenerComp, true);
                                 } else {
                                     WgAdbConnectionManager.getInstance(appCtx).bootstrapSovereignShell(true);
                                 }
                             }
+                            reconcileScopedContinuityTargetsInternal(appCtx, false);
                         } catch (Throwable ignored) {
                         }
                     });
@@ -358,8 +529,9 @@ public final class ContinuityBridgeManager {
         Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         boolean stealthEnabled = isStealthHybridEnabled(appCtx);
 
+        boolean wantedChanged = false;
         if (targetPkg != null && !targetPkg.isEmpty()) {
-            markPackageAwakeWanted(appCtx, targetPkg, wantsAlwaysAwake);
+            wantedChanged = markPackageAwakeWanted(appCtx, targetPkg, wantsAlwaysAwake);
         }
 
         boolean listenerEnabled = KeepaliveBridgeListenerService.isNotificationListenerEnabled(appCtx);
@@ -376,11 +548,12 @@ public final class ContinuityBridgeManager {
         boolean privilegeReady = daemonAlive || rootReady || selfPrivileged || builtinAdbPaired;
 
         if (!stealthEnabled || !wantsAlwaysAwake) {
-            if (targetPid > 0 && privilegeReady && sElevatedPids.containsKey(targetPid)) {
+            if (targetPid > 0 && privilegeReady) {
                 PrivilegeBridge.applyProcessImportant(appCtx, targetPid, false);
                 sElevatedPids.remove(targetPid);
             }
             KeepaliveBridgeListenerService.syncBindings();
+            reconcileScopedContinuityTargetsAsync(appCtx, false);
             return new StealthSnapshot(
                     stealthEnabled,
                     false,
@@ -409,6 +582,9 @@ public final class ContinuityBridgeManager {
             }
             if (!listenerConnected) {
                 PrivilegeBridge.applyProcessImportant(appCtx, Process.myPid(), true);
+            }
+            if (wantedChanged) {
+                reconcileScopedContinuityTargetsAsync(appCtx, false);
             }
         }
 
@@ -467,7 +643,7 @@ public final class ContinuityBridgeManager {
         boolean daemonAlive = PrivilegeBridge.isStandaloneDaemonAlive(appCtx);
         boolean selfPrivileged = PrivilegeBridge.hasSelfProcessLimitPermission(appCtx);
         boolean builtinAdbPaired = isWirelessAdbUsable(appCtx);
-        List<String> pkgs = collectInstalledTargetsAndModule(appCtx);
+        List<String> pkgs = collectActiveContinuityTargetsAndModule(appCtx);
         String listenerComp = appCtx.getPackageName() + "/" + KeepaliveBridgeListenerService.class.getName();
 
         boolean rootBootstrapped = false;
@@ -482,6 +658,9 @@ public final class ContinuityBridgeManager {
             PrivilegeBridge.selfHealNotificationListener(appCtx);
             if (!PrivilegeBridge.hasExemptionsAppliedThisBoot(appCtx)) {
                 sExemptionsAppliedOnce = PrivilegeBridge.applyOsContinuityExemptions(appCtx, pkgs, listenerComp, true);
+                if (sExemptionsAppliedOnce) {
+                    sAppliedExemptPackages.addAll(pkgs);
+                }
             } else {
                 sExemptionsAppliedOnce = true;
             }
@@ -504,6 +683,7 @@ public final class ContinuityBridgeManager {
 
         KeepaliveBridgeListenerService.syncBindings();
         notifyInstalledTelegramServices(appCtx);
+        reconcileScopedContinuityTargetsAsync(appCtx, false);
         return captureStatusSnapshot(appCtx);
     }
 
@@ -545,9 +725,11 @@ public final class ContinuityBridgeManager {
         sExemptionsAppliedOnce = true;
         WORKER.execute(() -> {
             try {
-                List<String> pkgs = collectInstalledTargetsAndModule(appCtx);
+                List<String> pkgs = collectActiveContinuityTargetsAndModule(appCtx);
                 String listenerComp = appCtx.getPackageName() + "/" + KeepaliveBridgeListenerService.class.getName();
-                PrivilegeBridge.applyOsContinuityExemptions(appCtx, pkgs, listenerComp, grantListener);
+                if (PrivilegeBridge.applyOsContinuityExemptions(appCtx, pkgs, listenerComp, grantListener)) {
+                    sAppliedExemptPackages.addAll(pkgs);
+                }
             } catch (Throwable ignored) {
             }
         });
@@ -561,18 +743,8 @@ public final class ContinuityBridgeManager {
                 }
                 sElevatedPids.remove(pid);
             }
+            reconcileScopedContinuityTargetsInternal(appCtx, false);
         });
-    }
-
-    private static List<String> collectInstalledTargetsAndModule(Context context) {
-        ArrayList<String> pkgs = new ArrayList<>();
-        pkgs.add(context.getPackageName());
-        for (String p : DEFAULT_TARGET_PACKAGES) {
-            if (isPackageInstalled(context, p) && !pkgs.contains(p)) {
-                pkgs.add(p);
-            }
-        }
-        return pkgs;
     }
 
     private static List<Integer> resolveRunningPidsViaDaemon(Context context, String pkg) {

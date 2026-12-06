@@ -65,7 +65,7 @@ func GetSocksAuthRejectCount() int64 {
 	return socksAuthRejectCount.Load()
 }
 
-	// ResetSocksAuthRejectCount resets the SOCKS5 auth rejection counter (e.g., after credential sync).
+// ResetSocksAuthRejectCount resets the SOCKS5 auth rejection counter (e.g., after credential sync).
 func ResetSocksAuthRejectCount() {
 	socksAuthRejectCount.Store(0)
 	socksEofAborts.Store(0)
@@ -77,6 +77,7 @@ func ResetSocksAuthRejectCount() {
 	socksAuthLastLogAt = time.Time{}
 	socksAuthLastReason = ""
 	socksAuthLogsMu.Unlock()
+	resetAuthShield()
 }
 
 var (
@@ -143,13 +144,13 @@ func getTcpDialTelemetrySnapshot() map[string]any {
 		}
 	}
 	codes := map[string]uint64{
-		"0x01_general":    socksReplyErrCnts[1].Load(),
-		"0x03_netUnreach": socksReplyErrCnts[3].Load(),
+		"0x01_general":     socksReplyErrCnts[1].Load(),
+		"0x03_netUnreach":  socksReplyErrCnts[3].Load(),
 		"0x04_hostUnreach": socksReplyErrCnts[4].Load(),
-		"0x05_refused":    socksReplyErrCnts[5].Load(),
-		"0x06_ttl":        socksReplyErrCnts[6].Load(),
-		"0x07_cmd":        socksReplyErrCnts[7].Load(),
-		"0x08_atyp":       socksReplyErrCnts[8].Load(),
+		"0x05_refused":     socksReplyErrCnts[5].Load(),
+		"0x06_ttl":         socksReplyErrCnts[6].Load(),
+		"0x07_cmd":         socksReplyErrCnts[7].Load(),
+		"0x08_atyp":        socksReplyErrCnts[8].Load(),
 	}
 	return map[string]any{
 		"total":         tcpDialTotal.Load(),
@@ -356,6 +357,7 @@ func readSocks5HandshakeAndReqWithLabel(client net.Conn) (cmd byte, host string,
 			_, _ = client.Write([]byte{0x05, 0xFF})
 			socksMissingMethodCount.Add(1)
 			recordSocksAuthReject("client omitted user/pass method 0x02")
+			tarpitBadAuthAttempt(client)
 			return 0, "", 0, "", false
 		}
 		if _, err := client.Write([]byte{0x05, 0x02}); err != nil {
@@ -372,6 +374,7 @@ func readSocks5HandshakeAndReqWithLabel(client net.Conn) (cmd byte, host string,
 			_, _ = client.Write([]byte{0x01, 0x01})
 			socksBadPasswordCount.Add(1)
 			recordSocksAuthReject("invalid rfc1929 subnegotiation header")
+			tarpitBadAuthAttempt(client)
 			return 0, "", 0, "", false
 		}
 		uBuf := make([]byte, int(subHdr[1]))
@@ -408,8 +411,10 @@ func readSocks5HandshakeAndReqWithLabel(client net.Conn) (cmd byte, host string,
 			_, _ = client.Write([]byte{0x01, 0x01})
 			socksBadPasswordCount.Add(1)
 			recordSocksAuthReject("username/password mismatch")
+			tarpitBadAuthAttempt(client)
 			return 0, "", 0, "", false
 		}
+		recordAuthSuccess(client.RemoteAddr())
 		if _, err := client.Write([]byte{0x01, 0x00}); err != nil {
 			return 0, "", 0, "", false
 		}
@@ -522,6 +527,252 @@ func handleTcpConnect(ctx context.Context, client net.Conn, dialer udpDialer, ho
 	handleTcpConnectTracked(ctx, client, dialer, host, dstPort, "local-client")
 }
 
+type ttfbTrackingConn struct {
+	net.Conn
+	worker    *stripedWorker
+	txStarted atomic.Bool
+	firstRx   atomic.Bool
+	stopped   atomic.Bool
+	armOnce   sync.Once
+	stopOnce  sync.Once
+	timerMu   sync.Mutex
+	timer     *time.Timer
+}
+
+func (c *ttfbTrackingConn) stopTimer() {
+	c.stopOnce.Do(func() {
+		c.stopped.Store(true)
+		c.timerMu.Lock()
+		t := c.timer
+		c.timer = nil
+		c.timerMu.Unlock()
+		if t != nil {
+			t.Stop()
+		}
+	})
+}
+
+func (c *ttfbTrackingConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n > 0 && !c.firstRx.Load() && !c.stopped.Load() {
+		c.txStarted.Store(true)
+		c.armOnce.Do(func() {
+			if c.worker == nil || c.stopped.Load() || c.firstRx.Load() {
+				return
+			}
+			w := c.worker
+			t := time.AfterFunc(2200*time.Millisecond, func() {
+				if !c.firstRx.Load() && !c.stopped.Load() && c.txStarted.Load() {
+					markStripedWorkerTtfbStall(w)
+				}
+			})
+			c.timerMu.Lock()
+			if c.firstRx.Load() || c.stopped.Load() {
+				t.Stop()
+			} else {
+				c.timer = t
+			}
+			c.timerMu.Unlock()
+		})
+	}
+	return n, err
+}
+
+func (c *ttfbTrackingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		if c.firstRx.CompareAndSwap(false, true) {
+			c.stopTimer()
+		}
+		if c.worker != nil {
+			c.worker.lastRxNano.Store(time.Now().UnixNano())
+		}
+	}
+	return n, err
+}
+
+func (c *ttfbTrackingConn) Close() error {
+	c.stopTimer()
+	return c.Conn.Close()
+}
+
+func (c *ttfbTrackingConn) CloseWrite() error {
+	if wc, ok := c.Conn.(writeCloserConn); ok {
+		return wc.CloseWrite()
+	}
+	return c.Conn.Close()
+}
+
+func computeAuxHedgeDelay() time.Duration {
+	mu.Lock()
+	var primaryEwma int64
+	if len(activeWorkers) > 0 && activeWorkers[0] != nil {
+		primaryEwma = activeWorkers[0].ewmaRttMs.Load()
+	}
+	mu.Unlock()
+	if primaryEwma <= 0 {
+		return 350 * time.Millisecond
+	}
+	d := time.Duration(primaryEwma*2) * time.Millisecond
+	if d < 240*time.Millisecond {
+		d = 240 * time.Millisecond
+	}
+	if d > 550*time.Millisecond {
+		d = 550 * time.Millisecond
+	}
+	return d
+}
+
+func dialHedgedSocksTcp(ctx context.Context, auxDialer udpDialer, auxWorker *stripedWorker, primaryDialer udpDialer, targetAddr string) (net.Conn, *stripedWorker, bool, error) {
+	type dialRes struct {
+		conn    net.Conn
+		err     error
+		elapsed int64
+	}
+	auxCh := make(chan dialRes, 1)
+	auxCtx, auxCancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+	t0 := time.Now()
+	go func() {
+		c, e := auxDialer.DialContext(auxCtx, "tcp", targetAddr)
+		el := time.Since(t0).Milliseconds()
+		if el < 1 {
+			el = 1
+		}
+		auxCh <- dialRes{conn: c, err: e, elapsed: el}
+	}()
+
+	drainLoser := func(ch <-chan dialRes, cancelFn context.CancelFunc) {
+		cancelFn()
+		go func() {
+			defer func() {
+				_ = recover()
+			}()
+			r := <-ch
+			if r.err == nil && r.conn != nil {
+				_ = r.conn.Close()
+			}
+		}()
+	}
+
+	hedgeDelay := computeAuxHedgeDelay()
+	hedgeTimer := time.NewTimer(hedgeDelay)
+	select {
+	case r := <-auxCh:
+		hedgeTimer.Stop()
+		if r.err == nil && r.conn != nil {
+			auxCancel()
+			updateWorkerEwma(auxWorker, r.elapsed)
+			return r.conn, auxWorker, true, nil
+		}
+		auxCancel()
+		markStripedDialerFailed(auxDialer)
+		fbCtx, fbCancel := context.WithTimeout(ctx, 10*time.Second)
+		tPrim := time.Now()
+		c, err := primaryDialer.DialContext(fbCtx, "tcp", targetAddr)
+		fbCancel()
+		if err == nil && c != nil {
+			el := time.Since(tPrim).Milliseconds()
+			if el < 1 {
+				el = 1
+			}
+			mu.Lock()
+			var pw *stripedWorker
+			if len(activeWorkers) > 0 && activeWorkers[0] != nil && activeWorkers[0].tnet == primaryDialer {
+				pw = activeWorkers[0]
+			}
+			mu.Unlock()
+			updateWorkerEwma(pw, el)
+			auxHedgedDials.Add(1)
+		}
+		return c, nil, false, err
+	case <-ctx.Done():
+		hedgeTimer.Stop()
+		drainLoser(auxCh, auxCancel)
+		return nil, nil, false, ctx.Err()
+	case <-hedgeTimer.C:
+	}
+
+	primCh := make(chan dialRes, 1)
+	primCtx, primCancel := context.WithTimeout(ctx, 10*time.Second)
+	tPrim := time.Now()
+	go func() {
+		c, e := primaryDialer.DialContext(primCtx, "tcp", targetAddr)
+		el := time.Since(tPrim).Milliseconds()
+		if el < 1 {
+			el = 1
+		}
+		primCh <- dialRes{conn: c, err: e, elapsed: el}
+	}()
+
+	var auxErr error
+	var auxDone bool
+	for {
+		select {
+		case r := <-auxCh:
+			auxDone = true
+			if r.err == nil && r.conn != nil {
+				auxCancel()
+				drainLoser(primCh, primCancel)
+				updateWorkerEwma(auxWorker, r.elapsed)
+				return r.conn, auxWorker, true, nil
+			}
+			auxCancel()
+			auxErr = r.err
+			markStripedDialerFailed(auxDialer)
+			// Only primary remains; wait cleanly below.
+			r2 := <-primCh
+			primCancel()
+			if r2.err == nil && r2.conn != nil {
+				mu.Lock()
+				var pw *stripedWorker
+				if len(activeWorkers) > 0 && activeWorkers[0] != nil && activeWorkers[0].tnet == primaryDialer {
+					pw = activeWorkers[0]
+				}
+				mu.Unlock()
+				updateWorkerEwma(pw, r2.elapsed)
+				auxHedgedDials.Add(1)
+				return r2.conn, pw, false, nil
+			}
+			return nil, nil, false, r2.err
+		case r2 := <-primCh:
+			if r2.err == nil && r2.conn != nil {
+				primCancel()
+				if !auxDone {
+					drainLoser(auxCh, auxCancel)
+				} else {
+					auxCancel()
+				}
+				markStripedDialerFailed(auxDialer)
+				auxHedgedDials.Add(1)
+				mu.Lock()
+				var pw *stripedWorker
+				if len(activeWorkers) > 0 && activeWorkers[0] != nil && activeWorkers[0].tnet == primaryDialer {
+					pw = activeWorkers[0]
+				}
+				mu.Unlock()
+				updateWorkerEwma(pw, r2.elapsed)
+				return r2.conn, pw, false, nil
+			}
+			primCancel()
+			if !auxDone {
+				r := <-auxCh
+				auxCancel()
+				if r.err == nil && r.conn != nil {
+					updateWorkerEwma(auxWorker, r.elapsed)
+					return r.conn, auxWorker, true, nil
+				}
+				markStripedDialerFailed(auxDialer)
+			} else {
+				auxCancel()
+			}
+			if r2.err != nil {
+				return nil, nil, false, r2.err
+			}
+			return nil, nil, false, auxErr
+		}
+	}
+}
+
 func handleTcpConnectTracked(ctx context.Context, client net.Conn, dialer udpDialer, host string, dstPort uint16, clientLabel string) {
 	// Fast-fail IPv6 literal dials when the tunnel has no IPv6 or IPv6 is blocked so clients
 	// (especially logged-out Telegram tgnet) immediately fall back to IPv4 DCs in <1ms.
@@ -538,26 +789,32 @@ func handleTcpConnectTracked(ctx context.Context, client net.Conn, dialer udpDia
 		return
 	}
 
-	selectedDialer, releaseStripe := selectTcpDialerForSocks(dialer)
+	selectedDialer, selectedWorker, primaryDialer, releaseStripe := selectSocksDialerPair(dialer)
 	if releaseStripe != nil {
 		defer releaseStripe()
 	}
 
 	targetAddr := net.JoinHostPort(host, strconv.Itoa(int(dstPort)))
 
-	dialTimeout := 12 * time.Second
-	usingAuxStripe := selectedDialer != dialer
-	if usingAuxStripe {
-		dialTimeout = 3500 * time.Millisecond
-	}
-	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
-	remote, err := selectedDialer.DialContext(dialCtx, "tcp", targetAddr)
-	cancel()
-	if err != nil && usingAuxStripe && ctx.Err() == nil {
-		markStripedDialerFailed(selectedDialer)
-		fbCtx, fbCancel := context.WithTimeout(ctx, 10*time.Second)
-		remote, err = dialer.DialContext(fbCtx, "tcp", targetAddr)
-		fbCancel()
+	var remote net.Conn
+	var usedWorker *stripedWorker
+	var usedAux bool
+	var err error
+	if selectedDialer != primaryDialer && primaryDialer != nil {
+		remote, usedWorker, usedAux, err = dialHedgedSocksTcp(ctx, selectedDialer, selectedWorker, primaryDialer, targetAddr)
+	} else {
+		dialCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		t0 := time.Now()
+		remote, err = selectedDialer.DialContext(dialCtx, "tcp", targetAddr)
+		cancel()
+		if err == nil && remote != nil && selectedWorker != nil {
+			el := time.Since(t0).Milliseconds()
+			if el < 1 {
+				el = 1
+			}
+			updateWorkerEwma(selectedWorker, el)
+			usedWorker = selectedWorker
+		}
 	}
 	if err != nil {
 		var repCode byte = 0x04
@@ -575,6 +832,9 @@ func handleTcpConnectTracked(ctx context.Context, client net.Conn, dialer udpDia
 	}
 	if _, isWgNet := dialer.(*fastNet); isWgNet {
 		recordTcpDialSuccess()
+	}
+	if usedAux && usedWorker != nil {
+		remote = &ttfbTrackingConn{Conn: remote, worker: usedWorker}
 	}
 	defer remote.Close()
 
@@ -604,15 +864,8 @@ func relayTcpBidirectional(ctx context.Context, client, remote net.Conn, statEnt
 	streamID := registerProxyStream(closePair)
 	defer unregisterProxyStream(streamID)
 
-	stopDone := make(chan struct{})
-	defer close(stopDone)
-	go func() {
-		select {
-		case <-ctx.Done():
-			closePair()
-		case <-stopDone:
-		}
-	}()
+	stopAfter := context.AfterFunc(ctx, closePair)
+	defer stopAfter()
 
 	done := make(chan struct{}, 2)
 	go func() {

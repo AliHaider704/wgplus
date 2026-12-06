@@ -18,12 +18,12 @@ import (
 	"golang.org/x/crypto/curve25519"
 )
 
-const defaultWarpRegURL = "https://api.cloudflareclient.com/v0a2158/reg"
+const defaultWarpRegURL = "https://api.cloudflareclient.com/v0a4471/reg"
 
 type warpRegRequest struct {
 	Key       string `json:"key"`
-	InstallID string `json:"install_id"`
-	FcmToken  string `json:"fcm_token"`
+	InstallID string `json:"install_id,omitempty"`
+	FcmToken  string `json:"fcm_token,omitempty"`
 	Tos       string `json:"tos"`
 	Model     string `json:"model"`
 	Type      string `json:"type"`
@@ -77,6 +77,7 @@ type warpGeneratedConfig struct {
 	MasqueIP      string `json:"masqueIp,omitempty"`
 	TransportMode string `json:"transportMode,omitempty"`
 	StripingMode  string `json:"stripingMode,omitempty"`
+	WgRegPending  bool   `json:"wgRegPending,omitempty"`
 }
 
 func generateWireGuardKeypair() (privB64 string, pubB64 string, err error) {
@@ -124,11 +125,40 @@ func normalizeWarpEndpointAddr(v4, host string) string {
 	return net.JoinHostPort(cleaned, "2408")
 }
 
-// GenerateWarpConfigJSON registers an anonymous Cloudflare Smart (MASQUE + WARP AWG 1.5) profile.
+// GenerateWarpConfigJSON registers an anonymous Cloudflare Smart (MASQUE + WARP) profile.
 func GenerateWarpConfigJSON() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	return generateWarpConfigJSONWithEndpoint(ctx, defaultWarpRegURL, &http.Client{Timeout: 12 * time.Second})
+	return generateWarpConfigJSONWithEndpoint(ctx, defaultWarpRegURL, cfRegSharedHttpClient)
+}
+
+// GenerateWarpConfigJSONForEpoch registers an anonymous Cloudflare Smart (MASQUE + WARP) profile
+// bound to a monotonic operation epoch so CancelAndStopTunnel(epoch) immediately aborts provisioning.
+func GenerateWarpConfigJSONForEpoch(epoch int64) (string, error) {
+	if epoch > 0 && isStartEpochCancelled(epoch, nil) {
+		return "", errTunnelCancelled
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
+	defer cancel()
+	if epoch > 0 {
+		startCtrlMu.Lock()
+		if epoch <= cancelledThroughEpoch.Load() {
+			startCtrlMu.Unlock()
+			return "", errTunnelCancelled
+		}
+		activeStartCancels[epoch] = cancel
+		startCtrlMu.Unlock()
+		defer func() {
+			startCtrlMu.Lock()
+			delete(activeStartCancels, epoch)
+			startCtrlMu.Unlock()
+		}()
+	}
+	rawJSON, err := generateWarpConfigJSONWithEndpoint(ctx, defaultWarpRegURL, cfRegSharedHttpClient)
+	if err != nil && epoch > 0 && isStartEpochCancelled(epoch, ctx) {
+		return "", errTunnelCancelled
+	}
+	return rawJSON, err
 }
 
 func popCachedAuxWarpConfig() (warpGeneratedConfig, bool) {
@@ -225,16 +255,12 @@ func registerWarpWireGuardAttempt(ctx context.Context, regURL string, httpClient
 	}
 
 	reserved := formatWarpReservedBytes(parsed.Config.ClientID)
-	awgPreset := GetAwgPreset("quic_mimicry_15")
+	// Stock Cloudflare WARP drops or rate-limits unexpected synthetic AmneziaWG junk on modern metals.
+	awgPreset := ""
 	if reserved != "" {
-		if awgPreset != "" {
-			awgPreset += ";Reserved=" + reserved
-		} else {
-			awgPreset = "Reserved=" + reserved
-		}
+		awgPreset = "Reserved=" + reserved
 	}
 
-	const quicI1 = "<b 0xc70000000108><r 8><b 0x0000449e><r 1200>"
 	peer := parsed.Config.Peers[0]
 	v4Host := ""
 	if v4Trim := strings.TrimSpace(peer.Endpoint.V4); v4Trim != "" {
@@ -249,25 +275,25 @@ func registerWarpWireGuardAttempt(ctx context.Context, regURL string, httpClient
 	}
 
 	return warpGeneratedConfig{
-		Name:          "Cloudflare WARP (AWG 1.5)",
+		Name:          "Cloudflare WARP",
 		PrivateKey:    privB64,
 		ClientIP:      clientIP,
-		DNS:           "1.1.1.1",
+		DNS:           "1.1.1.1, 1.0.0.1",
 		PeerPublicKey: strings.TrimSpace(peer.PublicKey),
 		Endpoint:      normalizeWarpEndpointAddr(peer.Endpoint.V4, peer.Endpoint.Host),
 		EndpointV4:    v4Host,
 		KeepAlive:     25,
 		MTU:           1280,
-		Jc:            4,
-		Jmin:          40,
-		Jmax:          120,
-		I1:            quicI1,
+		Jc:            0,
+		Jmin:          0,
+		Jmax:          0,
+		I1:            "",
 		Reserved:      reserved,
 		AwgParams:     awgPreset,
 		UseDoH:        true,
 		IsWarp:        true,
 		TransportMode: "auto",
-		StripingMode:  "auto",
+		StripingMode:  "single",
 	}, 200, nil
 }
 
@@ -275,7 +301,7 @@ func registerWarpWireGuardOnly(ctx context.Context, regURL string, httpClient *h
 	urls := []string{regURL}
 	backoffs := []time.Duration{1200 * time.Millisecond, 2200 * time.Millisecond}
 	if regURL == defaultWarpRegURL {
-		urls = []string{cfRegVersionURLs[1], cfRegVersionURLs[0], cfRegVersionURLs[2]}
+		urls = []string{cfRegVersionURLs[0], cfRegVersionURLs[1], cfRegVersionURLs[2]}
 	}
 
 	var lastErr error
@@ -318,27 +344,22 @@ func buildMasqueOnlyWarpConfig(creds masqueCredentials) (warpGeneratedConfig, er
 	if err != nil {
 		return warpGeneratedConfig{}, err
 	}
-	const quicI1 = "<b 0xc70000000108><r 8><b 0x0000449e><r 1200>"
-	awgPreset := GetAwgPreset("quic_mimicry_15")
-	if awgPreset != "" {
-		awgPreset += ";"
-	}
-	awgPreset += "Transport=masque;Striping=auto;MasqueKey=" + creds.PrivKeyB64 +
+	awgPreset := "Transport=masque;Striping=single;MasqueKey=" + creds.PrivKeyB64 +
 		";MasquePeerPub=" + creds.PeerPubB64 +
 		";MasqueIP=" + creds.ClientIP
 	return warpGeneratedConfig{
 		Name:          "Cloudflare Smart (MASQUE)",
 		PrivateKey:    privB64,
 		ClientIP:      creds.ClientIP,
-		DNS:           "1.1.1.1",
+		DNS:           "1.1.1.1, 1.0.0.1",
 		PeerPublicKey: "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
 		Endpoint:      "engage.cloudflareclient.com:2408",
 		KeepAlive:     25,
 		MTU:           1280,
-		Jc:            4,
-		Jmin:          40,
-		Jmax:          120,
-		I1:            quicI1,
+		Jc:            0,
+		Jmin:          0,
+		Jmax:          0,
+		I1:            "",
 		AwgParams:     awgPreset,
 		UseDoH:        true,
 		IsWarp:        true,
@@ -346,7 +367,7 @@ func buildMasqueOnlyWarpConfig(creds masqueCredentials) (warpGeneratedConfig, er
 		MasquePeerPub: creds.PeerPubB64,
 		MasqueIP:      creds.ClientIP,
 		TransportMode: "masque",
-		StripingMode:  "auto",
+		StripingMode:  "single",
 	}, nil
 }
 
@@ -403,6 +424,7 @@ func generateWarpConfigJSONWithEndpoint(ctx context.Context, regURL string, http
 			if mBuildErr != nil {
 				return "", mBuildErr
 			}
+			masqueOnly.WgRegPending = true
 			encoded, mErr := json.Marshal(masqueOnly)
 			if mErr != nil {
 				return "", mErr
@@ -417,7 +439,10 @@ func generateWarpConfigJSONWithEndpoint(ctx context.Context, regURL string, http
 		out.MasqueKey = masqueCreds.PrivKeyB64
 		out.MasquePeerPub = masqueCreds.PeerPubB64
 		out.MasqueIP = masqueCreds.ClientIP
-		out.AwgParams += ";Transport=auto;Striping=auto;MasqueKey=" + masqueCreds.PrivKeyB64 +
+		if out.AwgParams != "" {
+			out.AwgParams += ";"
+		}
+		out.AwgParams += "Transport=auto;Striping=single;MasqueKey=" + masqueCreds.PrivKeyB64 +
 			";MasquePeerPub=" + masqueCreds.PeerPubB64 +
 			";MasqueIP=" + masqueCreds.ClientIP
 	}

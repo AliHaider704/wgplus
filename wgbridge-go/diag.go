@@ -283,6 +283,7 @@ func GetUdpTelemetryJSON() string {
 // detailed tunnel state (endpoint port only, zero raw peer IP/host), UDP & watchdog counters,
 // VoIP relay packet counters, and the latest Go ring-buffer entries.
 func BuildEngineDiagnosticsBundleJSON() string {
+	markStatsQueried()
 	mu.Lock()
 	dev := activeDev
 	masque := activeMasque
@@ -320,7 +321,11 @@ func BuildEngineDiagnosticsBundleJSON() string {
 		}
 		wTransport := "warp-awg"
 		if w.masque != nil {
-			wTransport = "masque-h3"
+			if w.masque.useH2 {
+				wTransport = "masque-h2"
+			} else {
+				wTransport = "masque-h3"
+			}
 		}
 		wEpPort := 0
 		if _, portStr, err := net.SplitHostPort(strings.TrimSpace(w.endpoint)); err == nil {
@@ -363,6 +368,8 @@ func BuildEngineDiagnosticsBundleJSON() string {
 			"txBytes":        wTx,
 			"inFlightTcp":    w.inFlightTcp.Load(),
 			"dialFails":      w.dialFails.Load(),
+			"ewmaRttMs":      w.ewmaRttMs.Load(),
+			"ttfbStalls":     w.ttfbStalls.Load(),
 			"cooldownRemSec": cdRem,
 			"healthy":        isStripedWorkerHealthy(w, nowUnix),
 		})
@@ -437,6 +444,9 @@ func BuildEngineDiagnosticsBundleJSON() string {
 			"socksEofAborts":           socksEofAborts.Load(),
 			"socksMissingMethod":       socksMissingMethodCount.Load(),
 			"socksBadPassword":         socksBadPasswordCount.Load(),
+			"socksAuthTarpitted":       socksAuthTarpitted.Load(),
+			"socksAuthStormActive":     isAuthStormActive(),
+			"auxHedgedDials":           auxHedgedDials.Load(),
 			"activeMtu":                mtu,
 			"activeKeepAlive":          keepAlive,
 			"activeTransport":          activeTrans,

@@ -191,6 +191,7 @@ func probeExitTrace(socksPort int, username, password, dialAddr, serverName stri
 }
 
 func probeExitTraceWithTimeout(socksPort int, username, password, dialAddr, serverName string, useTLS bool, timeout time.Duration) (exitIP, country string, rttMs int64, errStr string) {
+	deadline := time.Now().Add(timeout)
 	start := time.Now()
 	c, err := dialViaLocalSocks5(socksPort, username, password, dialAddr, timeout)
 	if err != nil {
@@ -204,7 +205,10 @@ func probeExitTraceWithTimeout(socksPort int, username, password, dialAddr, serv
 	if connectRtt < 1 {
 		connectRtt = 1
 	}
-	_ = c.SetDeadline(time.Now().Add(timeout))
+	if time.Until(deadline) <= 0 {
+		return "", "", 0, "i/o timeout"
+	}
+	_ = c.SetDeadline(deadline)
 
 	var rw io.ReadWriter = c
 	if useTLS {
@@ -267,7 +271,6 @@ func probeExitTraceWithTimeout(socksPort int, username, password, dialAddr, serv
 }
 
 func probeUdpDnsOnce(socksPort int, username, password string, target netip.AddrPort) (int64, string) {
-	start := time.Now()
 	ctrl, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", socksPort), 2500*time.Millisecond)
 	if err != nil {
 		return 0, err.Error()
@@ -304,6 +307,9 @@ func probeUdpDnsOnce(socksPort int, username, password string, target netip.Addr
 	binary.BigEndian.PutUint16(udpPkt[8:10], target.Port())
 	copy(udpPkt[10:], dnsQuery)
 
+	// Start timing immediately before sending the UDP datagram so local SOCKS5/ProcessGuard
+	// handshake setup never inflates reported tunnel Calls (UDP) RTT.
+	start := time.Now()
 	if _, wErr := uConn.Write(udpPkt); wErr != nil {
 		return 0, wErr.Error()
 	}
@@ -346,7 +352,8 @@ func verifyRouteAndCallsWithTargets(socksPort int, username, password string, tg
 
 	var wg sync.WaitGroup
 
-	// 1. Exit IP + Country via parallel race (Cloudflare trace edges + non-Cloudflare ipinfo.io fallback)
+	// 1. Staged Exit IP + Country race: defer 60ms behind UDP ASSOCIATE probe so TLS handshakes
+	// never contend with Calls (UDP) on initial tunnel burst; race IP literals first before hostnames.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -354,19 +361,12 @@ func verifyRouteAndCallsWithTargets(socksPort int, username, password string, tg
 			addr, sni string
 			tls       bool
 		}
-		var cands []traceCand
-		if tgt.traceDialAddr == "1.0.0.1:443" || tgt.traceDialAddr == "1.1.1.1:443" {
-			cands = []traceCand{
-				{tgt.traceDialAddr, tgt.traceServerName, tgt.traceUseTLS},
-				{"162.159.36.1:443", tgt.traceServerName, true},
-				{"speed.cloudflare.com:443", "speed.cloudflare.com", true},
-				{"ipinfo.io:443", "ipinfo.io", true},
-				{"ip-api.com:80", "ip-api.com", false},
-			}
-		} else {
-			cands = []traceCand{{tgt.traceDialAddr, tgt.traceServerName, tgt.traceUseTLS}}
+		isDefaultTrace := tgt.traceDialAddr == "1.0.0.1:443" || tgt.traceDialAddr == "1.1.1.1:443"
+		if isDefaultTrace {
+			time.Sleep(60 * time.Millisecond)
 		}
-		raceTrace := func(timeout time.Duration) (string, string, int64, string) {
+		traceBudgetStart := time.Now()
+		raceCands := func(cands []traceCand, timeout time.Duration) (string, string, int64, string) {
 			type res struct {
 				ip, cc, err string
 				rtt         int64
@@ -390,11 +390,26 @@ func verifyRouteAndCallsWithTargets(socksPort int, username, password string, tg
 			}
 			return "", "", 0, lastErr
 		}
-		ip, cc, rtt, errStr := raceTrace(2800 * time.Millisecond)
-		if errStr != "" && (tgt.traceDialAddr == "1.0.0.1:443" || tgt.traceDialAddr == "1.1.1.1:443") {
-			// Freshly registered WARP keys can take ~4-6s to propagate across Cloudflare edge POPs.
-			time.Sleep(1500 * time.Millisecond)
-			ip, cc, rtt, errStr = raceTrace(2800 * time.Millisecond)
+		var wave1 []traceCand
+		if isDefaultTrace {
+			wave1 = []traceCand{
+				{tgt.traceDialAddr, tgt.traceServerName, tgt.traceUseTLS},
+				{"162.159.36.1:443", tgt.traceServerName, true},
+			}
+		} else {
+			wave1 = []traceCand{{tgt.traceDialAddr, tgt.traceServerName, tgt.traceUseTLS}}
+		}
+		ip, cc, rtt, errStr := raceCands(wave1, 1800*time.Millisecond)
+		if errStr != "" && isDefaultTrace {
+			rem := 3000*time.Millisecond - time.Since(traceBudgetStart)
+			if rem > 400*time.Millisecond {
+				wave2 := []traceCand{
+					{"ipinfo.io:443", "ipinfo.io", true},
+					{"ip-api.com:80", "ip-api.com", false},
+					{"speed.cloudflare.com:443", "speed.cloudflare.com", true},
+				}
+				ip, cc, rtt, errStr = raceCands(wave2, rem)
+			}
 		}
 		report.ExitIP = ip
 		report.Country = cc
@@ -409,7 +424,7 @@ func verifyRouteAndCallsWithTargets(socksPort int, username, password string, tg
 		go func(idx int, name, addr string) {
 			defer wg.Done()
 			start := time.Now()
-			c, err := dialViaLocalSocks5(socksPort, username, password, addr, 2800*time.Millisecond)
+			c, err := dialViaLocalSocks5(socksPort, username, password, addr, 2200*time.Millisecond)
 			if err != nil {
 				dcResults[idx] = dcProbeResult{DC: name, Addr: addr, Ok: false, Error: err.Error()}
 				return
@@ -423,25 +438,73 @@ func verifyRouteAndCallsWithTargets(socksPort int, username, password string, tg
 		}(i, dc.name, dc.addr)
 	}
 
-	// 3. Real RFC 1928 UDP ASSOCIATE call readiness check (with 8.8.8.8:53 fallback)
+	// 3. Real RFC 1928 UDP ASSOCIATE call readiness check (staggered parallel 8.8.8.8:53 backup after 350ms)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		rtt, errStr := probeUdpDnsOnce(socksPort, username, password, tgt.udpDnsTarget)
-		if errStr != "" && tgt.udpDnsTarget == netip.MustParseAddrPort("1.1.1.1:53") {
-			rtt2, errStr2 := probeUdpDnsOnce(socksPort, username, password, netip.MustParseAddrPort("8.8.8.8:53"))
-			if errStr2 == "" {
-				rtt, errStr = rtt2, ""
-			} else {
-				errStr = errStr2
+		if tgt.udpDnsTarget != netip.MustParseAddrPort("1.1.1.1:53") {
+			rtt, errStr := probeUdpDnsOnce(socksPort, username, password, tgt.udpDnsTarget)
+			if errStr != "" {
+				report.UdpError = errStr
+				return
 			}
-		}
-		if errStr != "" {
-			report.UdpError = errStr
+			report.UdpOk = true
+			report.UdpRttMs = rtt
 			return
 		}
-		report.UdpOk = true
-		report.UdpRttMs = rtt
+		type udpRes struct {
+			rtt int64
+			err string
+		}
+		resCh := make(chan udpRes, 2)
+		pending := 1
+		go func() {
+			rtt, errStr := probeUdpDnsOnce(socksPort, username, password, tgt.udpDnsTarget)
+			resCh <- udpRes{rtt, errStr}
+		}()
+		var backupOnce sync.Once
+		startedBackup := make(chan struct{}, 1)
+		backupTimer := time.AfterFunc(350*time.Millisecond, func() {
+			backupOnce.Do(func() {
+				startedBackup <- struct{}{}
+				go func() {
+					rtt2, errStr2 := probeUdpDnsOnce(socksPort, username, password, netip.MustParseAddrPort("8.8.8.8:53"))
+					resCh <- udpRes{rtt2, errStr2}
+				}()
+			})
+		})
+		defer backupTimer.Stop()
+
+		var lastErr string
+		for received := 0; received < pending; {
+			r := <-resCh
+			received++
+			if r.err == "" {
+				backupTimer.Stop()
+				report.UdpOk = true
+				report.UdpRttMs = r.rtt
+				return
+			}
+			lastErr = r.err
+			// Drain backup if timer fired or fire it immediately if primary failed early (<350ms).
+			select {
+			case <-startedBackup:
+				pending = 2
+			default:
+				if backupTimer.Stop() && pending == 1 {
+					pending = 2
+					go func() {
+						rtt2, errStr2 := probeUdpDnsOnce(socksPort, username, password, netip.MustParseAddrPort("8.8.8.8:53"))
+						resCh <- udpRes{rtt2, errStr2}
+					}()
+				} else if received == 1 {
+					// Timer callback already running and about to push to startedBackup.
+					<-startedBackup
+					pending = 2
+				}
+			}
+		}
+		report.UdpError = lastErr
 	}()
 
 	wg.Wait()

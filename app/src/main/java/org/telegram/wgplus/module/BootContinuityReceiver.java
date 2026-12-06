@@ -25,16 +25,50 @@ public class BootContinuityReceiver extends BroadcastReceiver {
             return;
         }
         String action = intent.getAction();
-        if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
-                && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
-                && !"android.intent.action.QUICKBOOT_POWERON".equals(action)) {
+        boolean isBootOrModuleReplace = Intent.ACTION_BOOT_COMPLETED.equals(action)
+                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
+                || "android.intent.action.QUICKBOOT_POWERON".equals(action);
+        boolean isTargetPkgChange = Intent.ACTION_PACKAGE_ADDED.equals(action)
+                || Intent.ACTION_PACKAGE_REPLACED.equals(action);
+        if (!isBootOrModuleReplace && !isTargetPkgChange) {
             return;
         }
         final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        if (isTargetPkgChange) {
+            String changedPkg = intent.getData() != null ? intent.getData().getSchemeSpecificPart() : "";
+            if (!KeepaliveStatusProvider.isSupportedTelegramPackage(changedPkg)) {
+                return;
+            }
+            final PendingResult pending = goAsync();
+            final String targetPkg = changedPkg;
+            BOOT_EXEC.execute(() -> {
+                try {
+                    Log.i(TAG, "Synchronizing newly installed/updated Telegram client: " + targetPkg);
+                    KeepaliveStatusProvider.grantVisibilityToInstalledTargets(appCtx, true);
+                    WireGuardManager.publishWorldReadableSyncBundle(appCtx);
+                    KeepaliveStatusProvider.notifySyncChanged(appCtx);
+                    if (PrivilegeBridge.isStandaloneDaemonAlive(appCtx)) {
+                        ContinuityBridgeManager.onDeviceBootOrPackageUpdated(appCtx);
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "Target package sync warning: " + t.getMessage());
+                } finally {
+                    if (pending != null) {
+                        try {
+                            pending.finish();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            });
+            return;
+        }
         final PendingResult pending = goAsync();
         BOOT_EXEC.execute(() -> {
             try {
                 Log.i(TAG, "Restoring Sovereign continuity silently on event: " + action);
+                KeepaliveStatusProvider.grantVisibilityToInstalledTargets(appCtx, true);
+                WireGuardManager.publishWorldReadableSyncBundle(appCtx);
                 if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
                     KeepaliveStatusProvider.ensureModuleUpgradeHygiene(appCtx, true);
                 } else {

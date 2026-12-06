@@ -250,3 +250,49 @@ func TestAuthenticodeCacheInvalidatesOnFileChangeAndNeverPinsPath(t *testing.T) 
 	}
 }
 
+func TestVerifiedProcCacheMemoizesRunningPidAndInvalidatesOnChange(t *testing.T) {
+	pg := NewProcessGuard()
+	fPath := filepath.Join(t.TempDir(), "Telegram.exe")
+	if err := os.WriteFile(fPath, []byte("unsigned-v1"), 0o755); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	norm := strings.ToLower(filepath.Clean(fPath))
+	st, err := os.Stat(fPath)
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+
+	const pid = uint32(42424)
+	pg.mu.Lock()
+	pg.procCache[pid] = cachedProcEntry{
+		exePath:    fPath,
+		baseName:   "Telegram.exe",
+		createTime: 987654321,
+		expiresAt:  time.Now().Add(1 * time.Minute),
+	}
+	pg.verifiedProcCache[pid] = procSigCacheEntry{
+		createTime:  987654321,
+		normPath:    norm,
+		modUnixNano: st.ModTime().UnixNano(),
+		size:        st.Size(),
+		verifiedAt:  time.Now(),
+		valid:       true,
+	}
+	pg.mu.Unlock()
+
+	// Alive matching PID identity + unchanged stat uses fast PID cache without re-hashing disk file.
+	if !pg.verifyAuthenticodeCachedForPid(pid, fPath, norm) {
+		t.Fatalf("expected alive PID cache hit to return memoized validity without per-accept disk rehash")
+	}
+
+	// Changing process createTime (PID reuse / relaunch) must invalidate the PID cache and re-verify file.
+	pg.mu.Lock()
+	ent := pg.procCache[pid]
+	ent.createTime = 987654999
+	pg.procCache[pid] = ent
+	pg.mu.Unlock()
+	if pg.verifyAuthenticodeCachedForPid(pid, fPath, norm) {
+		t.Fatalf("expected PID createTime change to bypass stale PID cache and fail unsigned file")
+	}
+}
+

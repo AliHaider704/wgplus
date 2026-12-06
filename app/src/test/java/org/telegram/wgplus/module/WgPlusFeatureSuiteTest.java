@@ -450,7 +450,7 @@ public class WgPlusFeatureSuiteTest {
 
     @Test
     public void testHybridContinuityTierResolutionAndVersionLabel() {
-        assertEquals("2.1.2", WgStrings.VERSION_LABEL);
+        assertEquals("2.1.3", WgStrings.VERSION_LABEL);
         assertFalse(WgStrings.standaloneBindTelegramBtn(true).matches(".*[A-Za-z].*"));
         assertFalse(WgStrings.allowUnrestrictedBatteryBtn(true).matches(".*[A-Za-z].*"));
         assertTrue(WgStrings.standaloneBindTelegramBtn(true).contains("تيليجرام"));
@@ -1206,6 +1206,19 @@ public class WgPlusFeatureSuiteTest {
         Object[] idempotent = WgSharedHubAndVoip.expandEndpointsWithTcpFallbacks(
                 expanded, MockVoipEndpoint.class, MockVoipInstance.class);
         org.junit.Assert.assertSame(expanded, idempotent);
+    }
+
+    @Test
+    public void testInferIsWarpCoversCloudflare188Subnets() {
+        assertTrue(WgConfigCodec.inferIsWarp("engage.cloudflareclient.com:2408", "", ""));
+        assertTrue(WgConfigCodec.inferIsWarp("162.159.192.1:2408", "", ""));
+        assertTrue(WgConfigCodec.inferIsWarp("162.159.204.2:2408", "", ""));
+        assertTrue(WgConfigCodec.inferIsWarp("188.114.96.1:2408", "", ""));
+        assertTrue(WgConfigCodec.inferIsWarp("188.114.97.45:500", "", ""));
+        assertTrue(WgConfigCodec.inferIsWarp("188.114.98.99:4500", "", ""));
+        assertTrue(WgConfigCodec.inferIsWarp("188.114.99.192:1701", "", ""));
+        assertFalse(WgConfigCodec.inferIsWarp("188.114.95.1:2408", "", ""));
+        assertFalse(WgConfigCodec.inferIsWarp("198.51.100.10:51820", "", ""));
     }
 
     private static double contrastRatio(int rgb1, int rgb2) {

@@ -96,6 +96,10 @@ public final class TelemetryConsentDialog {
     }
 
     private static void showConsentDialogInternal(final Activity act, final Runnable onDecisionSaved) {
+        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+            sShowingOrChecking.set(false);
+            return;
+        }
         final Dialog dialog = new Dialog(act);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setCancelable(true);

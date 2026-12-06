@@ -45,6 +45,13 @@ const (
 var (
 	desktopModeFlag atomic.Bool
 	blockIPv6Flag   atomic.Bool
+
+	dnsReplyBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, 1500)
+			return &b
+		},
+	}
 )
 
 type netstackProfile struct {
@@ -99,6 +106,7 @@ type fastNetTun struct {
 	events         chan tun.Event
 	eventsMu       sync.Mutex
 	notifyHandle   *channel.NotificationHandle
+	priorityPacket chan *buffer.View
 	incomingPacket chan *buffer.View
 	closeCh        chan struct{}
 	closed         atomic.Bool
@@ -110,12 +118,36 @@ type fastNetTun struct {
 	dnsServers     []netip.Addr
 	dnsMu          sync.Mutex
 	dnsCache       map[string]tunnelDnsEntry
-	mtuProbeMu   sync.Mutex
-	mtuProbeCb   func(seq uint16, totalLen int)
-	hasV4, hasV6 bool
+	mtuProbeMu     sync.Mutex
+	mtuProbeCb     func(seq uint16, totalLen int)
+	hasV4, hasV6   bool
 }
 
 type fastNet fastNetTun
+
+// isPriorityIpPacketBytes reports whether a raw IPv4/IPv6 packet carries latency-sensitive
+// UDP (Calls/STUN/TURN/RTP/DNS) or ICMP/ICMPv6 traffic that should bypass bulk TCP FIFO queues.
+func isPriorityIpPacketBytes(packet []byte) bool {
+	if len(packet) == 0 {
+		return false
+	}
+	switch packet[0] >> 4 {
+	case 4:
+		if len(packet) < 20 {
+			return false
+		}
+		proto := packet[9]
+		return proto == 17 || proto == 1
+	case 6:
+		if len(packet) < 40 {
+			return false
+		}
+		nextHdr := packet[6]
+		return nextHdr == 17 || nextHdr == 58
+	default:
+		return false
+	}
+}
 
 // createFastNetTUN creates a userspace gVisor TCP/UDP/IP stack tuned for the active
 // platform profile (mobile or desktop) with optional IPv6 blocking.
@@ -126,19 +158,22 @@ func createFastNetTUN(localAddresses, dnsServers []netip.Addr, mtu int) (tun.Dev
 func createFastNetTUNForTransport(localAddresses, dnsServers []netip.Addr, mtu int, transport string) (tun.Device, *fastNet, error) {
 	prof := activeNetstackProfile()
 	switch strings.ToLower(strings.TrimSpace(transport)) {
-	case "masque-h2":
+	case "masque-h2", "masque-h3", "masque":
 		if prof.queueDepth > 512 {
 			prof.queueDepth = 512
 		}
-		// Keep high-BDP window below 5MB upload bodies so net/http ResponseHeaderTimeout stays bounded
-		// without starving multi-stream throughput.
-		prof.txDefault = 524288
-		prof.txMax = 2097152
-		prof.rxDefault = 1048576
-		prof.rxMax = 16777216
-	case "masque-h3", "masque":
-		if prof.queueDepth > 512 {
-			prof.queueDepth = 512
+		// Bound MASQUE gVisor TCP windows so bulk TCP transfers cannot build multi-MB FIFO
+		// backlogs ahead of real-time VoIP UDP or inflate mobile heap usage.
+		if desktopModeFlag.Load() {
+			prof.txDefault = 262144
+			prof.txMax = 1048576
+			prof.rxDefault = 1048576
+			prof.rxMax = 8388608
+		} else {
+			prof.txDefault = 262144
+			prof.txMax = 524288
+			prof.rxDefault = 524288
+			prof.rxMax = 4194304
 		}
 	}
 	return createFastNetTUNWithProfile(localAddresses, dnsServers, mtu, prof)
@@ -173,6 +208,7 @@ func createFastNetTUNWithProfile(localAddresses, dnsServers []netip.Addr, mtu in
 		ep:             channel.New(prof.queueDepth, uint32(mtu), ""),
 		stack:          stack.New(opts),
 		events:         make(chan tun.Event, 16),
+		priorityPacket: make(chan *buffer.View, 128),
 		incomingPacket: make(chan *buffer.View, prof.queueDepth),
 		closeCh:        make(chan struct{}),
 		dnsServers:     dnsServers,
@@ -268,16 +304,39 @@ func (tun *fastNetTun) Events() <-chan tun.Event {
 	return tun.events
 }
 
+func (tun *fastNetTun) dequeueNextBatchItem() (*buffer.View, bool) {
+	select {
+	case v := <-tun.priorityPacket:
+		return v, true
+	default:
+	}
+	select {
+	case v := <-tun.priorityPacket:
+		return v, true
+	case v, ok := <-tun.incomingPacket:
+		return v, ok
+	default:
+		return nil, false
+	}
+}
+
 func (tun *fastNetTun) Read(buf [][]byte, sizes []int, offset int) (int, error) {
 	var view *buffer.View
 	select {
-	case v, ok := <-tun.incomingPacket:
-		if !ok {
+	case v := <-tun.priorityPacket:
+		view = v
+	default:
+		select {
+		case v := <-tun.priorityPacket:
+			view = v
+		case v, ok := <-tun.incomingPacket:
+			if !ok {
+				return 0, os.ErrClosed
+			}
+			view = v
+		case <-tun.closeCh:
 			return 0, os.ErrClosed
 		}
-		view = v
-	case <-tun.closeCh:
-		return 0, os.ErrClosed
 	}
 
 	n, err := view.Read(buf[0][offset:])
@@ -288,24 +347,21 @@ func (tun *fastNetTun) Read(buf [][]byte, sizes []int, offset int) (int, error) 
 	sizes[0] = n
 	count := 1
 
-	// Opportunistically drain queued outbound tunnel packets in a single batch
+	// Opportunistically drain queued outbound tunnel packets in a single batch,
+	// strictly dequeuing UDP/ICMP priority frames ahead of bulk TCP segments.
 	maxBatch := len(buf)
 	for count < maxBatch {
-		select {
-		case nextView, ok := <-tun.incomingPacket:
-			if !ok {
-				return count, nil
-			}
-			rn, rErr := nextView.Read(buf[count][offset:])
-			nextView.Release()
-			if rErr != nil {
-				return count, nil
-			}
-			sizes[count] = rn
-			count++
-		default:
+		nextView, ok := tun.dequeueNextBatchItem()
+		if !ok || nextView == nil {
 			return count, nil
 		}
+		rn, rErr := nextView.Read(buf[count][offset:])
+		nextView.Release()
+		if rErr != nil {
+			return count, nil
+		}
+		sizes[count] = rn
+		count++
 	}
 	return count, nil
 }
@@ -387,6 +443,17 @@ func (tun *fastNetTun) WriteNotify() {
 		}
 		view := pkt.ToView()
 		pkt.DecRef()
+		if isPriorityIpPacketBytes(view.AsSlice()) {
+			select {
+			case tun.priorityPacket <- view:
+				continue
+			case <-tun.closeCh:
+				view.Release()
+				return
+			default:
+				// Fall through to main incomingPacket channel rather than dropping UDP/ICMP.
+			}
+		}
 		select {
 		case tun.incomingPacket <- view:
 		case <-tun.closeCh:
@@ -704,7 +771,9 @@ func (fnet *fastNet) queryTunnelDnsSingle(ctx context.Context, srv netip.Addr, d
 		return nil, 0, wErr
 	}
 
-	respBuf := make([]byte, 1500)
+	respBufPtr := dnsReplyBufPool.Get().(*[]byte)
+	respBuf := *respBufPtr
+	defer dnsReplyBufPool.Put(respBufPtr)
 	rn, rErr := uConn.Read(respBuf)
 	if rErr != nil || rn <= 0 {
 		if rErr == nil {
@@ -766,15 +835,14 @@ func (fnet *fastNet) queryServersParallel(ctx context.Context, servers []netip.A
 	qCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 
-	resCh := make(chan dnsQueryResult, len(servers))
+	resCh := make(chan dnsQueryResult, len(servers)+1)
 	doneCh := make(chan struct{})
 	var wg sync.WaitGroup
-	for _, srv := range servers {
-		dnsSrv := srv
+	launchQuery := func(srv netip.Addr) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			addrs, ttl, err := fnet.queryTunnelDnsSingle(qCtx, dnsSrv, dn, qType)
+			addrs, ttl, err := fnet.queryTunnelDnsSingle(qCtx, srv, dn, qType)
 			if err == nil && len(addrs) > 0 {
 				select {
 				case resCh <- dnsQueryResult{addrs: addrs, ttl: ttl}:
@@ -782,6 +850,21 @@ func (fnet *fastNet) queryServersParallel(ctx context.Context, servers []netip.A
 				}
 			}
 		}()
+	}
+	for _, srv := range servers {
+		launchQuery(srv)
+	}
+	if len(servers) > 0 {
+		hedgeTimer := time.NewTimer(450 * time.Millisecond)
+		defer hedgeTimer.Stop()
+		select {
+		case winner := <-resCh:
+			return winner, true
+		case <-qCtx.Done():
+			return dnsQueryResult{}, false
+		case <-hedgeTimer.C:
+			launchQuery(servers[0])
+		}
 	}
 	go func() {
 		wg.Wait()
@@ -928,9 +1011,23 @@ func (fnet *fastNet) DialContext(ctx context.Context, network, address string) (
 		target := netip.AddrPortFrom(unmapped, uint16(port))
 		switch matches[1] {
 		case "tcp":
-			return fnet.DialContextTCPAddrPort(ctx, target)
+			c, dErr := fnet.DialContextTCPAddrPort(ctx, target)
+			if dErr != nil {
+				return nil, dErr
+			}
+			if c == nil {
+				return nil, errors.New("dial failed: nil tcp conn")
+			}
+			return c, nil
 		case "udp":
-			return fnet.DialUDPAddrPort(netip.AddrPort{}, target)
+			c, dErr := fnet.DialUDPAddrPort(netip.AddrPort{}, target)
+			if dErr != nil {
+				return nil, dErr
+			}
+			if c == nil {
+				return nil, errors.New("dial failed: nil udp conn")
+			}
+			return c, nil
 		}
 	}
 
@@ -952,12 +1049,23 @@ func (fnet *fastNet) DialContext(ctx context.Context, network, address string) (
 		var c net.Conn
 		switch matches[1] {
 		case "tcp":
-			c, err = fnet.DialContextTCPAddrPort(ctx, target)
+			tc, dErr := fnet.DialContextTCPAddrPort(ctx, target)
+			err = dErr
+			if err == nil && tc != nil {
+				c = tc
+			}
 		case "udp":
-			c, err = fnet.DialUDPAddrPort(netip.AddrPort{}, target)
+			uc, dErr := fnet.DialUDPAddrPort(netip.AddrPort{}, target)
+			err = dErr
+			if err == nil && uc != nil {
+				c = uc
+			}
+		}
+		if err == nil && c != nil {
+			return c, nil
 		}
 		if err == nil {
-			return c, nil
+			err = errors.New("dial failed: nil conn")
 		}
 		if firstErr == nil {
 			firstErr = err

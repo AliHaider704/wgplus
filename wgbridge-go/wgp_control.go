@@ -220,8 +220,10 @@ func handleWgpControlConn(client net.Conn, firstByte byte) {
 		passMatch := verifySocksPassBytes([]byte(fields[1])) == 1
 		if !passMatch {
 			_, _ = client.Write([]byte("ERR AUTH\n"))
+			tarpitBadAuthAttempt(client)
 			return
 		}
+		recordAuthSuccess(client.RemoteAddr())
 	}
 
 	switch fields[2] {

@@ -182,15 +182,15 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
 
                                 STARTUP_EXEC.execute(() -> {
                                     try {
-                                        // Decouple non-critical heartbeat telemetry from critical native startup path
-                                        new Thread(() -> {
+                                        WireGuardManager.syncPullSharedStateFromProvider(hostAppCtx, true);
+                                        WgSyncAndCreds.registerProcessSyncObserverIfNeeded(hostAppCtx, lpparam.classLoader);
+                                        // Decouple non-critical heartbeat telemetry after initial sync pull settles state
+                                        WireGuardManager.SYNC_EXEC.execute(() -> {
                                             try {
                                                 WireGuardManager.reportHookActiveToProvider(hostAppCtx, lpparam.packageName);
                                             } catch (Throwable ignored) {
                                             }
-                                        }, "wgplus-heartbeat").start();
-
-                                        WireGuardManager.syncPullSharedStateFromProvider(hostAppCtx, true);
+                                        });
                                         WgSpeedBooster.refreshHostPrefConflict(hostAppCtx);
                                         NativeBridgeLoader.ensureLoaded(hostAppCtx, MODULE_PATH);
                                         ModuleHygieneManager.runStartupVersionHygieneIfNeeded(hostAppCtx, MODULE_PATH, lpparam.classLoader);
@@ -219,7 +219,7 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                             WireGuardManager.syncForegroundKeepaliveService(hostAppCtx, true);
                                         }
 
-                                        if (autoConnect) {
+                                        if (autoConnect && !WgTunnelStateMachine.isBusy()) {
                                             try {
                                                 int port = WireGuardManager.startAndBind(
                                                         hostAppCtx,
@@ -229,13 +229,6 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                                 XposedBridge.log("WGPlus: Auto-started WireGuard tunnel on 127.0.0.1:" + port);
                                             } catch (Throwable err) {
                                                 XposedBridge.log("WGPlus: Auto-start failed: " + err.getMessage());
-                                            } finally {
-                                                if (NativeBridgeLoader.isLoaded()) {
-                                                    try {
-                                                        wgbridge.Wgbridge.setTunnelStartupPending(false);
-                                                    } catch (Throwable ignored) {
-                                                    }
-                                                }
                                             }
                                         }
 
@@ -717,8 +710,15 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                 boolean stealth = WireGuardManager.queryAndSyncStealthContinuity(
                                         service,
                                         true,
-                                        syncAction
+                                        false
                                 );
+                                if (syncAction) {
+                                    WireGuardManager.SYNC_EXEC.execute(() -> WireGuardManager.queryAndSyncStealthContinuity(
+                                            service.getApplicationContext() != null ? service.getApplicationContext() : service,
+                                            true,
+                                            true
+                                    ));
+                                }
                                 if (stealth) {
                                     if (expectFgPromote) {
                                         promoteNotificationsServiceToForeground(service);

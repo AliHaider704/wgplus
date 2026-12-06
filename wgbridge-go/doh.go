@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -78,8 +79,10 @@ var (
 	customDohUp   *dohUpstream
 
 	dohBuiltinEndpoints = map[string]string{
-		"engage.cloudflareclient.com":         "162.159.192.1",
-		"consumer-masque.cloudflareclient.com": "162.159.198.2",
+		"engage.cloudflareclient.com":            "162.159.192.1",
+		"consumer-masque.cloudflareclient.com":   "162.159.198.2",
+		"zero-trust-client.cloudflareclient.com": "162.159.198.2",
+		"cloudflareclient.com":                   "162.159.192.1",
 	}
 
 	dohCacheHits          atomic.Uint64
@@ -132,6 +135,10 @@ func SetCustomDoH(dialAddr, serverName, rawURL string) error {
 
 	if uStr == "" {
 		dohMu.Lock()
+		if customDohUp == nil {
+			dohMu.Unlock()
+			return nil
+		}
 		customDohUp = nil
 		dohCache = make(map[string]dohCacheEntry)
 		dohMu.Unlock()
@@ -157,6 +164,10 @@ func SetCustomDoH(dialAddr, serverName, rawURL string) error {
 	}
 
 	dohMu.Lock()
+	if customDohUp != nil && customDohUp.dialAddr == dStr && customDohUp.serverName == sStr && customDohUp.url == uStr {
+		dohMu.Unlock()
+		return nil
+	}
 	customDohUp = &dohUpstream{
 		dialAddr:   dStr,
 		serverName: sStr,
@@ -409,10 +420,26 @@ func resolveHostViaDoHEndpoint(
 	return parseDnsResponseA(body, allowLoopback)
 }
 
-func newDirectDoHClient(up dohUpstream) *http.Client {
+var (
+	dohClientMu sync.Mutex
+	dohClients  = make(map[string]*http.Client)
+)
+
+func getDirectDoHClient(up dohUpstream) *http.Client {
+	key := up.dialAddr + "|" + up.serverName
+	dohClientMu.Lock()
+	defer dohClientMu.Unlock()
+	if c, ok := dohClients[key]; ok {
+		return c
+	}
+	if len(dohClients) >= 16 {
+		clear(dohClients)
+	}
 	tr := &http.Transport{
-		ForceAttemptHTTP2: false,
-		DisableKeepAlives: true,
+		ForceAttemptHTTP2:   false,
+		DisableKeepAlives:   false,
+		IdleConnTimeout:     45 * time.Second,
+		MaxIdleConnsPerHost: 4,
 		DialTLSContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			var d net.Dialer
 			rawConn, err := d.DialContext(ctx, "tcp", up.dialAddr)
@@ -430,11 +457,16 @@ func newDirectDoHClient(up dohUpstream) *http.Client {
 			return tlsConn, nil
 		},
 	}
-	return &http.Client{Transport: tr}
+	c := &http.Client{Transport: tr}
+	dohClients[key] = c
+	return c
 }
 
-func resolveHostViaParallelDoH(host string, timeout time.Duration) (netip.Addr, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func resolveHostViaParallelDoH(ctx context.Context, host string, timeout time.Duration) (netip.Addr, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	upstreams := activeDohUpstreams()
@@ -446,8 +478,8 @@ func resolveHostViaParallelDoH(host string, timeout time.Duration) (netip.Addr, 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			client := newDirectDoHClient(upstream)
-			addr, err := resolveHostViaDoHEndpoint(ctx, client, upstream.url, host, false)
+			client := getDirectDoHClient(upstream)
+			addr, err := resolveHostViaDoHEndpoint(rCtx, client, upstream.url, host, false)
 			if err == nil && addr.IsValid() {
 				select {
 				case resCh <- addr:
@@ -476,7 +508,7 @@ func resolveHostViaParallelDoH(host string, timeout time.Duration) (netip.Addr, 
 			recordDohErr(err)
 			return netip.Addr{}, err
 		}
-	case <-ctx.Done():
+	case <-rCtx.Done():
 		err := errors.New("parallel DoH resolution timed out")
 		dohFailCount.Add(1)
 		recordDohErr(err)
@@ -533,6 +565,14 @@ func resolveHostViaDirectUdpDns(ctx context.Context, dnsServerAddr string, host 
 // across encrypted RFC 8484 DNS-over-HTTPS upstreams (Cloudflare, Google, Quad9) with bogon/sinkhole
 // filtering, falling back to parallel direct UDP DNS, system DNS, and last-known-good IP cache.
 func ResolveEndpointDoH(rawEndpoint string, useDoH bool) (string, error) {
+	return ResolveEndpointDoHContext(context.Background(), rawEndpoint, useDoH)
+}
+
+// ResolveEndpointDoHContext resolves a host:port WireGuard endpoint with cancellation support.
+func ResolveEndpointDoHContext(ctx context.Context, rawEndpoint string, useDoH bool) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ep := strings.TrimSpace(rawEndpoint)
 	host, portStr, err := net.SplitHostPort(ep)
 	if err != nil {
@@ -554,14 +594,18 @@ func ResolveEndpointDoH(rawEndpoint string, useDoH bool) (string, error) {
 		return net.JoinHostPort(cachedIP, strconv.Itoa(portNum)), nil
 	}
 
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+
 	if useDoH {
 		// Launch DoH with a 350ms head start; if it hasn't resolved by then (e.g., ISP blocking
-		// DoH), race direct UDP DNS & system resolver in parallel instead of stalling 1.2s+1.0s sequentially.
+		// DoH), race direct UDP DNS & system resolver in parallel once instead of sequentially.
 		fastCh := make(chan string, 1)
 		dohDone := make(chan struct{})
 		go func() {
 			defer close(dohDone)
-			if addr, dohErr := resolveHostViaParallelDoH(host, 1200*time.Millisecond); dohErr == nil && addr.IsValid() {
+			if addr, dohErr := resolveHostViaParallelDoH(ctx, host, 1200*time.Millisecond); dohErr == nil && addr.IsValid() {
 				ipStr := addr.String()
 				putCachedDoH(host, ipStr)
 				select {
@@ -573,6 +617,9 @@ func ResolveEndpointDoH(rawEndpoint string, useDoH bool) (string, error) {
 
 		timer := time.NewTimer(350 * time.Millisecond)
 		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", ctx.Err()
 		case res := <-fastCh:
 			timer.Stop()
 			return res, nil
@@ -583,9 +630,15 @@ func ResolveEndpointDoH(rawEndpoint string, useDoH bool) (string, error) {
 				return res, nil
 			default:
 			}
+			// DoH failed in <350ms: run fast UDP/system fallback now.
+			if sysAddr, sysErr := resolveEndpointFastFallback(ctx, host, portNum); sysErr == nil {
+				return sysAddr, nil
+			} else {
+				recordDohErr(sysErr)
+			}
 		case <-timer.C:
 			go func() {
-				if sysAddr, sysErr := resolveEndpointFastFallback(host, portNum); sysErr == nil {
+				if sysAddr, sysErr := resolveEndpointFastFallback(ctx, host, portNum); sysErr == nil {
 					select {
 					case fastCh <- sysAddr:
 					default:
@@ -594,18 +647,35 @@ func ResolveEndpointDoH(rawEndpoint string, useDoH bool) (string, error) {
 			}()
 			waitTimer := time.NewTimer(1100 * time.Millisecond)
 			select {
+			case <-ctx.Done():
+				waitTimer.Stop()
+				return "", ctx.Err()
 			case res := <-fastCh:
 				waitTimer.Stop()
 				return res, nil
 			case <-waitTimer.C:
 			}
 		}
+	} else {
+		if sysAddr, sysErr := resolveEndpointFastFallback(ctx, host, portNum); sysErr == nil {
+			return sysAddr, nil
+		} else {
+			recordDohErr(sysErr)
+		}
+
+		// Emergency DoH fallback even when useDoH=false if carrier/system UDP DNS blackholed port 53.
+		if ctx.Err() == nil {
+			if addr, dohErr := resolveHostViaParallelDoH(ctx, host, 1200*time.Millisecond); dohErr == nil && addr.IsValid() {
+				ipStr := addr.String()
+				putCachedDoH(host, ipStr)
+				RecordDiag("DOH", "EMERGENCY_DOH_FALLBACK", host+"->"+ipStr)
+				return net.JoinHostPort(ipStr, strconv.Itoa(portNum)), nil
+			}
+		}
 	}
 
-	if sysAddr, sysErr := resolveEndpointFastFallback(host, portNum); sysErr == nil {
-		return sysAddr, nil
-	} else {
-		recordDohErr(sysErr)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 
 	// Emergency fallback: if mobile carrier blocked both DoH and DNS during handoff, use last-known-good IP
@@ -625,8 +695,14 @@ func ResolveEndpointDoH(rawEndpoint string, useDoH bool) (string, error) {
 	return "", fmt.Errorf("failed to resolve endpoint host %q", host)
 }
 
-func resolveEndpointFastFallback(host string, portNum int) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 1000*time.Millisecond)
+func resolveEndpointFastFallback(parentCtx context.Context, host string, portNum int) (string, error) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	if err := parentCtx.Err(); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 1000*time.Millisecond)
 	defer cancel()
 
 	type fallbackAns struct {
@@ -676,5 +752,105 @@ func resolveEndpointFastFallback(host string, portNum int) (string, error) {
 		return net.JoinHostPort(ans.ip, strconv.Itoa(portNum)), nil
 	case <-ctx.Done():
 		return "", fmt.Errorf("failed to resolve endpoint host %q: timeout", host)
+	}
+}
+
+func parseValidatedEndpointAddrPort(raw string) (netip.AddrPort, string, error) {
+	ep := strings.TrimSpace(raw)
+	host, portStr, err := net.SplitHostPort(ep)
+	if err != nil {
+		return netip.AddrPort{}, "", fmt.Errorf("invalid endpoint %q: %w", ep, err)
+	}
+	portNum, err := strconv.Atoi(portStr)
+	if err != nil || portNum < 1 || portNum > 65535 {
+		return netip.AddrPort{}, "", fmt.Errorf("invalid endpoint port %q", portStr)
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(host))
+	if err != nil {
+		return netip.AddrPort{}, "", fmt.Errorf("endpoint %q must be an IP literal, not hostname", ep)
+	}
+	u := addr.Unmap()
+	if !u.IsValid() || u.IsUnspecified() || u.IsMulticast() || u.IsLinkLocalUnicast() || u.IsLinkLocalMulticast() {
+		return netip.AddrPort{}, "", fmt.Errorf("endpoint %q has disallowed IP address", ep)
+	}
+	ap := netip.AddrPortFrom(u, uint16(portNum))
+	return ap, ap.String(), nil
+}
+
+func isIPLiteralEndpoint(raw string) bool {
+	_, _, err := parseValidatedEndpointAddrPort(raw)
+	return err == nil
+}
+
+func resolveEndpointStrict(raw string, useDoH bool) (string, error) {
+	if _, canon, err := parseValidatedEndpointAddrPort(raw); err == nil {
+		return canon, nil
+	}
+	resolved, err := ResolveEndpointDoH(raw, useDoH)
+	if err != nil {
+		return "", err
+	}
+	_, canon, vErr := parseValidatedEndpointAddrPort(resolved)
+	if vErr != nil {
+		return "", vErr
+	}
+	return canon, nil
+}
+
+// ExportDnsLkgCacheJSON serializes Last-Known-Good DNS resolutions for persistence across app restarts.
+func ExportDnsLkgCacheJSON() string {
+	dohMu.Lock()
+	defer dohMu.Unlock()
+	if len(dohStaleCache) == 0 {
+		return "{}"
+	}
+	snap := make(map[string]string, len(dohStaleCache))
+	for k, v := range dohStaleCache {
+		if k != "" && v != "" {
+			snap[k] = v
+			if len(snap) >= 64 {
+				break
+			}
+		}
+	}
+	if len(snap) == 0 {
+		return "{}"
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// ImportDnsLkgCacheJSON merges validated Last-Known-Good DNS resolutions saved by the companion app.
+func ImportDnsLkgCacheJSON(raw string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "{}" || trimmed == "null" {
+		return
+	}
+	var parsed map[string]string
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil || len(parsed) == 0 {
+		return
+	}
+	dohMu.Lock()
+	defer dohMu.Unlock()
+	for k, v := range parsed {
+		if len(dohStaleCache) >= 64 {
+			break
+		}
+		host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(k), "."))
+		if host == "" || len(host) > 253 {
+			continue
+		}
+		addr, err := netip.ParseAddr(strings.TrimSpace(v))
+		if err != nil {
+			continue
+		}
+		u := addr.Unmap()
+		if !u.IsValid() || !u.Is4() || isSinkholeIPv4(u, false) {
+			continue
+		}
+		dohStaleCache[host] = u.String()
 	}
 }

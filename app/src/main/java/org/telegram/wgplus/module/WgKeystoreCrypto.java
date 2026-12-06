@@ -38,6 +38,7 @@ public final class WgKeystoreCrypto {
 
     private static volatile File sNoBackupDir;
     private static volatile SecretKey sSoftwareFallbackKey;
+    private static volatile SecretKey sCachedKeystoreKey;
 
     private WgKeystoreCrypto() {
     }
@@ -119,7 +120,17 @@ public final class WgKeystoreCrypto {
             }
             try {
                 return decryptWithKey(stored.substring(PREFIX_V1.length()), loadKeystoreKey());
+            } catch (javax.crypto.AEADBadTagException badTag) {
+                sCachedKeystoreKey = null;
+                try {
+                    return decryptWithKey(stored.substring(PREFIX_V1.length()), loadKeystoreKey());
+                } catch (Throwable retryErr) {
+                    WgDiagnosticsLog.handleCriticalCatch("CRYPTO", "KEYSTORE_V1_DECRYPT_FAIL", retryErr);
+                    Log.w(TAG, "Keystore v1 decrypt failed: " + retryErr.getMessage());
+                    return "";
+                }
             } catch (Throwable t) {
+                sCachedKeystoreKey = null;
                 WgDiagnosticsLog.handleCriticalCatch("CRYPTO", "KEYSTORE_V1_DECRYPT_FAIL", t);
                 Log.w(TAG, "Keystore v1 decrypt failed: " + t.getMessage());
                 return "";
@@ -181,6 +192,7 @@ public final class WgKeystoreCrypto {
     }
 
     private static void deleteBrokenKeystoreAlias() {
+        sCachedKeystoreKey = null;
         try {
             KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
             ks.load(null);
@@ -192,11 +204,16 @@ public final class WgKeystoreCrypto {
     }
 
     private static synchronized SecretKey loadKeystoreKey() throws Exception {
+        if (sCachedKeystoreKey != null) {
+            return sCachedKeystoreKey;
+        }
         KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
         ks.load(null);
         KeyStore.Entry entry = ks.getEntry(KEY_ALIAS, null);
         if (entry instanceof KeyStore.SecretKeyEntry) {
-            return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+            SecretKey key = ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+            sCachedKeystoreKey = key;
+            return key;
         }
         return null;
     }
@@ -205,12 +222,17 @@ public final class WgKeystoreCrypto {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return null;
         }
+        if (sCachedKeystoreKey != null) {
+            return sCachedKeystoreKey;
+        }
         KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
         ks.load(null);
         if (ks.containsAlias(KEY_ALIAS)) {
             KeyStore.Entry existing = ks.getEntry(KEY_ALIAS, null);
             if (existing instanceof KeyStore.SecretKeyEntry) {
-                return ((KeyStore.SecretKeyEntry) existing).getSecretKey();
+                SecretKey key = ((KeyStore.SecretKeyEntry) existing).getSecretKey();
+                sCachedKeystoreKey = key;
+                return key;
             }
         }
         KeyGenerator keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE);
@@ -223,7 +245,9 @@ public final class WgKeystoreCrypto {
                 .setKeySize(256)
                 .build();
         keyGen.init(spec);
-        return keyGen.generateKey();
+        SecretKey generated = keyGen.generateKey();
+        sCachedKeystoreKey = generated;
+        return generated;
     }
 
     private static synchronized SecretKey getOrCreateSoftwareKey() throws Exception {

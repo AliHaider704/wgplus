@@ -125,10 +125,36 @@ func TestVerifySumsEd25519PrimaryAndBackupAndAntiDowngrade(t *testing.T) {
 	}
 
 	app := &App{}
-	for _, oldOrSame := range []string{"v2.0.2", "v" + AppVersion} {
+	for _, oldOrSame := range []string{"v2.0.2", "v2.1.2", "v" + AppVersion} {
 		url := allowedDownloadPrefix + oldOrSame + "/" + windowsAssetNm
 		if err := app.ApplySelfUpdate(url); err == nil || !strings.Contains(err.Error(), "non-newer") {
 			t.Fatalf("expected anti-downgrade rejection for %s, got %v", url, err)
 		}
+	}
+}
+
+func TestParseNotesBilingualARAndVersionNewer(t *testing.T) {
+	if !versionNewer("2.1.3", "2.1.2") || !versionNewer("2.1.3", "2.1.1") || !versionNewer("2.1.3", "2.0.3") {
+		t.Fatal("expected 2.1.3 to be strictly newer than 2.1.2, 2.1.1, and 2.0.3")
+	}
+	if versionNewer("2.1.3", "2.1.3") || versionNewer("2.1.2", "2.1.3") {
+		t.Fatal("expected equal or older semver not to pass versionNewer")
+	}
+
+	body := "# Release Notes v2.1.3\n\n## Highlights\n" +
+		"- **MASQUE UDP Priority**: Cuts voice call latency.\n" +
+		"- Smart Auto multi-metric arbiter.\n\n" +
+		"### [AR] ما الجديد في v2.1.3\n" +
+		"- **أولوية مكالمات MASQUE**: تقليل تأخر المكالمات.\n" +
+		"- اختيار تلقائي ذكي بين WARP و MASQUE.\n"
+	en, ar := parseNotes(body)
+	if len(en) != 2 || len(ar) != 2 {
+		t.Fatalf("expected 2 EN and 2 AR bullets, got en=%d ar=%d", len(en), len(ar))
+	}
+	if strings.Contains(en[0], "**") || !strings.Contains(en[0], "MASQUE UDP Priority") {
+		t.Fatalf("unexpected EN bullet parsing: %q", en[0])
+	}
+	if !strings.Contains(ar[0], "أولوية مكالمات MASQUE") {
+		t.Fatalf("unexpected AR bullet parsing: %q", ar[0])
 	}
 }

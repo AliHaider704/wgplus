@@ -403,14 +403,33 @@ final class WgDialogModals {
                 .create();
 
         copyBtn.setOnClickListener(v -> {
-            String txt = latestReport[0].isEmpty()
-                    ? WgDiagnosticsLog.buildFullDiagnosticReport(ctx, moduleApkPath)
-                    : latestReport[0];
-            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("WireGuardPlusDiagnostics", txt));
-                Toast.makeText(ctx, WgStrings.diagnosticsCopiedToast(isAr), Toast.LENGTH_SHORT).show();
+            if (!latestReport[0].isEmpty()) {
+                ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("WireGuardPlusDiagnostics", latestReport[0]));
+                    Toast.makeText(ctx, WgStrings.diagnosticsCopiedToast(isAr), Toast.LENGTH_SHORT).show();
+                }
+                return;
             }
+            copyBtn.setEnabled(false);
+            new Thread(() -> {
+                String built;
+                try {
+                    built = WgDiagnosticsLog.buildFullDiagnosticReport(ctx, moduleApkPath);
+                } catch (Throwable t) {
+                    built = WgStrings.diagnosticsEmpty(isAr);
+                }
+                final String finalBuilt = built;
+                latestReport[0] = finalBuilt;
+                h.post(() -> {
+                    copyBtn.setEnabled(true);
+                    ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("WireGuardPlusDiagnostics", finalBuilt));
+                        Toast.makeText(ctx, WgStrings.diagnosticsCopiedToast(isAr), Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }, "wgplus-diag-copy").start();
         });
         clearBtn.setOnClickListener(v -> {
             WgDiagnosticsLog.clear();
@@ -433,21 +452,43 @@ final class WgDialogModals {
             }));
         });
         githubBtn.setOnClickListener(v -> {
-            String txt = latestReport[0].isEmpty()
-                    ? WgDiagnosticsLog.buildFullDiagnosticReport(ctx, moduleApkPath)
-                    : latestReport[0];
-            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("WireGuardPlusDiagnostics", txt));
+            Runnable openIssue = () -> {
+                Toast.makeText(ctx, WgStrings.diagnosticsGithubToast(isAr), Toast.LENGTH_LONG).show();
+                try {
+                    String env = Uri.encode(Build.MANUFACTURER + " " + Build.MODEL + " (Android " + Build.VERSION.RELEASE + ") - WireGuard Plus v" + WgStrings.VERSION_LABEL);
+                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/AliHaider704/wgplus/issues/new?template=bug_report.yml&environment=" + env));
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(i);
+                } catch (Throwable ignored) {
+                }
+            };
+            if (!latestReport[0].isEmpty()) {
+                ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("WireGuardPlusDiagnostics", latestReport[0]));
+                }
+                openIssue.run();
+                return;
             }
-            Toast.makeText(ctx, WgStrings.diagnosticsGithubToast(isAr), Toast.LENGTH_LONG).show();
-            try {
-                String env = Uri.encode(Build.MANUFACTURER + " " + Build.MODEL + " (Android " + Build.VERSION.RELEASE + ") - WireGuard Plus v" + WgStrings.VERSION_LABEL);
-                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/AliHaider704/wgplus/issues/new?template=bug_report.yml&environment=" + env));
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(i);
-            } catch (Throwable ignored) {
-            }
+            githubBtn.setEnabled(false);
+            new Thread(() -> {
+                String built;
+                try {
+                    built = WgDiagnosticsLog.buildFullDiagnosticReport(ctx, moduleApkPath);
+                } catch (Throwable t) {
+                    built = WgStrings.diagnosticsEmpty(isAr);
+                }
+                final String finalBuilt = built;
+                latestReport[0] = finalBuilt;
+                h.post(() -> {
+                    githubBtn.setEnabled(true);
+                    ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("WireGuardPlusDiagnostics", finalBuilt));
+                    }
+                    openIssue.run();
+                });
+            }, "wgplus-diag-gh").start();
         });
         closeBtn.setOnClickListener(v -> diagDialog.dismiss());
 
@@ -583,5 +624,58 @@ final class WgDialogModals {
         row.addView(vView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
 
         parent.addView(row, rowLp);
+    }
+
+    static LinearLayout createInDialogPendingApprovalBannerIfNeeded(
+            final Context ctx,
+            boolean isAr,
+            WgTheme theme,
+            Runnable onDismissDialog
+    ) {
+        if (ctx == null || "org.telegram.wgplus.module".equals(ctx.getPackageName())
+                || !WgSyncAndCreds.isProviderApprovalRequired()) {
+            return null;
+        }
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(WgTheme.cardBackground(ctx, theme.pendingBg, theme.pendingBorder, 12f));
+        int pad = WgTheme.dp(ctx, 12);
+        card.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(ctx);
+        applyProseTextStyle(title, isAr, theme.pendingText, 13.5f, true);
+        title.setText(WgStrings.inDialogPendingApprovalTitle(isAr));
+        card.addView(title);
+
+        TextView desc = new TextView(ctx);
+        applyProseTextStyle(desc, isAr, theme.textSecondary, 12.2f, false);
+        desc.setText(WgStrings.inDialogPendingApprovalBody(isAr));
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        dLp.topMargin = WgTheme.dp(ctx, 4);
+        dLp.bottomMargin = WgTheme.dp(ctx, 8);
+        card.addView(desc, dLp);
+
+        Button openCompanionBtn = createPrimaryAccentButton(ctx, WgStrings.openCompanionBtn(isAr), theme);
+        openCompanionBtn.setContentDescription("wgplus_btn_open_companion_approve");
+        openCompanionBtn.setOnClickListener(v -> {
+            try {
+                Intent i = new Intent();
+                i.setClassName("org.telegram.wgplus.module", "org.telegram.wgplus.module.ModuleLauncherActivity");
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(i);
+                if (onDismissDialog != null) {
+                    onDismissDialog.run();
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+        card.addView(openCompanionBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        return card;
     }
 }

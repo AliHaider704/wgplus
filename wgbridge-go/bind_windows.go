@@ -13,11 +13,11 @@ import (
 )
 
 const (
-	wsaEacces      = windows.WSAEACCES
-	wsaEaddrInUse  = windows.WSAEADDRINUSE
-	wsaEconnReset  = windows.WSAECONNRESET
-	wsaEconnAbort  = windows.WSAECONNABORTED
-	wsaEnetReset   = windows.WSAENETRESET
+	wsaEacces     = windows.WSAEACCES
+	wsaEaddrInUse = windows.WSAEADDRINUSE
+	wsaEconnReset = windows.WSAECONNRESET
+	wsaEconnAbort = windows.WSAECONNABORTED
+	wsaEnetReset  = windows.WSAENETRESET
 )
 
 // windowsResilientBind hardens wireguard-go's Windows UDP bind against two known Windows failure modes:

@@ -40,7 +40,11 @@ func isLikelyWarpProfile(p config.ServerProfile) bool {
 		strings.HasPrefix(host, "162.159.195.") ||
 		strings.HasPrefix(host, "162.159.198.") ||
 		strings.HasPrefix(host, "162.159.199.") ||
-		strings.HasPrefix(host, "162.159.204.")
+		strings.HasPrefix(host, "162.159.204.") ||
+		strings.HasPrefix(host, "188.114.96.") ||
+		strings.HasPrefix(host, "188.114.97.") ||
+		strings.HasPrefix(host, "188.114.98.") ||
+		strings.HasPrefix(host, "188.114.99.")
 }
 
 func extractAwgReserved(awgParams string) string {
@@ -168,6 +172,10 @@ func (a *App) SaveProfile(p config.ServerProfile) (config.ServerProfile, error) 
 
 func (a *App) DeleteProfile(id string) error {
 	a.mu.Lock()
+	if a.isBusyLocked() {
+		a.mu.Unlock()
+		return errors.New("operation in progress; cancel connection first")
+	}
 	var filtered []config.ServerProfile
 	for _, p := range a.state.Profiles {
 		if p.ID != id {
@@ -354,6 +362,7 @@ func (a *App) GetAwgPreset(name string) string {
 type QuickConnectWarpResult struct {
 	Profile         config.ServerProfile `json:"profile"`
 	CreatedNew      bool                 `json:"createdNew"`
+	Cancelled       bool                 `json:"cancelled"`
 	AppliedClients  []string             `json:"appliedClients"`
 	ClipboardCopied bool                 `json:"clipboardCopied"`
 	ProxyURI        string               `json:"proxyUri"`
@@ -399,8 +408,11 @@ func selectQuickWarpTargetClients(list []config.TelegramClientEntry) []config.Te
 func (a *App) GenerateWarpProfile() (config.ServerProfile, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+	return a.generateWarpProfileWithCtx(ctx, 0)
+}
 
-	prof, err := warp.GenerateProfile(ctx)
+func (a *App) generateWarpProfileWithCtx(ctx context.Context, epoch int64) (config.ServerProfile, error) {
+	prof, err := warp.GenerateProfileForEpoch(ctx, epoch)
 	if err != nil {
 		return prof, err
 	}
@@ -410,6 +422,10 @@ func (a *App) GenerateWarpProfile() (config.ServerProfile, error) {
 // QuickConnectWarp provisions (or reuses) a Cloudflare WARP + AWG 1.5 profile, connects the tunnel,
 // and dispatches the local SOCKS5 proxy to active Telegram desktop clients in one click.
 func (a *App) QuickConnectWarp(forceNew bool) (QuickConnectWarpResult, error) {
+	myEpoch, opCtx, ok := a.tryBeginLifecycleOpIfIdle("provisioning")
+	if !ok {
+		return QuickConnectWarpResult{}, errors.New("operation in progress; cancel connection first")
+	}
 	var prof config.ServerProfile
 	createdNew := false
 
@@ -423,7 +439,15 @@ func (a *App) QuickConnectWarp(forceNew bool) (QuickConnectWarpResult, error) {
 
 	if prof.ID == "" {
 		var err error
-		prof, err = a.GenerateWarpProfile()
+		if testGenerateWarpHook != nil {
+			prof, err = testGenerateWarpHook(opCtx)
+		} else {
+			prof, err = a.generateWarpProfileWithCtx(opCtx, myEpoch)
+		}
+		if a.isEpochCancelled(myEpoch, opCtx) || isTunnelCancelErr(err) {
+			a.settleCancelledOp(myEpoch)
+			return QuickConnectWarpResult{Cancelled: true}, nil
+		}
 		if err != nil {
 			a.mu.Lock()
 			if fallback, ok := findReusableWarpProfile(a.state.Profiles); ok {
@@ -431,6 +455,7 @@ func (a *App) QuickConnectWarp(forceNew bool) (QuickConnectWarpResult, error) {
 			}
 			a.mu.Unlock()
 			if prof.ID == "" {
+				a.failLifecycleOp(myEpoch, err, false)
 				return QuickConnectWarpResult{}, err
 			}
 		} else {
@@ -438,8 +463,12 @@ func (a *App) QuickConnectWarp(forceNew bool) (QuickConnectWarpResult, error) {
 		}
 	}
 
-	if err := a.Connect(prof.ID); err != nil {
+	if err := a.connectWithEpoch(myEpoch, opCtx, prof.ID); err != nil {
 		return QuickConnectWarpResult{}, err
+	}
+	if a.isEpochCancelled(myEpoch, opCtx) {
+		a.settleCancelledOp(myEpoch)
+		return QuickConnectWarpResult{Cancelled: true}, nil
 	}
 
 	proxyURI := a.GetProxyLink()
@@ -570,6 +599,9 @@ func (a *App) PingAllProfiles() ([]config.ServerProfile, error) {
 }
 
 func (a *App) DiscoverOptimalMTUForProfile(prof config.ServerProfile) (int, error) {
+	if a.isBusy() {
+		return 0, errors.New("operation in progress; cancel connection first")
+	}
 	if strings.TrimSpace(prof.PrivateKey) == "" || strings.TrimSpace(prof.PeerPublicKey) == "" || strings.TrimSpace(prof.Endpoint) == "" {
 		return 0, errors.New("PrivateKey, PeerPublicKey, and Endpoint are required")
 	}

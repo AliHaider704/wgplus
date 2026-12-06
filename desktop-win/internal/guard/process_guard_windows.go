@@ -138,19 +138,29 @@ type sigCacheEntry struct {
 	valid       bool
 }
 
+type procSigCacheEntry struct {
+	createTime  uint64
+	normPath    string
+	modUnixNano int64
+	size        int64
+	verifiedAt  time.Time
+	valid       bool
+}
+
 // ProcessGuard enforces zero-admin per-process loopback firewall checks on 127.0.0.1.
 type ProcessGuard struct {
-	mu               sync.RWMutex
-	mode             string // "strict" | "log_only"
-	selfPid          uint32
-	monitoredPorts   map[uint16]bool
-	allowedNames     map[string]bool
-	allowedPaths     map[string]bool
-	verifiedSigCache map[string]sigCacheEntry
-	procCache        map[uint32]cachedProcEntry
-	events           []GuardEvent
-	blockedCount     atomic.Uint64
-	onBlockedFn      func(GuardEvent)
+	mu                sync.RWMutex
+	mode              string // "strict" | "log_only"
+	selfPid           uint32
+	monitoredPorts    map[uint16]bool
+	allowedNames      map[string]bool
+	allowedPaths      map[string]bool
+	verifiedSigCache  map[string]sigCacheEntry
+	verifiedProcCache map[uint32]procSigCacheEntry
+	procCache         map[uint32]cachedProcEntry
+	events            []GuardEvent
+	blockedCount      atomic.Uint64
+	onBlockedFn       func(GuardEvent)
 }
 
 var defaultTelegramExeNames = []string{
@@ -170,14 +180,15 @@ var defaultTelegramExeNames = []string{
 // NewProcessGuard creates an armored loopback process firewall defaulting to strict allowlist mode.
 func NewProcessGuard() *ProcessGuard {
 	pg := &ProcessGuard{
-		mode:             "strict",
-		selfPid:          uint32(os.Getpid()),
-		monitoredPorts:   make(map[uint16]bool),
-		allowedNames:     make(map[string]bool),
-		allowedPaths:     make(map[string]bool),
-		verifiedSigCache: make(map[string]sigCacheEntry),
-		procCache:        make(map[uint32]cachedProcEntry),
-		events:           make([]GuardEvent, 0, maxGuardEvents),
+		mode:              "strict",
+		selfPid:           uint32(os.Getpid()),
+		monitoredPorts:    make(map[uint16]bool),
+		allowedNames:      make(map[string]bool),
+		allowedPaths:      make(map[string]bool),
+		verifiedSigCache:  make(map[string]sigCacheEntry),
+		verifiedProcCache: make(map[uint32]procSigCacheEntry),
+		procCache:         make(map[uint32]cachedProcEntry),
+		events:            make([]GuardEvent, 0, maxGuardEvents),
 	}
 	for _, n := range defaultTelegramExeNames {
 		pg.allowedNames[n] = true
@@ -693,6 +704,10 @@ func fastExecutableSHA256(path string, size int64) (string, bool) {
 }
 
 func (pg *ProcessGuard) verifyAuthenticodeCached(exePath, normPath string) bool {
+	return pg.verifyAuthenticodeCachedForPid(0, exePath, normPath)
+}
+
+func (pg *ProcessGuard) verifyAuthenticodeCachedForPid(pid uint32, exePath, normPath string) bool {
 	st, err := os.Stat(exePath)
 	if err != nil || st.IsDir() {
 		return false
@@ -702,6 +717,26 @@ func (pg *ProcessGuard) verifyAuthenticodeCached(exePath, normPath string) bool 
 	now := time.Now()
 	protectedDir := isProtectedInstallDir(normPath)
 
+	var pidCreateTime uint64
+	if pid > 0 {
+		pg.mu.RLock()
+		if pc, pOk := pg.procCache[pid]; pOk {
+			pidCreateTime = pc.createTime
+		}
+		if !protectedDir && pidCreateTime != 0 {
+			if pEnt, cachedOk := pg.verifiedProcCache[pid]; cachedOk &&
+				pEnt.createTime == pidCreateTime &&
+				pEnt.normPath == normPath &&
+				pEnt.modUnixNano == modNano &&
+				pEnt.size == sz &&
+				now.Sub(pEnt.verifiedAt) <= 5*time.Minute {
+				pg.mu.RUnlock()
+				return pEnt.valid
+			}
+		}
+		pg.mu.RUnlock()
+	}
+
 	pg.mu.RLock()
 	ent, ok := pg.verifiedSigCache[normPath]
 	pg.mu.RUnlock()
@@ -709,9 +744,24 @@ func (pg *ProcessGuard) verifyAuthenticodeCached(exePath, normPath string) bool 
 		if protectedDir {
 			return ent.valid
 		}
-		// Outside Program Files, verify SHA-256 or TTL expiry to prevent Chtimes + same-size binary swap.
+		// Outside Program Files, verify SHA-256 on first encounter per running process or every 30s when PID createTime unavailable.
 		if now.Sub(ent.verifiedAt) <= 30*time.Second && ent.sha256Hex != "" {
 			if curHash, hOk := fastExecutableSHA256(exePath, sz); hOk && curHash == ent.sha256Hex {
+				if pid > 0 && pidCreateTime != 0 {
+					pg.mu.Lock()
+					if len(pg.verifiedProcCache) > 512 {
+						pg.verifiedProcCache = make(map[uint32]procSigCacheEntry)
+					}
+					pg.verifiedProcCache[pid] = procSigCacheEntry{
+						createTime:  pidCreateTime,
+						normPath:    normPath,
+						modUnixNano: modNano,
+						size:        sz,
+						verifiedAt:  now,
+						valid:       ent.valid,
+					}
+					pg.mu.Unlock()
+				}
 				return ent.valid
 			}
 		}
@@ -728,6 +778,19 @@ func (pg *ProcessGuard) verifyAuthenticodeCached(exePath, normPath string) bool 
 		sha256Hex:   curHash,
 		verifiedAt:  now,
 		valid:       valid,
+	}
+	if pid > 0 && pidCreateTime != 0 {
+		if len(pg.verifiedProcCache) > 512 {
+			pg.verifiedProcCache = make(map[uint32]procSigCacheEntry)
+		}
+		pg.verifiedProcCache[pid] = procSigCacheEntry{
+			createTime:  pidCreateTime,
+			normPath:    normPath,
+			modUnixNano: modNano,
+			size:        sz,
+			verifiedAt:  now,
+			valid:       valid,
+		}
 	}
 	pg.mu.Unlock()
 	return valid
@@ -800,7 +863,7 @@ func (pg *ProcessGuard) isAllowedProcess(pid uint32, exePath, baseName string) b
 	}
 	// Never trust an arbitrary exe matching a Telegram filename (e.g. %TEMP%\telegram.exe)
 	// unless it passes Windows Authenticode signature verification.
-	if nameAllowed && normPath != "" && pg.verifyAuthenticodeCached(exePath, normPath) {
+	if nameAllowed && normPath != "" && pg.verifyAuthenticodeCachedForPid(pid, exePath, normPath) {
 		return true
 	}
 	return false

@@ -48,9 +48,68 @@ public class ModuleLauncherActivity extends Activity {
     private boolean mGuideUserToggled = false;
     private boolean mGuideExpanded = true;
     private long mObservedActiveNoHsAtMs = 0L;
+    private long mLastHandledNoticeEpoch = 0L;
+    private long mLastHandledErrorEpoch = 0L;
     private Runnable mLiveRefreshTicker;
     private ScrollView mScrollView;
     private android.database.ContentObserver mSyncObserver;
+    private final WgTunnelStateMachine.Listener mStateListener = snap -> {
+        if (mDestroyed) {
+            return;
+        }
+        mQuickWarpBusy = snap != null && snap.isBusy();
+        mObservedActiveNoHsAtMs = snap != null ? snap.observedActiveNoHsAtMs : 0L;
+        boolean isArNow = WireGuardManager.isArabic(this);
+        boolean dialogOpen = WireGuardDialog.hasActiveDialog();
+        if (snap != null
+                && snap.noticeKind != WgTunnelStateMachine.NoticeKind.NONE
+                && snap.noticeEpoch > mLastHandledNoticeEpoch) {
+            mLastHandledNoticeEpoch = snap.noticeEpoch;
+            if (!dialogOpen) {
+                String msg = null;
+                switch (snap.noticeKind) {
+                    case CONNECTED:
+                        msg = WgStrings.toastConnected(isArNow, snap.noticePort);
+                        break;
+                    case SWITCHED:
+                        msg = WgStrings.toastSwitchedProfile(isArNow, snap.noticeName, snap.noticePort);
+                        break;
+                    case QUICK_WARP:
+                        msg = WgStrings.toastQuickWarpConnected(isArNow, snap.noticeCreatedNew, snap.noticePort);
+                        WireGuardManager.maybeInviteToOfficialChannel(this, isArNow);
+                        break;
+                    case AWG_RECOVERED:
+                        msg = WgStrings.toastAwgRecovered(isArNow, snap.noticePort);
+                        WireGuardManager.maybeInviteToOfficialChannel(this, isArNow);
+                        break;
+                    case DISCONNECTED:
+                        msg = WgStrings.toastDisconnected(isArNow);
+                        break;
+                    case CANCELLED:
+                        msg = WgStrings.toastConnectCancelled(isArNow);
+                        break;
+                    case NONE:
+                    default:
+                        break;
+                }
+                if (msg != null && !msg.isEmpty()) {
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                }
+            }
+        }
+        if (snap != null
+                && snap.phase == WgTunnelStateMachine.Phase.ERROR
+                && snap.lastErrorEpoch > mLastHandledErrorEpoch) {
+            mLastHandledErrorEpoch = snap.lastErrorEpoch;
+            if (!dialogOpen) {
+                if (snap.lastError != null) {
+                    Toast.makeText(this, WgStrings.localizeError(snap.lastError, isArNow), Toast.LENGTH_LONG).show();
+                }
+                WgTunnelStateMachine.acknowledgeError(snap.lastErrorEpoch);
+            }
+        }
+        renderScreen();
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -103,6 +162,7 @@ public class ModuleLauncherActivity extends Activity {
     @Override
     protected void onDestroy() {
         mDestroyed = true;
+        WgTunnelStateMachine.removeListener(mStateListener);
         TelemetryConsentDialog.dismissActiveIfShowing();
         mUiHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
@@ -111,6 +171,7 @@ public class ModuleLauncherActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        WgTunnelStateMachine.removeListener(mStateListener);
         mUiHandler.removeCallbacksAndMessages(null);
     }
 
@@ -133,6 +194,8 @@ public class ModuleLauncherActivity extends Activity {
     protected void onResume() {
         super.onResume();
         ContinuityBridgeManager.registerPassiveWifiRecovery(this);
+        String srcApk = getApplicationInfo() != null ? getApplicationInfo().sourceDir : null;
+        WgTunnelStateMachine.addListener(mStateListener, this, srcApk);
         renderScreen();
         if (mLiveRefreshTicker != null) {
             mUiHandler.removeCallbacks(mLiveRefreshTicker);
@@ -140,17 +203,20 @@ public class ModuleLauncherActivity extends Activity {
         }
         // Only perform automatic continuity activation once per process session and NEVER re-spawn su per resume
         if (!sAutoContinuityAttemptedThisSession
-                && !mResumedActivationInFlight
-                && ContinuityBridgeManager.isStealthHybridEnabled(this)) {
+                && !mResumedActivationInFlight) {
+            final boolean shouldActivateContinuity = ContinuityBridgeManager.isStealthHybridEnabled(this);
             sAutoContinuityAttemptedThisSession = true;
             mResumedActivationInFlight = true;
             new Thread(() -> {
                 try {
-                    boolean daemonAlive = PrivilegeBridge.isStandaloneDaemonAlive(this);
-                    ContinuityBridgeManager.StealthSnapshot snap = ContinuityBridgeManager.captureStatusSnapshot(this);
-                    boolean sovereignReady = daemonAlive || ContinuityBridgeManager.hasAnyPrivilegeBackend(this);
-                    if (sovereignReady && (!daemonAlive || !snap.forcedImportant || !snap.listenerConnected)) {
-                        ContinuityBridgeManager.activateHybridOneTap(this);
+                    KeepaliveStatusProvider.grantVisibilityToInstalledTargets(this, false);
+                    if (shouldActivateContinuity) {
+                        boolean daemonAlive = PrivilegeBridge.isStandaloneDaemonAlive(this);
+                        ContinuityBridgeManager.StealthSnapshot snap = ContinuityBridgeManager.captureStatusSnapshot(this);
+                        boolean sovereignReady = daemonAlive || ContinuityBridgeManager.hasAnyPrivilegeBackend(this);
+                        if (sovereignReady && (!daemonAlive || !snap.forcedImportant || !snap.listenerConnected)) {
+                            ContinuityBridgeManager.activateHybridOneTap(this);
+                        }
                     }
                 } catch (Throwable ignored) {
                 } finally {
@@ -162,6 +228,8 @@ public class ModuleLauncherActivity extends Activity {
                     });
                 }
             }, "wgplus-resume-continuity").start();
+        } else {
+            new Thread(() -> KeepaliveStatusProvider.grantVisibilityToInstalledTargets(this, false), "wgplus-vis-grant").start();
         }
     }
 
@@ -294,47 +362,37 @@ public class ModuleLauncherActivity extends Activity {
         shLp.bottomMargin = WgTheme.dp(this, 8);
         statusCard.addView(statusHeading, shLp);
 
-        boolean active = WireGuardManager.isTunnelRunning(this, sourceApk);
-        boolean sharedObserved = active && WireGuardManager.isSharedTunnelObserved(this, sourceApk);
-        boolean guarded = !active && WireGuardManager.isKillSwitchGuardActiveNow(this, sourceApk);
+        final WgTunnelStateMachine.Snapshot smSnap = WgTunnelStateMachine.getSnapshot();
+        final boolean busyOp = smSnap.isBusy() || mQuickWarpBusy;
+
+        boolean active = smSnap.phase == WgTunnelStateMachine.Phase.CONNECTED && smSnap.activePort > 0;
+        boolean sharedObserved = active && smSnap.sharedObserved;
+        boolean guarded = !active && (smSnap.phase == WgTunnelStateMachine.Phase.KILL_SWITCH_GUARDED || smSnap.killSwitchGuarded);
         boolean hasProfile = WireGuardManager.hasAnyConfiguredProfile(this);
-        int port = active ? WireGuardManager.getActivePort(this, sourceApk) : 0;
-        WireGuardManager.TunnelConfig shownProfile = active
-                ? WireGuardManager.getConnectedProfile(this, sourceApk)
-                : WireGuardManager.loadConfig(this);
-        String profileName = (shownProfile != null && shownProfile.name != null)
-                ? WgStrings.localizeProfileName(shownProfile.name, isAr)
+        int port = active ? smSnap.activePort : 0;
+        WireGuardManager.TunnelConfig shownProfile = WireGuardManager.loadConfig(this);
+        String rawProfileName = active && !smSnap.connectedProfileName.isEmpty()
+                ? smSnap.connectedProfileName
+                : (shownProfile != null && shownProfile.name != null ? shownProfile.name : "");
+        String profileName = !rawProfileName.isEmpty()
+                ? WgStrings.localizeProfileName(rawProfileName, isAr)
                 : "";
 
-        WireGuardManager.TunnelStats stats = (active && port > 0 && !sharedObserved)
-                ? WireGuardManager.getLiveStats(this, sourceApk)
-                : new WireGuardManager.TunnelStats();
+        WireGuardManager.TunnelStats stats = new WireGuardManager.TunnelStats();
+        stats.rxBytes = smSnap.rxBytes;
+        stats.txBytes = smSnap.txBytes;
+        stats.lastHandshakeSec = smSnap.handshakeSec;
         int handshakeStateCode = 0; // 0=idle, 1=handshaking, 2=verified, 3=stalled
         if (active && port > 0) {
-            long hsSec = sharedObserved ? WireGuardManager.getSharedTunnelLastHandshakeSec(this) : stats.lastHandshakeSec;
-            stats.lastHandshakeSec = hsSec;
-            long nowEpoch = System.currentTimeMillis() / 1000L;
-            boolean recentHs = hsSec > 0L
-                    && Math.max(0L, nowEpoch - hsSec) < STALE_HANDSHAKE_THRESHOLD_SEC;
-            if (recentHs) {
+            if (smSnap.handshakeHealthy) {
                 mObservedActiveNoHsAtMs = 0L;
                 handshakeStateCode = 2;
-                if (Math.max(0L, nowEpoch - hsSec) >= WireGuardManager.PROACTIVE_HANDSHAKE_NUDGE_AGE_SEC) {
-                    WireGuardManager.nudgeTunnelHandshakeAsync(this, sourceApk, () -> {
-                        if (!mDestroyed) {
-                            renderScreen();
-                        }
-                    });
-                }
             } else {
-                if (mObservedActiveNoHsAtMs <= 0L) {
+                if (smSnap.observedActiveNoHsAtMs > 0L) {
+                    mObservedActiveNoHsAtMs = smSnap.observedActiveNoHsAtMs;
+                } else if (mObservedActiveNoHsAtMs <= 0L) {
                     mObservedActiveNoHsAtMs = SystemClock.elapsedRealtime();
                 }
-                WireGuardManager.nudgeTunnelHandshakeAsync(this, sourceApk, () -> {
-                    if (!mDestroyed) {
-                        renderScreen();
-                    }
-                });
                 long elapsedNoHs = Math.max(0L, SystemClock.elapsedRealtime() - mObservedActiveNoHsAtMs);
                 handshakeStateCode = elapsedNoHs >= STALLED_HANDSHAKE_THRESHOLD_MS ? 3 : 1;
                 if (mLiveRefreshTicker != null) {
@@ -353,9 +411,11 @@ public class ModuleLauncherActivity extends Activity {
         View dot = new View(this);
         dot.setContentDescription("wgplus_status_dot");
         int dotPx = WgTheme.dp(this, 8);
-        int dotCol = (handshakeStateCode == 2)
+        int dotCol = busyOp
+                ? theme.pendingDot
+                : (handshakeStateCode == 2
                 ? theme.activeDot
-                : ((handshakeStateCode == 1 || handshakeStateCode == 3 || guarded) ? theme.pendingDot : theme.stoppedDot);
+                : ((handshakeStateCode == 1 || handshakeStateCode == 3 || guarded) ? theme.pendingDot : theme.stoppedDot));
         dot.setBackground(WgTheme.statusDot(this, dotCol));
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dotPx, dotPx);
         setMarginEnd(dotLp, WgTheme.dp(this, 9), isAr);
@@ -363,11 +423,23 @@ public class ModuleLauncherActivity extends Activity {
 
         TextView stateLabel = new TextView(this);
         stateLabel.setContentDescription("wgplus_status_headline");
-        int labelCol = (handshakeStateCode == 2)
+        int labelCol = busyOp
+                ? theme.pendingText
+                : (handshakeStateCode == 2
                 ? theme.activeText
-                : ((handshakeStateCode == 1 || handshakeStateCode == 3 || guarded) ? theme.pendingText : theme.stoppedText);
+                : ((handshakeStateCode == 1 || handshakeStateCode == 3 || guarded) ? theme.pendingText : theme.stoppedText));
         styleText(stateLabel, isAr, labelCol, 15f, true);
-        if (handshakeStateCode == 2) {
+        if (busyOp) {
+            if (smSnap.phase == WgTunnelStateMachine.Phase.CANCELLING) {
+                stateLabel.setText(WgStrings.statusCancelling(isAr));
+            } else if (smSnap.phase == WgTunnelStateMachine.Phase.PROVISIONING) {
+                stateLabel.setText(WgStrings.statusGeneratingWarp(isAr));
+            } else if (smSnap.phase == WgTunnelStateMachine.Phase.SWITCHING && !smSnap.targetProfileName.isEmpty()) {
+                stateLabel.setText(WgStrings.statusSwitchingTo(isAr, smSnap.targetProfileName));
+            } else {
+                stateLabel.setText(WgStrings.statusConnecting(isAr));
+            }
+        } else if (handshakeStateCode == 2) {
             stateLabel.setText(WgStrings.statusActiveWithProfile(isAr, profileName, port));
         } else if (handshakeStateCode == 1) {
             stateLabel.setText(WgStrings.statusAwaitingHandshakeWithProfile(isAr, profileName));
@@ -383,7 +455,9 @@ public class ModuleLauncherActivity extends Activity {
 
         TextView helper = new TextView(this);
         styleText(helper, isAr, theme.textSecondary, 13f, false);
-        if (sharedObserved) {
+        if (busyOp) {
+            helper.setText(WgStrings.verifyLoadingBody(isAr));
+        } else if (sharedObserved) {
             helper.setText(WgStrings.sharedTunnelActiveSubline(isAr, port));
         } else if (handshakeStateCode == 2 || handshakeStateCode == 1) {
             helper.setText(WgStrings.liveStatsLine(isAr, stats.rxBytes, stats.txBytes, stats.lastHandshakeSec));
@@ -401,7 +475,28 @@ public class ModuleLauncherActivity extends Activity {
         helpLp.topMargin = WgTheme.dp(this, 6);
         statusCard.addView(helper, helpLp);
 
-        if (handshakeStateCode == 3) {
+        if (smSnap.isBusy()) {
+            Button cancelBusyBtn = createActionButton(
+                    smSnap.phase == WgTunnelStateMachine.Phase.CANCELLING
+                            ? WgStrings.cancellingBtn(isAr)
+                            : WgStrings.cancelConnectBtn(isAr),
+                    theme,
+                    false
+            );
+            cancelBusyBtn.setContentDescription("wgplus_btn_cancel_connecting");
+            cancelBusyBtn.setEnabled(smSnap.isCancellableOp());
+            cancelBusyBtn.setOnClickListener(v ->
+                    WgTunnelStateMachine.cancelOperation(this, sourceApk, null)
+            );
+            LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            cancelLp.topMargin = WgTheme.dp(this, 10);
+            statusCard.addView(cancelBusyBtn, cancelLp);
+        }
+
+        if (!busyOp && handshakeStateCode == 3) {
             LinearLayout recoveryBox = new LinearLayout(this);
             recoveryBox.setOrientation(LinearLayout.VERTICAL);
             recoveryBox.setBackground(WgTheme.cardBackground(this, theme.pendingBg, theme.pendingBorder, 8f));
@@ -415,35 +510,12 @@ public class ModuleLauncherActivity extends Activity {
 
             Button recAwgBtn = createActionButton(WgStrings.recoverAwgBtn(isAr), theme, true);
             recAwgBtn.setContentDescription("wgplus_btn_recover_awg");
-            recAwgBtn.setEnabled(!mQuickWarpBusy);
+            recAwgBtn.setEnabled(!busyOp);
             recAwgBtn.setOnClickListener(v -> {
-                if (mQuickWarpBusy) {
+                if (WgTunnelStateMachine.isBusy()) {
                     return;
                 }
-                mQuickWarpBusy = true;
-                renderScreen();
-                new Thread(() -> {
-                    try {
-                        int recPort = WireGuardManager.applyAwg15AndReconnect(this, sourceApk, null);
-                        mObservedActiveNoHsAtMs = 0L;
-                        runOnUiThread(() -> {
-                            mQuickWarpBusy = false;
-                            if (!mDestroyed) {
-                                Toast.makeText(this, WgStrings.toastAwgRecovered(isAr, recPort), Toast.LENGTH_SHORT).show();
-                                renderScreen();
-                                WireGuardManager.maybeInviteToOfficialChannel(this, isAr);
-                            }
-                        });
-                    } catch (final Throwable err) {
-                        runOnUiThread(() -> {
-                            mQuickWarpBusy = false;
-                            if (!mDestroyed) {
-                                Toast.makeText(this, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
-                                renderScreen();
-                            }
-                        });
-                    }
-                }, "wgplus-recover-awg").start();
+                WgTunnelStateMachine.startRecoverAwg(this, sourceApk, null);
             });
             recoveryBox.addView(recAwgBtn, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -452,7 +524,7 @@ public class ModuleLauncherActivity extends Activity {
 
             Button recWarpBtn = createActionButton(WgStrings.recoverWarpBtn(isAr), theme, true);
             recWarpBtn.setContentDescription("wgplus_btn_recover_warp");
-            recWarpBtn.setEnabled(!mQuickWarpBusy);
+            recWarpBtn.setEnabled(!busyOp);
             recWarpBtn.setOnClickListener(v -> launchQuickWarpFlow(isAr, sourceApk));
             LinearLayout.LayoutParams rwLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -473,9 +545,9 @@ public class ModuleLauncherActivity extends Activity {
                 WireGuardDialog.show(this, null, sourceApk, this::renderScreen)
         );
 
-        Button quickWarpBtn = createActionButton(WgStrings.quickWarpBtn(isAr, mQuickWarpBusy), theme, hasProfile);
+        Button quickWarpBtn = createActionButton(WgStrings.quickWarpBtn(isAr, busyOp), theme, hasProfile);
         quickWarpBtn.setContentDescription("wgplus_btn_quick_warp");
-        quickWarpBtn.setEnabled(!mQuickWarpBusy);
+        quickWarpBtn.setEnabled(!busyOp);
         quickWarpBtn.setOnClickListener(v -> launchQuickWarpFlow(isAr, sourceApk));
 
         // Adaptive single accentPrimary button: promote 1-Tap Free WARP when zero servers exist
@@ -543,7 +615,7 @@ public class ModuleLauncherActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
-        String verName = "1.9.0";
+        String verName = WgStrings.VERSION_LABEL;
         try {
             verName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable ignored) {
@@ -568,38 +640,10 @@ public class ModuleLauncherActivity extends Activity {
     }
 
     private void launchQuickWarpFlow(final boolean isAr, final String sourceApk) {
-        if (mQuickWarpBusy) {
+        if (WgTunnelStateMachine.isBusy() || mQuickWarpBusy) {
             return;
         }
-        mQuickWarpBusy = true;
-        renderScreen();
-        new Thread(() -> {
-            try {
-                final WireGuardManager.QuickWarpResult res =
-                        WireGuardManager.quickConnectFreeWarp(this, sourceApk, null, false);
-                mObservedActiveNoHsAtMs = 0L;
-                runOnUiThread(() -> {
-                    mQuickWarpBusy = false;
-                    if (!mDestroyed) {
-                        Toast.makeText(
-                                this,
-                                WgStrings.toastQuickWarpConnected(isAr, res.createdNew, res.localPort),
-                                Toast.LENGTH_SHORT
-                        ).show();
-                        renderScreen();
-                        WireGuardManager.maybeInviteToOfficialChannel(this, isAr);
-                    }
-                });
-            } catch (final Throwable err) {
-                runOnUiThread(() -> {
-                    mQuickWarpBusy = false;
-                    if (!mDestroyed) {
-                        Toast.makeText(this, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
-                        renderScreen();
-                    }
-                });
-            }
-        }, "wg-plus-launcher-warp").start();
+        WgTunnelStateMachine.startQuickWarp(this, sourceApk, null, false);
     }
 
     private LinearLayout buildPendingClientApprovalCard(
@@ -685,9 +729,22 @@ public class ModuleLauncherActivity extends Activity {
 
         Bundle hookBundle = KeepaliveStatusProvider.readHookTelemetryBundle(this);
         String hookedPkg = hookBundle.getString(KeepaliveStatusProvider.RESULT_HOOK_PKG, "");
-        boolean hookVerified = hookedPkg != null && !hookedPkg.trim().isEmpty();
+        String instRaw = hookBundle.getString(KeepaliveStatusProvider.RESULT_INSTANCES_JSON, "[]");
+        int activeClientCount = 0;
+        try {
+            if (instRaw != null && instRaw.trim().startsWith("[")) {
+                activeClientCount = new org.json.JSONArray(instRaw).length();
+            }
+        } catch (Throwable ignored) {
+        }
+        java.util.List<String> installedTargets = ContinuityBridgeManager.getInstalledTargetPackages(this);
+        boolean hookVerified = (hookedPkg != null && !hookedPkg.trim().isEmpty()) || activeClientCount > 0;
         if (!mGuideUserToggled) {
             mGuideExpanded = !hookVerified;
+        }
+        String hookSummaryDisplay = hookedPkg != null ? hookedPkg.trim() : "";
+        if (installedTargets.size() > 1 && activeClientCount > 0) {
+            hookSummaryDisplay = activeClientCount + "/" + installedTargets.size() + " apps (" + hookSummaryDisplay + ")";
         }
 
         addChecklistItem(
@@ -700,7 +757,7 @@ public class ModuleLauncherActivity extends Activity {
                 card, isAr, theme,
                 hookVerified ? theme.activeDot : theme.pendingDot,
                 hookVerified ? theme.textPrimary : theme.textSecondary,
-                WgStrings.readinessItemHook(isAr, hookedPkg)
+                WgStrings.readinessItemHook(isAr, hookSummaryDisplay)
         );
         int hsDot = (handshakeStateCode == 2)
                 ? theme.activeDot
@@ -712,7 +769,6 @@ public class ModuleLauncherActivity extends Activity {
                 WgStrings.readinessItemHandshake(isAr, handshakeStateCode)
         );
 
-        java.util.List<String> installedTargets = ContinuityBridgeManager.getInstalledTargetPackages(this);
         if (tunnelActive && tunnelPort > 0 && !hookVerified && !installedTargets.isEmpty()) {
             Button bindTgBtn = createActionButton(WgStrings.standaloneBindTelegramBtn(isAr), theme, false);
             bindTgBtn.setContentDescription("wgplus_btn_bind_tg_socks");
@@ -778,7 +834,7 @@ public class ModuleLauncherActivity extends Activity {
             card.addView(guideBox, gbLp);
         }
 
-        Button cleanCacheBtn = createActionButton(WgStrings.cleanCacheBtn(isAr, mCleaningCache), theme, true);
+        Button cleanCacheBtn = createActionButton(WgStrings.cleanAllClientsCacheBtn(isAr, mCleaningCache), theme, true);
         cleanCacheBtn.setContentDescription("wgplus_btn_clean_cache");
         cleanCacheBtn.setEnabled(!mCleaningCache);
         cleanCacheBtn.setOnClickListener(v -> {
@@ -788,14 +844,19 @@ public class ModuleLauncherActivity extends Activity {
             mCleaningCache = true;
             renderScreen();
             new Thread(() -> {
-                KeepaliveStatusProvider.requestRemoteHygieneLocal(this);
-                ModuleHygieneManager.HygieneReport report = ModuleHygieneManager.cleanCachesSafely(this, true);
+                ModuleHygieneManager.EcosystemHygieneReport report =
+                        ModuleHygieneManager.cleanCompanionAndAllLinkedClientsSafely(this);
                 runOnUiThread(() -> {
                     mCleaningCache = false;
                     if (!mDestroyed) {
                         Toast.makeText(
                                 this,
-                                WgStrings.toastCacheCleaned(isAr, report.freedBytes, report.filesDeleted),
+                                WgStrings.toastEcosystemCacheCleaned(
+                                        isAr,
+                                        report.freedBytes,
+                                        report.filesDeleted,
+                                        report.clientsTargeted
+                                ),
                                 Toast.LENGTH_SHORT
                         ).show();
                         renderScreen();

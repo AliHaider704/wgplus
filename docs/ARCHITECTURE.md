@@ -2,7 +2,7 @@
 
 ## 1. System Design Goals
 
-**WireGuard Plus (`v1.9.0`)** shares a single userspace Go networking core (`wgbridge-go/`) across **Windows Desktop** (`desktop-win/`) and **Android** (`app/`) to solve six engineering challenges without requiring Android Root or routing non-Telegram OS traffic through the tunnel:
+**WireGuard Plus (`v2.1.3`)** shares a single userspace Go networking core (`wgbridge-go/`) across **Windows Desktop** (`desktop-win/`) and **Android** (`app/`) to solve six engineering challenges without requiring Android Root or routing non-Telegram OS traffic through the tunnel:
 
 1. **Per-App Tunneling With Isolated VoIP Routing:** Runs a complete WireGuard / AmneziaWG 1.5 cryptographic and TCP/UDP/IP stack (`wireguard-go` + `gVisor` netstack) exclusively for Telegram: messaging uses loopback SOCKS5 (`127.0.0.1`), Android VoIP uses per-endpoint local `127.0.0.1` UDP/TCP relays (`voip_relay.go`), and Windows VoIP uses an embedded signed Wintun L3 adapter (`WireGuardPlusCalls`) routed strictly to Telegram's 9 official VoIP IPv4 CIDRs so browsers, games, Tailscale, AdGuard, corporate VPNs, and Android's single `VpnService` slot remain untouched.
 2. **DPI Censorship Resistance & Zero-Leak Fail-Closed Design:** Supports AmneziaWG 1.0/1.5 (`Jc`/`Jmin`/`Jmax`, `S1`-`S4`, `H1`-`H4` with `MAC1` recomputation, and CPS signature packets `I1`-`I5` for QUIC mimicry), Cloudflare WARP 3-byte `Reserved` header stamping in `[1..3]` after standard WireGuard `MAC1`/`MAC2` calculation (stripped prior to inbound `MAC1` verification), direct-IP Encrypted DoH (`RFC 8484`) with optional custom DoH resolver, and a fail-closed loopback Kill Switch.

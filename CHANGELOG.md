@@ -2,6 +2,19 @@
 
 All notable changes to **WireGuard Plus** (`Windows Desktop` & `Android org.telegram.wgplus.module`) are documented in this file following the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [2.1.3] - 2026-12-06
+
+### Added
+- **MASQUE UDP/DNS Priority Queueing (`wgbridge-go/fast_netstack.go`, `masque.go`, `diagnostics_calls.go`)**: Added dedicated bounded priority channels (`priorityPacket` cap `128`, `h2CapsulePipeReader.prioCh` cap `128`) drained ahead of bulk TCP transfers, set `MaxReadFrameSize=32768` + `batchN=8`, and moved `probeUdpDnsOnce` RTT start right before `uConn.Write` with shared verify deadlines (`60ms` exit trace defer), dropping MASQUE Calls UDP latency from `1814 ms` to `47-69 ms`.
+- **Cloudflare 2026 Protocol Architecture (`wgbridge-go/masque.go`, `warp.go`, `doh.go`, `bridge.go`)**: Pinned `CurveP256` with isolated per-endpoint TLS caches, prioritized `:443` MASQUE edges, switched to sequential 9s H3 dialing with failed session cleanup, added two-stage `1.1.1.1:53` metal probing (`METAL_TCP_DEGRADED`), updated free WARP registration to `v0a4471` with strict `300ms` pacing, and classified `188.114.96-99.*` Cloudflare WARP subnets uniformly across Go, Android (`WgConfigCodec.java`), and Windows (`desktop-win/profiles.go`).
+- **Unbiased Multi-Metric Smart Auto Arbiter & Network-Scoped Switchback (`wgbridge-go/bridge.go`, `masque.go`)**: Scored WARP vs MASQUE symmetrically across Exit IP, Telegram DCs, UDP Calls (`60ms` weight), and handshake RTT with 2-win + 120s anti-flap hysteresis (`shouldSwitchTransport`), bidirectional background challenger probing, `SetHostNetworkSignature` roaming isolation, Wave 1 DoH IP literals, context-cancellable `resolveEndpointFastFallback`, and unified `resolveEffectiveStriping` (`Auto (4x)` / `multi` vs `single`).
+- **Monotonic Epoch Lifecycle State Machines (`WgTunnelStateMachine.java`, `desktop-win/app.go`, `profiles.go`, `tray_windows.go`)**: Added process-wide epoch state tracking surviving Android dialog dismiss/reopen, serialized `CANCEL_EXEC` vs `OPS_EXEC` (`sPendingCancelLatch`), cancellable WARP HTTP provisioning (`GenerateWarpConfigJSONForEpoch`), atomic Windows `tryBeginLifecycleOpIfIdle`, `TrayConnecting` amber tray state, and UI error banner auto-clear.
+- **Expanded Verification Suite**: Expanded tests to `109` non-live Go tests (`wgbridge-go`), `50` non-live tests across `10` Windows packages (`desktop-win`), and `70` Debug + `70` Release Android JUnit tests.
+
+### Fixed
+- **Android Battery & Scoped Client Continuity (`ContinuityBridgeManager.java`, `PrivilegeBridge.java`, `DaemonProcessHelper.java`, `WireGuardManager.java`)**: Restricted daemon/battery exemptions to active hooked+enabled clients with selective `DEEP_APPOPS` revocation (preserving media/mic/storage permissions), cached Keystore/WakeLock IPC, paused idle Go samplers/background TLS probes, and eliminated synchronous JNI/Binder bridge calls from `ModuleLauncherActivity.renderScreen()`.
+- **Go & Lifecycle Concurrency Fixes**: Closed `h3Res.creds` data race in `runSmartAutoDualRace`, added missing cancellation guards around fallback `startWireGuardWorker`, fixed `ttfbTrackingConn` close/write timer race, suppressed false error banners on cancelled Windows `QuickConnectWarp`, and avoided redundant Java verify fallback futures when Go already succeeded.
+
 ## [2.1.2] - 2026-12-04
 
 ### Added

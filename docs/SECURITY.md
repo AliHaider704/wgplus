@@ -1,6 +1,6 @@
 # Security & Privacy Model
 
-This document states the exact cryptographic, network-isolation, and storage boundaries of **WireGuard Plus** (`v1.9.0`) across **Windows Desktop** and **Android** based on verifiable implementation behavior.
+This document states the exact cryptographic, network-isolation, and storage boundaries of **WireGuard Plus** (`v2.1.3`) across **Windows Desktop** and **Android** based on verifiable implementation behavior.
 
 ---
 
@@ -27,7 +27,7 @@ WireGuard Plus includes **no analytics SDKs, ad networks, or crash uploaders**. 
 | **1. Encrypted Tunnel Transport** | Your configured `.conf` peer UDP `Endpoint` (or Cloudflare WARP peer) | Tunnel Connect / active session / explicit **Ping All** |
 | **2. Encrypted DoH Endpoint Resolution** | `1.1.1.1`, `1.0.0.1`, `8.8.8.8`, `9.9.9.9` (`RFC 8484` HTTPS) or user-configured Custom DoH | Tunnel Connect when `Endpoint` is a hostname and DoH is enabled |
 | **3. Route & VoIP Verification** | `one.one.one.one/cdn-cgi/trace`, `1.1.1.1:53` (UDP), and Telegram DCs `1/2/4/5` routed **inside** the active tunnel (plus `1.0.0.1:443` / `8.8.8.8:53` reachability checks) | User clicking **Verify Route & Calls** |
-| **4. Optional Free WARP Registration** | `https://api.cloudflareclient.com/v0a2158/reg` (anonymous WireGuard keypair registration) | Windows user clicking **+ Free WARP (AWG 1.5)** |
+| **4. Optional Free WARP Registration** | `https://api.cloudflareclient.com/v0a4471/reg` (anonymous WireGuard / MASQUE registration) | User clicking **+ Free WARP (AWG 1.5)** |
 | **5. App Update & Release Notes Check** | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` (and `tags/v...` / GitHub redirect fallback) | App launch / manual update check |
 
 ---

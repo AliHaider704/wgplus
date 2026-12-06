@@ -2,6 +2,7 @@ package wgbridge
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -833,8 +834,8 @@ func TestBuildMasqueH2EndpointList(t *testing.T) {
 	if len(eps) < 6 {
 		t.Fatalf("expected expanded H2 endpoint list, got %v", eps)
 	}
-	if eps[0] != "162.159.198.2:8095" || eps[1] != "162.159.198.2:4500" {
-		t.Fatalf("expected EndpointV4 :8095 then :4500 prioritized first, got %v", eps[:4])
+	if eps[0] != "162.159.198.2:443" || eps[1] != "162.159.198.2:8095" {
+		t.Fatalf("expected EndpointV4 :443 then :8095 prioritized first, got %v", eps[:4])
 	}
 	seen := make(map[string]bool)
 	for _, ep := range eps {
@@ -846,13 +847,13 @@ func TestBuildMasqueH2EndpointList(t *testing.T) {
 
 	cfg := AwgConfig{}
 	applyAutoWarpQuicMimicry(&cfg, "engage.cloudflareclient.com:2408", "162.159.192.1:2408")
-	if cfg.Jc != 4 || cfg.I1 == "" {
-		t.Fatalf("expected auto AWG 1.5 mimicry on Cloudflare endpoint, got %+v", cfg)
+	if cfg.Jc != 0 || cfg.I1 != "" {
+		t.Fatalf("expected stock Cloudflare WARP without forced AWG mimicry, got %+v", cfg)
 	}
-	nonCf := AwgConfig{}
+	nonCf := AwgConfig{Jc: 3, I1: "<b 0x1234>"}
 	applyAutoWarpQuicMimicry(&nonCf, "1.2.3.4:51820", "1.2.3.4:51820")
-	if nonCf.Jc != 0 || nonCf.I1 != "" {
-		t.Fatalf("expected no auto AWG mimicry on non-Cloudflare endpoint, got %+v", nonCf)
+	if nonCf.Jc != 3 || nonCf.I1 != "<b 0x1234>" {
+		t.Fatalf("expected explicit user AWG mimicry untouched, got %+v", nonCf)
 	}
 }
 
@@ -986,5 +987,231 @@ func TestWarmEndpointPoolAndYieldFlag(t *testing.T) {
 	ranked := getRankedWarpCandidates("162.159.192.1:2408")
 	if len(ranked) == 0 || ranked[0] != "162.159.192.110:4500" {
 		t.Fatalf("expected imported warm endpoint first, got %v", ranked)
+	}
+}
+
+func TestMasqueTlsCurvePreferencesCurveP256AndEndpointIsolation(t *testing.T) {
+	privDER, pubPKIX, err := generateMasqueEcKeypair()
+	if err != nil {
+		t.Fatalf("generateMasqueEcKeypair failed: %v", err)
+	}
+	creds := masqueCredentials{
+		PrivKeyB64: base64.StdEncoding.EncodeToString(privDER),
+		PeerPubB64: base64.StdEncoding.EncodeToString(pubPKIX),
+	}
+	tlsCfg, err := prepareMasqueTlsConfigForEndpoint(creds, []string{"h3"}, "162.159.198.2:443")
+	if err != nil {
+		t.Fatalf("prepareMasqueTlsConfigForEndpoint failed: %v", err)
+	}
+	if len(tlsCfg.CurvePreferences) != 1 || tlsCfg.CurvePreferences[0] != tls.CurveP256 {
+		t.Fatalf("expected CurvePreferences == [CurveP256], got %v", tlsCfg.CurvePreferences)
+	}
+	c1 := getMasqueTlsSessionCacheForEndpoint(creds.PrivKeyB64, false, "162.159.198.2:443")
+	c2 := getMasqueTlsSessionCacheForEndpoint(creds.PrivKeyB64, false, "162.159.199.2:443")
+	if c1 == nil || c2 == nil || c1 == c2 {
+		t.Fatalf("expected distinct TLS session caches per endpoint")
+	}
+}
+
+func makeFakeIPv4Packet(proto byte) []byte {
+	pkt := make([]byte, 28)
+	pkt[0] = 0x45
+	pkt[9] = proto
+	return pkt
+}
+
+func TestFastNetTunPriorityQueueDequeuesUdpAheadOfTcp(t *testing.T) {
+	dev, _, err := createFastNetTUNForTransport(
+		[]netip.Addr{netip.MustParseAddr("172.16.0.2")},
+		[]netip.Addr{netip.MustParseAddr("1.1.1.1")},
+		masqueMaxInnerMTU,
+		"masque-h3",
+	)
+	if err != nil {
+		t.Fatalf("createFastNetTUNForTransport failed: %v", err)
+	}
+	defer dev.Close()
+	ft := dev.(*fastNetTun)
+	if cap(ft.priorityPacket) != 128 {
+		t.Fatalf("expected priorityPacket cap 128, got %d", cap(ft.priorityPacket))
+	}
+	if !isPriorityIpPacketBytes(makeFakeIPv4Packet(17)) || !isPriorityIpPacketBytes(makeFakeIPv4Packet(1)) {
+		t.Fatal("expected UDP (17) and ICMP (1) classified as priority")
+	}
+	if isPriorityIpPacketBytes(makeFakeIPv4Packet(6)) {
+		t.Fatal("expected TCP (6) NOT classified as priority")
+	}
+}
+
+func TestH2CapsulePipeReaderPriorityChannel(t *testing.T) {
+	p := newH2CapsulePipeReader()
+	defer p.Close()
+
+	// Fill standard TCP frames first, then push one priority frame.
+	if err := p.Enqueue(h2CapsuleFrame{data: []byte{0xAA, 0x01}, prio: false}); err != nil {
+		t.Fatalf("Enqueue normal 1: %v", err)
+	}
+	if err := p.Enqueue(h2CapsuleFrame{data: []byte{0xAA, 0x02}, prio: false}); err != nil {
+		t.Fatalf("Enqueue normal 2: %v", err)
+	}
+	if err := p.Enqueue(h2CapsuleFrame{data: []byte{0xBB, 0x99}, prio: true}); err != nil {
+		t.Fatalf("Enqueue priority: %v", err)
+	}
+
+	buf := make([]byte, 2)
+	n, err := p.Read(buf)
+	if err != nil || n != 2 || buf[0] != 0xBB || buf[1] != 0x99 {
+		t.Fatalf("expected priority frame dequeued before TCP backlog, got n=%d buf=%x err=%v", n, buf[:n], err)
+	}
+}
+
+func TestCompareProtocolScoresUnbiasedZeroOffsetAndMultiMetric(t *testing.T) {
+	// 1. Symmetric equality/mirror test: identical scores swap winner cleanly with zero protocol bias.
+	fast := tunnelQualityScore{exitOk: true, exitRttMs: 55, dcReachable: 4, dcMedianRttMs: 65, udpOk: true, udpRttMs: 60}
+	slowUdp := tunnelQualityScore{exitOk: true, exitRttMs: 35, dcReachable: 4, dcMedianRttMs: 120, udpOk: true, udpRttMs: 1814}
+	if preferMasqueOverWarp(slowUdp, fast, 30, 50) {
+		t.Fatal("expected slow-UDP MASQUE (1814ms) to lose decisively to healthy WARP (60ms)")
+	}
+	if !preferMasqueOverWarp(fast, slowUdp, 50, 30) {
+		t.Fatal("expected healthy MASQUE to beat slow-UDP WARP symmetrically (zero bias)")
+	}
+
+	// 2. Fast on-net 1.1.1.1 cannot mask slow Telegram DCs.
+	masqueMasked := tunnelQualityScore{exitOk: true, exitRttMs: 18, dcReachable: 4, dcMedianRttMs: 240, udpOk: true, udpRttMs: 180}
+	warpHealthy := tunnelQualityScore{exitOk: true, exitRttMs: 48, dcReachable: 4, dcMedianRttMs: 60, udpOk: true, udpRttMs: 52}
+	if preferMasqueOverWarp(masqueMasked, warpHealthy, 25, 45) {
+		t.Fatal("expected on-net 1.1.1.1 RTT (18ms) not to mask slow Telegram DCs (240ms vs 60ms)")
+	}
+
+	// 3. Tier-3 (with UDP Calls ready) beats Tier-2 (UDP failed) even with faster TCP.
+	tier2Tcp := tunnelQualityScore{exitOk: true, exitRttMs: 20, dcReachable: 4, dcMedianRttMs: 40, udpOk: false}
+	tier3All := tunnelQualityScore{exitOk: true, exitRttMs: 55, dcReachable: 4, dcMedianRttMs: 75, udpOk: true, udpRttMs: 68}
+	if preferMasqueOverWarp(tier2Tcp, tier3All, 20, 60) {
+		t.Fatal("expected Tier-3 protocol with healthy UDP Calls to beat Tier-2 without UDP")
+	}
+
+	// 4. Tie-break within 10ms composite uses dcReachable then single-dial handshake RTT.
+	mTie := tunnelQualityScore{exitOk: true, exitRttMs: 50, dcReachable: 4, dcMedianRttMs: 62, udpOk: true, udpRttMs: 60}
+	wTie := tunnelQualityScore{exitOk: true, exitRttMs: 50, dcReachable: 4, dcMedianRttMs: 64, udpOk: true, udpRttMs: 60}
+	if preferMasqueOverWarp(mTie, wTie, 90, 42) {
+		t.Fatal("expected like-for-like handshake tie-break to favor lower handshake RTT (42ms < 90ms)")
+	}
+}
+
+func TestShouldSwitchTransportHysteresisAndFlip(t *testing.T) {
+	inc := tunnelQualityScore{exitOk: true, exitRttMs: 55, dcReachable: 4, dcMedianRttMs: 80, udpOk: true, udpRttMs: 75}
+	minorBetter := tunnelQualityScore{exitOk: true, exitRttMs: 50, dcReachable: 4, dcMedianRttMs: 68, udpOk: true, udpRttMs: 65}
+	if shouldSwitchTransport(inc, minorBetter) {
+		t.Fatal("expected minor 10-15ms difference NOT to cause transport flap")
+	}
+	majorWin := tunnelQualityScore{exitOk: true, exitRttMs: 30, dcReachable: 4, dcMedianRttMs: 36, udpOk: true, udpRttMs: 35}
+	if !shouldSwitchTransport(inc, majorWin) {
+		t.Fatal("expected >=35ms and >=25% improvement to trigger clean switch")
+	}
+}
+
+func TestMasqueStickyEndpointEvictionAndNetSigIsolation(t *testing.T) {
+	SetHostNetworkSignature("net-A")
+	defer SetHostNetworkSignature("")
+	clearLastGoodMasqueEndpoint(false, "")
+	recordLastGoodMasqueEndpoint(false, "162.159.198.2:443")
+	if got := getLastGoodMasqueEndpoint(false); got != "162.159.198.2:443" {
+		t.Fatalf("expected 162.159.198.2:443 on net-A, got %q", got)
+	}
+	SetHostNetworkSignature("net-B")
+	if got := getLastGoodMasqueEndpoint(false); got != "" {
+		t.Fatalf("expected empty sticky endpoint after roaming to net-B, got %q", got)
+	}
+	SetHostNetworkSignature("net-A")
+	clearLastGoodMasqueEndpoint(false, "162.159.198.2:443")
+	if got := getLastGoodMasqueEndpoint(false); got != "" {
+		t.Fatalf("expected sticky endpoint evicted after DIAL_FAIL, got %q", got)
+	}
+
+	invalidateArbiterCache()
+	recordH3Cooldown("net-B")
+	if !isH3CoolingDown("net-B") {
+		t.Fatal("expected H3 cooldown tracked for net-B")
+	}
+	arbiterCacheMu.Lock()
+	_, poisoned := arbiterCacheByLocal["net-B"]
+	arbiterCacheMu.Unlock()
+	if poisoned {
+		t.Fatal("expected recordH3Cooldown NOT to poison arbiterCacheByLocal with masque-h2")
+	}
+	clearH3Cooldown("net-B")
+}
+
+func TestResolveEffectiveStripingHandlesAutoSingleMulti(t *testing.T) {
+	if s, ch := resolveEffectiveStriping("auto", true, false); s != "auto" || ch != maxStripedConns {
+		t.Fatalf("expected auto + cfSmart -> (auto,%d), got (%q,%d)", maxStripedConns, s, ch)
+	}
+	if s, ch := resolveEffectiveStriping("multi", true, false); s != "multi" || ch != maxStripedConns {
+		t.Fatalf("expected multi + cfSmart -> (multi,%d), got (%q,%d)", maxStripedConns, s, ch)
+	}
+	if s, ch := resolveEffectiveStriping("single", true, false); s != "single" || ch != 1 {
+		t.Fatalf("expected single -> (single,1), got (%q,%d)", s, ch)
+	}
+	if s, ch := resolveEffectiveStriping("auto", true, true); s != "auto" || ch != 1 {
+		t.Fatalf("expected conflictLock to clamp auto to 1, got (%q,%d)", s, ch)
+	}
+	if s, ch := resolveEffectiveStriping("auto", false, false); s != "auto" || ch != 1 {
+		t.Fatalf("expected non-Cloudflare profile to stay 1 channel, got (%q,%d)", s, ch)
+	}
+}
+
+func TestTtfbTrackingConnStopBeforeWriteDoesNotStall(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	go func() {
+		_, _ = io.Copy(io.Discard, server)
+	}()
+
+	w := &stripedWorker{role: "aux", endpoint: "162.159.198.2:443"}
+	tc := &ttfbTrackingConn{Conn: client, worker: w}
+	tc.stopTimer()
+	if _, err := tc.Write([]byte("hello")); err != nil {
+		t.Fatalf("Write failed: %v", err)
+	}
+	_ = tc.Close()
+	if tc.timer != nil {
+		t.Fatal("expected timer not armed after stopTimer")
+	}
+	if w.ttfbStalls.Load() != 0 {
+		t.Fatalf("expected 0 stalls, got %d", w.ttfbStalls.Load())
+	}
+}
+
+func TestResolveEndpointFastFallbackRespectsCancelledCtx(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	t0 := time.Now()
+	_, err := resolveEndpointFastFallback(ctx, "engage.cloudflareclient.com", 2408)
+	if err == nil {
+		t.Fatal("expected error for pre-cancelled context")
+	}
+	if time.Since(t0) > 100*time.Millisecond {
+		t.Fatalf("resolveEndpointFastFallback blocked too long on cancelled ctx: %v", time.Since(t0))
+	}
+}
+
+func TestGenerateWarpConfigJSONForEpochCancelledReturnsQuickly(t *testing.T) {
+	prevFloor := cancelledThroughEpoch.Load()
+	prevNext := nextInternalEpoch.Load()
+	defer func() {
+		cancelledThroughEpoch.Store(prevFloor)
+		nextInternalEpoch.Store(prevNext)
+	}()
+
+	ep := nextUnexpiredStartEpoch()
+	CancelAndStopTunnel(ep)
+
+	t0 := time.Now()
+	_, err := GenerateWarpConfigJSONForEpoch(ep)
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "cancelled") {
+		t.Fatalf("expected tunnel cancelled error, got %v", err)
+	}
+	if time.Since(t0) > 100*time.Millisecond {
+		t.Fatalf("GenerateWarpConfigJSONForEpoch took too long on cancelled epoch: %v", time.Since(t0))
 	}
 }

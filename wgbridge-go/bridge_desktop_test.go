@@ -899,5 +899,3 @@ func TestProbeExitTraceRttIgnoresDelayedServerClose(t *testing.T) {
 		t.Fatalf("probeExitTrace stalled on server close! rtt=%dms wall=%v", rtt, wallElapsed)
 	}
 }
-
-

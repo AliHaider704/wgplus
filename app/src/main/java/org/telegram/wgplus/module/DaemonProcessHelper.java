@@ -24,10 +24,13 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -78,6 +81,7 @@ public final class DaemonProcessHelper {
 
     private static final Binder sDaemonToken = new Binder();
     private static volatile boolean sRunning = true;
+    private static final ConcurrentHashMap<String, Integer> sLastPids = new ConcurrentHashMap<>();
 
     private DaemonProcessHelper() {
     }
@@ -87,10 +91,8 @@ public final class DaemonProcessHelper {
             String modulePkg = args.length >= 2 && isSafeToken(args[1])
                     ? args[1]
                     : "org.telegram.wgplus.module";
-            String targetsCsv = args.length >= 3
-                    ? args[2]
-                    : "org.telegram.plus,org.telegram.messenger,org.telegram.gold";
-            runDaemon(modulePkg, parseSafePackages(targetsCsv));
+            String targetsCsv = args.length >= 3 ? args[2] : "NONE";
+            runDaemon(modulePkg, parseSafePackagesExcluding(targetsCsv, modulePkg));
             return;
         }
         try {
@@ -162,10 +164,13 @@ public final class DaemonProcessHelper {
         }
     }
 
-    private static void runDaemon(String modulePkg, List<String> targets) {
+    private static void runDaemon(String modulePkg, List<String> initialTargets) {
         setNiceName("wgplus_daemon");
         int myPid = Process.myPid();
         int myUid = Process.myUid();
+        final CopyOnWriteArrayList<String> liveTargets = new CopyOnWriteArrayList<>(
+                initialTargets != null ? initialTargets : Collections.emptyList()
+        );
 
         int txCode = -1;
         try {
@@ -190,7 +195,7 @@ public final class DaemonProcessHelper {
 
             Thread exemptionsInit = new Thread(() -> {
                 try {
-                    applyDeepPermissionsAndExemptions(modulePkg, targets, myUid);
+                    applyDeepPermissionsAndExemptions(modulePkg, liveTargets, myUid);
                 } catch (Throwable ignored) {
                 }
             }, "wgplus-daemon-init");
@@ -199,7 +204,7 @@ public final class DaemonProcessHelper {
 
             final ServerSocket finalServer = server;
             Thread watchdog = new Thread(() -> runWatchdogLoop(
-                    modulePkg, targets, myPid, myUid, localPort, finalTxCode, secretBytesRef, finalServer
+                    modulePkg, liveTargets, myPid, myUid, localPort, finalTxCode, secretBytesRef, finalServer
             ), "wgplus-daemon-watchdog");
             watchdog.setDaemon(true);
             watchdog.start();
@@ -207,7 +212,7 @@ public final class DaemonProcessHelper {
             while (sRunning) {
                 try {
                     final Socket client = finalServer.accept();
-                    clientPool.execute(() -> handleClient(client, secretBytesRef, modulePkg, targets, myPid, myUid, finalTxCode, finalServer));
+                    clientPool.execute(() -> handleClient(client, secretBytesRef, modulePkg, liveTargets, myPid, myUid, finalTxCode, finalServer));
                 } catch (Throwable t) {
                     if (!sRunning) {
                         break;
@@ -232,7 +237,7 @@ public final class DaemonProcessHelper {
             Socket client,
             AtomicReference<byte[]> secretBytesRef,
             String modulePkg,
-            List<String> targets,
+            CopyOnWriteArrayList<String> liveTargets,
             int myPid,
             int myUid,
             int txCode,
@@ -261,7 +266,7 @@ public final class DaemonProcessHelper {
             }
             String rest = line.substring(sp1 + 1).trim();
             if ("PING".equals(rest)) {
-                writer.println("OK uid=" + myUid + " pid=" + myPid + " tx=" + txCode);
+                writer.println("OK uid=" + myUid + " pid=" + myPid + " tx=" + txCode + " targets=" + liveTargets.size());
                 return;
             }
             if ("STOP".equals(rest)) {
@@ -274,7 +279,60 @@ public final class DaemonProcessHelper {
                 return;
             }
             if ("EXEMPT".equals(rest)) {
-                applyDeepPermissionsAndExemptions(modulePkg, targets, myUid);
+                applyDeepPermissionsAndExemptions(modulePkg, liveTargets, myUid);
+                writer.println("OK");
+                return;
+            }
+            if (rest.startsWith("EXEMPT_PKG ")) {
+                String pkg = rest.substring("EXEMPT_PKG ".length()).trim();
+                if (!isSafeToken(pkg) || "NONE".equalsIgnoreCase(pkg)) {
+                    writer.println("ERR_PKG");
+                    return;
+                }
+                if (!pkg.equals(modulePkg) && !liveTargets.contains(pkg)) {
+                    liveTargets.add(pkg);
+                }
+                String listenerComp = modulePkg + "/" + modulePkg + ".KeepaliveBridgeListenerService";
+                execShell(buildSinglePackageExemptionsShellScript(modulePkg, pkg, listenerComp, false), 8000);
+                writer.println("OK");
+                return;
+            }
+            if (rest.startsWith("SET_TARGETS")) {
+                String csv = rest.length() > "SET_TARGETS".length()
+                        ? rest.substring("SET_TARGETS".length()).trim()
+                        : "NONE";
+                List<String> next = parseSafePackagesExcluding(csv, modulePkg);
+                HashSet<String> nextSet = new HashSet<>(next);
+                ArrayList<String> removed = new ArrayList<>();
+                for (String existing : liveTargets) {
+                    if (existing != null && !nextSet.contains(existing)) {
+                        removed.add(existing);
+                    }
+                }
+                liveTargets.clear();
+                liveTargets.addAll(next);
+                if (!removed.isEmpty()) {
+                    IBinder am = resolveActivityBinder();
+                    for (String pkg : removed) {
+                        releaseProcessPriorityForPackage(am, txCode, pkg, myUid);
+                    }
+                }
+                writer.println("OK count=" + next.size());
+                return;
+            }
+            if (rest.startsWith("REVOKE ")) {
+                String pkg = rest.substring("REVOKE ".length()).trim();
+                if (!isSafeToken(pkg) || pkg.equals(modulePkg) || "NONE".equalsIgnoreCase(pkg)) {
+                    writer.println("ERR_PKG");
+                    return;
+                }
+                liveTargets.remove(pkg);
+                IBinder am = resolveActivityBinder();
+                releaseProcessPriorityForPackage(am, txCode, pkg, myUid);
+                String revokeCmd = buildRevokePackageExemptionsShellScript(modulePkg, pkg);
+                if (!revokeCmd.isEmpty()) {
+                    execShell(revokeCmd, 8000);
+                }
                 writer.println("OK");
                 return;
             }
@@ -288,9 +346,13 @@ public final class DaemonProcessHelper {
                 boolean important = "1".equals(parts[2]) || "true".equalsIgnoreCase(parts[2]);
                 IBinder am = resolveActivityBinder();
                 boolean ok = invokeSetProcessImportant(am, txCode, targetPid, important);
-                if (myUid == 0 && important) {
-                    applyRootOomBoost(targetPid);
-                    ok = true;
+                if (myUid == 0) {
+                    if (important) {
+                        applyRootOomBoost(targetPid);
+                        ok = true;
+                    } else {
+                        resetRootOomBoost(targetPid);
+                    }
                 }
                 writer.println(ok ? "OK" : "ERR_IMP");
                 return;
@@ -310,9 +372,31 @@ public final class DaemonProcessHelper {
         }
     }
 
+    private static void releaseProcessPriorityForPackage(IBinder am, int txCode, String pkg, int myUid) {
+        if (!isSafeToken(pkg)) {
+            return;
+        }
+        Set<Integer> pids = new HashSet<>();
+        Integer tracked = sLastPids.remove(pkg);
+        if (tracked != null && tracked > 0 && isPidCmdlineMatch(tracked, pkg)) {
+            pids.add(tracked);
+        }
+        for (int p : resolveAllPids(pkg)) {
+            if (p > 0) {
+                pids.add(p);
+            }
+        }
+        for (int pid : pids) {
+            invokeSetProcessImportant(am, txCode, pid, false);
+            if (myUid == 0) {
+                resetRootOomBoost(pid);
+            }
+        }
+    }
+
     private static void runWatchdogLoop(
             String modulePkg,
-            List<String> targets,
+            CopyOnWriteArrayList<String> liveTargets,
             int myPid,
             int myUid,
             int localPort,
@@ -320,45 +404,74 @@ public final class DaemonProcessHelper {
             AtomicReference<byte[]> secretBytesRef,
             ServerSocket server
     ) {
-        HashMap<String, Integer> lastPids = new HashMap<>();
+        IBinder cachedAmBinder = null;
         int tick = 0;
         while (sRunning) {
             try {
-                IBinder am = resolveActivityBinder();
-                HashMap<String, Integer> resolvedPids = resolvePidsFromProc(targets, modulePkg);
-                for (String pkg : targets) {
-                    int pid = resolvedPids != null
-                            ? (resolvedPids.containsKey(pkg) ? resolvedPids.get(pkg) : -1)
-                            : resolveSinglePid(pkg);
+                if (cachedAmBinder == null || !cachedAmBinder.pingBinder()) {
+                    cachedAmBinder = resolveActivityBinder();
+                }
+                ArrayList<String> activePackages = new ArrayList<>();
+                for (String pkg : liveTargets) {
+                    if (isSafeToken(pkg) && !pkg.equals(modulePkg) && !activePackages.contains(pkg)) {
+                        activePackages.add(pkg);
+                    }
+                }
+                if (isSafeToken(modulePkg)) {
+                    activePackages.add(modulePkg);
+                }
+
+                // Prune any PID entries no longer in activePackages without dropping priority unexpectedly
+                HashSet<String> activeSet = new HashSet<>(activePackages);
+                for (String k : new ArrayList<>(sLastPids.keySet())) {
+                    if (!activeSet.contains(k)) {
+                        sLastPids.remove(k);
+                    }
+                }
+
+                // O(targets) fast path: check cached /proc/<pid>/cmdline first; scan /proc only for missing targets
+                ArrayList<String> missing = new ArrayList<>();
+                HashMap<String, Integer> currentPids = new HashMap<>();
+                for (String pkg : activePackages) {
+                    Integer cachedPid = sLastPids.get(pkg);
+                    if (cachedPid != null && cachedPid > 0 && isPidCmdlineMatch(cachedPid, pkg)) {
+                        currentPids.put(pkg, cachedPid);
+                    } else {
+                        missing.add(pkg);
+                    }
+                }
+                if (!missing.isEmpty()) {
+                    HashMap<String, Integer> scanned = resolvePidsFromProc(missing, null);
+                    for (String pkg : missing) {
+                        int pid = scanned != null && scanned.containsKey(pkg)
+                                ? scanned.get(pkg)
+                                : resolveSinglePid(pkg);
+                        if (pid > 0) {
+                            currentPids.put(pkg, pid);
+                        }
+                    }
+                }
+
+                boolean safetyNetTick = (tick > 0 && tick % 40 == 0);
+                for (String pkg : activePackages) {
+                    Integer pidObj = currentPids.get(pkg);
+                    int pid = pidObj != null ? pidObj : -1;
                     if (pid > 0) {
-                        Integer prev = lastPids.get(pkg);
-                        if (prev == null || prev != pid || (tick % 8 == 0)) {
-                            invokeSetProcessImportant(am, txCode, pid, true);
+                        Integer prev = sLastPids.get(pkg);
+                        if (prev == null || prev != pid || safetyNetTick) {
+                            invokeSetProcessImportant(cachedAmBinder, txCode, pid, true);
                             if (myUid == 0) {
                                 applyRootOomBoost(pid);
                             }
-                            lastPids.put(pkg, pid);
+                            sLastPids.put(pkg, pid);
                         }
                     } else {
-                        lastPids.remove(pkg);
+                        sLastPids.remove(pkg);
                     }
                 }
-                int modPid = resolvedPids != null
-                        ? (resolvedPids.containsKey(modulePkg) ? resolvedPids.get(modulePkg) : -1)
-                        : resolveSinglePid(modulePkg);
-                if (modPid > 0) {
-                    Integer prevMod = lastPids.get(modulePkg);
-                    if (prevMod == null || prevMod != modPid || (tick % 8 == 0)) {
-                        invokeSetProcessImportant(am, txCode, modPid, true);
-                        if (myUid == 0) {
-                            applyRootOomBoost(modPid);
-                        }
-                        lastPids.put(modulePkg, modPid);
-                    }
-                } else {
-                    lastPids.remove(modulePkg);
-                }
-                if (tick > 0 && tick % 10 == 0) {
+
+                // Refresh provider lease once per hour (80 * 45s = 3600s) instead of every 7.5 min
+                if (tick > 0 && tick % 80 == 0) {
                     boolean active = registerWithModuleProvider(localPort, myPid, myUid, txCode, secretBytesRef, true);
                     if (!active) {
                         sRunning = false;
@@ -376,26 +489,54 @@ public final class DaemonProcessHelper {
             } catch (InterruptedException ie) {
                 break;
             } catch (Throwable ignored) {
+                cachedAmBinder = null;
             }
         }
     }
 
-    private static HashMap<String, Integer> resolvePidsFromProc(List<String> targets, String extraPkg) {
-        File procDir = new File("/proc");
-        File[] entries = procDir.listFiles();
-        if (entries == null || entries.length == 0) {
-            return null;
+    private static boolean isPidCmdlineMatch(int pid, String expectedPkg) {
+        if (pid <= 0 || expectedPkg == null || expectedPkg.isEmpty()) {
+            return false;
         }
+        byte[] buf = new byte[128];
+        try (FileInputStream fis = new FileInputStream("/proc/" + pid + "/cmdline")) {
+            int n = fis.read(buf);
+            if (n <= 0) {
+                return false;
+            }
+            int end = 0;
+            while (end < n && buf[end] != 0) {
+                end++;
+            }
+            if (end <= 0) {
+                return false;
+            }
+            String cmd = new String(buf, 0, end, StandardCharsets.UTF_8).trim();
+            return expectedPkg.equals(cmd);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static HashMap<String, Integer> resolvePidsFromProc(List<String> targets, String extraPkg) {
         Set<String> wanted = new HashSet<>();
         if (targets != null) {
             for (String t : targets) {
-                if (isSafeToken(t)) {
+                if (isSafeToken(t) && !"NONE".equalsIgnoreCase(t)) {
                     wanted.add(t);
                 }
             }
         }
-        if (isSafeToken(extraPkg)) {
+        if (isSafeToken(extraPkg) && !"NONE".equalsIgnoreCase(extraPkg)) {
             wanted.add(extraPkg);
+        }
+        if (wanted.isEmpty()) {
+            return new HashMap<>();
+        }
+        File procDir = new File("/proc");
+        File[] entries = procDir.listFiles();
+        if (entries == null || entries.length == 0) {
+            return null;
         }
         HashMap<String, Integer> found = new HashMap<>();
         boolean sawReadableCmdline = false;
@@ -544,6 +685,58 @@ public final class DaemonProcessHelper {
         execShell(sb.toString(), 12000);
     }
 
+    private static void appendSinglePackageExemptions(StringBuilder sb, String pkg) {
+        if (!isSafeToken(pkg) || "NONE".equalsIgnoreCase(pkg)) {
+            return;
+        }
+        sb.append("cmd deviceidle whitelist +").append(pkg).append(" 2>/dev/null || true; ");
+        sb.append("cmd activity set-standby-bucket ").append(pkg).append(" exempted 2>/dev/null || ")
+                .append("cmd activity set-standby-bucket ").append(pkg).append(" active 2>/dev/null || true; ");
+        sb.append("cmd activity set-inactive ").append(pkg).append(" false 2>/dev/null || true; ");
+        for (String op : DEEP_APPOPS) {
+            sb.append("cmd appops set ").append(pkg).append(' ').append(op).append(" allow 2>/dev/null || true; ");
+        }
+        sb.append("u=$(pm list packages -U ").append(pkg).append(" 2>/dev/null | sed -n 's/.*uid:\\([0-9]*\\).*/\\1/p' | head -n 1); ")
+                .append("if [ -n \"$u\" ] && [ \"$u\" -gt 1000 ]; then ")
+                .append("cmd netpolicy add restrict-background-whitelist \"$u\" 2>/dev/null || true; ")
+                .append("cmd connectivity set-background-networking-enabled-for-uid \"$u\" true 2>/dev/null || true; ")
+                .append("fi; ");
+    }
+
+    static String buildSinglePackageExemptionsShellScript(
+            String modulePkg,
+            String pkg,
+            String listenerComp,
+            boolean grantListener
+    ) {
+        if (!isSafeToken(pkg) || "NONE".equalsIgnoreCase(pkg)) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        if (grantListener && isSafeComponent(listenerComp)) {
+            sb.append("cmd notification allow_listener ").append(listenerComp).append(" 2>/dev/null || true; ");
+        }
+        appendSinglePackageExemptions(sb, pkg);
+        return sb.toString();
+    }
+
+    static String buildRevokePackageExemptionsShellScript(String modulePkg, String pkg) {
+        if (!isSafeToken(pkg) || "NONE".equalsIgnoreCase(pkg) || pkg.equals(modulePkg)) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("cmd deviceidle whitelist -").append(pkg).append(" 2>/dev/null || true; ");
+        sb.append("cmd activity set-standby-bucket ").append(pkg).append(" active 2>/dev/null || true; ");
+        for (String op : DEEP_APPOPS) {
+            sb.append("cmd appops set ").append(pkg).append(' ').append(op).append(" default 2>/dev/null || true; ");
+        }
+        sb.append("u=$(pm list packages -U ").append(pkg).append(" 2>/dev/null | sed -n 's/.*uid:\\([0-9]*\\).*/\\1/p' | head -n 1); ")
+                .append("if [ -n \"$u\" ] && [ \"$u\" -gt 1000 ]; then ")
+                .append("cmd netpolicy remove restrict-background-whitelist \"$u\" 2>/dev/null || true; ")
+                .append("fi; ");
+        return sb.toString();
+    }
+
     static String buildDeepExemptionsShellScript(
             String modulePkg,
             List<String> targets,
@@ -566,25 +759,14 @@ public final class DaemonProcessHelper {
         }
         if (targets != null) {
             for (String t : targets) {
-                if (isSafeToken(t) && !allPkgs.contains(t)) {
+                if (isSafeToken(t) && !"NONE".equalsIgnoreCase(t) && !allPkgs.contains(t)) {
                     allPkgs.add(t);
                 }
             }
         }
 
         for (String pkg : allPkgs) {
-            sb.append("cmd deviceidle whitelist +").append(pkg).append(" 2>/dev/null || true; ");
-            sb.append("cmd activity set-standby-bucket ").append(pkg).append(" exempted 2>/dev/null || ")
-                    .append("cmd activity set-standby-bucket ").append(pkg).append(" active 2>/dev/null || true; ");
-            sb.append("cmd activity set-inactive ").append(pkg).append(" false 2>/dev/null || true; ");
-            for (String op : DEEP_APPOPS) {
-                sb.append("cmd appops set ").append(pkg).append(' ').append(op).append(" allow 2>/dev/null || true; ");
-            }
-            sb.append("u=$(pm list packages -U ").append(pkg).append(" 2>/dev/null | sed -n 's/.*uid:\\([0-9]*\\).*/\\1/p' | head -n 1); ")
-                    .append("if [ -n \"$u\" ] && [ \"$u\" -gt 1000 ]; then ")
-                    .append("cmd netpolicy add restrict-background-whitelist \"$u\" 2>/dev/null || true; ")
-                    .append("cmd connectivity set-background-networking-enabled-for-uid \"$u\" true 2>/dev/null || true; ")
-                    .append("fi; ");
+            appendSinglePackageExemptions(sb, pkg);
         }
 
         sb.append("device_config set_sync_disabled_for_tests persistent 2>/dev/null || true; ");
@@ -593,13 +775,40 @@ public final class DaemonProcessHelper {
         return sb.toString();
     }
 
+    private static int readSysInt(String path, int fallback) {
+        byte[] buf = new byte[32];
+        try (FileInputStream fis = new FileInputStream(path)) {
+            int n = fis.read(buf);
+            if (n > 0) {
+                return Integer.parseInt(new String(buf, 0, n, StandardCharsets.UTF_8).trim());
+            }
+        } catch (Throwable ignored) {
+        }
+        return fallback;
+    }
+
     private static void applyRootOomBoost(int pid) {
         if (pid <= 0) {
             return;
         }
-        writeSysFile("/proc/" + pid + "/oom_score_adj", "-800");
-        if (new java.io.File("/dev/cpuset/foreground/tasks").exists()) {
+        int curAdj = readSysInt("/proc/" + pid + "/oom_score_adj", 9999);
+        if (curAdj != -800 && curAdj > -800) {
+            writeSysFile("/proc/" + pid + "/oom_score_adj", "-800");
+        } else if (curAdj == 9999) {
+            writeSysFile("/proc/" + pid + "/oom_score_adj", "-800");
+        }
+        if (curAdj > -800 && new java.io.File("/dev/cpuset/foreground/tasks").exists()) {
             writeSysFile("/dev/cpuset/foreground/tasks", Integer.toString(pid));
+        }
+    }
+
+    private static void resetRootOomBoost(int pid) {
+        if (pid <= 0) {
+            return;
+        }
+        int curAdj = readSysInt("/proc/" + pid + "/oom_score_adj", 0);
+        if (curAdj < 0) {
+            writeSysFile("/proc/" + pid + "/oom_score_adj", "0");
         }
     }
 
@@ -610,24 +819,30 @@ public final class DaemonProcessHelper {
         }
     }
 
-    private static int resolveSinglePid(String pkg) {
+    private static List<Integer> resolveAllPids(String pkg) {
+        ArrayList<Integer> list = new ArrayList<>();
         if (!isSafeToken(pkg)) {
-            return -1;
+            return list;
         }
         ShellOut out = execShell("pidof " + pkg, 2500);
         if (out.exitCode != 0 || out.output.isEmpty()) {
-            return -1;
+            return list;
         }
         for (String part : out.output.trim().split("\\s+")) {
             try {
                 int pid = Integer.parseInt(part.trim());
-                if (pid > 0) {
-                    return pid;
+                if (pid > 0 && !list.contains(pid)) {
+                    list.add(pid);
                 }
             } catch (NumberFormatException ignored) {
             }
         }
-        return -1;
+        return list;
+    }
+
+    private static int resolveSinglePid(String pkg) {
+        List<Integer> all = resolveAllPids(pkg);
+        return all.isEmpty() ? -1 : all.get(0);
     }
 
     private static final class ShellOut {
@@ -671,12 +886,15 @@ public final class DaemonProcessHelper {
         }
     }
 
-    private static List<String> parseSafePackages(String csv) {
+    static List<String> parseSafePackagesExcluding(String csv, String excludePkg) {
         ArrayList<String> list = new ArrayList<>();
         if (csv != null) {
             for (String p : csv.split(",")) {
                 String trimmed = p.trim();
-                if (isSafeToken(trimmed) && !list.contains(trimmed)) {
+                if (isSafeToken(trimmed)
+                        && !"NONE".equalsIgnoreCase(trimmed)
+                        && !trimmed.equals(excludePkg)
+                        && !list.contains(trimmed)) {
                     list.add(trimmed);
                 }
             }

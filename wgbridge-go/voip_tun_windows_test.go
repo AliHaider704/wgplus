@@ -280,4 +280,3 @@ func TestIsAllowedTelegramVoipDstBlocksWindowsLanNoise(t *testing.T) {
 		t.Fatalf("expected official Telegram DC/VoIP IP+port to be allowed")
 	}
 }
-

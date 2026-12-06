@@ -676,6 +676,8 @@ public final class WireGuardManager {
         }
 
         if (list.isEmpty()) {
+            boolean hasLegacy = prefs.contains(KEY_PRIVATE_KEY)
+                    || !safeTrim(prefs.getString(KEY_ENDPOINT, "")).isEmpty();
             TunnelConfig migrated = new TunnelConfig();
             migrated.id = UUID.randomUUID().toString();
             migrated.enabled = globalEnabled;
@@ -690,9 +692,17 @@ public final class WireGuardManager {
             migrated.name = WgConfigCodec.deriveProfileName(migrated.endpoint, isAr, 1);
             list.add(migrated);
 
-            persistProfilesLocked(prefs, list, migrated.id, globalEnabled, globalCalls);
-            if (prefs.contains(KEY_PRIVATE_KEY)) {
-                prefs.edit().remove(KEY_PRIVATE_KEY).apply();
+            boolean prevSuppress = sSuppressSyncPush;
+            if (!hasLegacy) {
+                sSuppressSyncPush = true;
+            }
+            try {
+                persistProfilesLocked(prefs, list, migrated.id, globalEnabled, globalCalls);
+                if (prefs.contains(KEY_PRIVATE_KEY)) {
+                    prefs.edit().remove(KEY_PRIVATE_KEY).apply();
+                }
+            } finally {
+                sSuppressSyncPush = prevSuppress;
             }
         }
 
@@ -1014,6 +1024,36 @@ public final class WireGuardManager {
         return WgConfigCodec.parseWarpGeneratedJson(rawJson, outEndpointV4);
     }
 
+    public static final class OperationCancelledException extends Exception {
+        public OperationCancelledException() {
+            super("tunnel operation cancelled");
+        }
+
+        public OperationCancelledException(Throwable cause) {
+            super("tunnel operation cancelled", cause);
+        }
+    }
+
+    private static boolean isCancellationThrowable(Throwable t) {
+        Throwable cur = t;
+        int depth = 0;
+        while (cur != null && depth < 6) {
+            if (cur instanceof OperationCancelledException) {
+                return true;
+            }
+            String msg = cur.getMessage();
+            if (msg != null) {
+                String low = msg.toLowerCase(Locale.ROOT);
+                if (low.contains("tunnel startup cancelled") || low.contains("context canceled")) {
+                    return true;
+                }
+            }
+            cur = cur.getCause();
+            depth++;
+        }
+        return false;
+    }
+
     /**
      * Provisions or reuses a free Cloudflare WARP + AmneziaWG 1.5 profile, activates it,
      * connects the Go WireGuard tunnel, and binds Telegram's local SOCKS5 + call routing in one tap.
@@ -1024,12 +1064,38 @@ public final class WireGuardManager {
             ClassLoader telegramClassLoader,
             boolean forceNewProfile
     ) throws Exception {
+        return quickConnectFreeWarpWithEpoch(
+                WgTunnelStateMachine.allocateStandaloneEpoch(),
+                context,
+                moduleApkPath,
+                telegramClassLoader,
+                forceNewProfile
+        );
+    }
+
+    static QuickWarpResult quickConnectFreeWarpWithEpoch(
+            long opEpoch,
+            Context context,
+            String moduleApkPath,
+            ClassLoader telegramClassLoader,
+            boolean forceNewProfile
+    ) throws Exception {
+        final long effEpoch = opEpoch > 0L ? opEpoch : WgTunnelStateMachine.allocateStandaloneEpoch();
+        if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+            throw new OperationCancelledException();
+        }
         NativeBridgeLoader.ensureLoaded(context, moduleApkPath);
+        if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+            throw new OperationCancelledException();
+        }
 
         TunnelConfig target = null;
         boolean createdNew = false;
 
         synchronized (WireGuardManager.class) {
+            if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+                throw new OperationCancelledException();
+            }
             SharedPreferences prefs = getPrefs(context);
             List<TunnelConfig> profiles = loadProfiles(context);
 
@@ -1044,7 +1110,12 @@ public final class WireGuardManager {
 
             if (target == null) {
                 try {
-                    String rawJson = Wgbridge.generateWarpConfigJSON();
+                    String rawJson = effEpoch > 0L
+                            ? Wgbridge.generateWarpConfigJSONForEpoch(effEpoch)
+                            : Wgbridge.generateWarpConfigJSON();
+                    if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+                        throw new OperationCancelledException();
+                    }
                     String[] epV4 = new String[1];
                     target = parseWarpGeneratedJson(rawJson, epV4);
                     boolean reuseSingleEmptySlot = (profiles.size() == 1 && !profiles.get(0).hasPeerConfigured());
@@ -1071,6 +1142,9 @@ public final class WireGuardManager {
                     persistProfilesLocked(prefs, profiles, target.id, true, true);
                     createdNew = true;
                 } catch (Exception genErr) {
+                    if (genErr instanceof OperationCancelledException || WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+                        throw new OperationCancelledException(genErr);
+                    }
                     if (forceNewProfile) {
                         for (TunnelConfig p : profiles) {
                             if ((p.isWarp || !safeTrim(p.reserved).isEmpty()) && p.hasPeerConfigured()) {
@@ -1099,7 +1173,10 @@ public final class WireGuardManager {
             }
         }
 
-        int port = startAndBindProfile(context, target, moduleApkPath, telegramClassLoader);
+        if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+            throw new OperationCancelledException();
+        }
+        int port = startAndBindProfileWithEpoch(effEpoch, context, target, moduleApkPath, telegramClassLoader);
         QuickWarpResult res = new QuickWarpResult();
         res.profile = target.copy();
         res.localPort = port;
@@ -1112,6 +1189,24 @@ public final class WireGuardManager {
             String moduleApkPath,
             ClassLoader telegramClassLoader
     ) throws Exception {
+        return applyAwg15AndReconnectWithEpoch(
+                WgTunnelStateMachine.allocateStandaloneEpoch(),
+                context,
+                moduleApkPath,
+                telegramClassLoader
+        );
+    }
+
+    static int applyAwg15AndReconnectWithEpoch(
+            long opEpoch,
+            Context context,
+            String moduleApkPath,
+            ClassLoader telegramClassLoader
+    ) throws Exception {
+        final long effEpoch = opEpoch > 0L ? opEpoch : WgTunnelStateMachine.allocateStandaloneEpoch();
+        if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+            throw new OperationCancelledException();
+        }
         TunnelConfig cfg = getConnectedProfile(context, moduleApkPath);
         if (cfg == null || !cfg.hasPeerConfigured()) {
             cfg = loadConfig(context);
@@ -1124,12 +1219,12 @@ public final class WireGuardManager {
         cfg.jmax = 120;
         cfg.i1 = "<b 0xc70000000108><r 8><b 0x0000449e><r 1200>";
         saveConfig(context, cfg);
-        return startAndBindProfile(context, cfg, moduleApkPath, telegramClassLoader);
+        return startAndBindProfileWithEpoch(effEpoch, context, cfg, moduleApkPath, telegramClassLoader);
     }
 
     public static int startAndBind(Context context, String moduleApkPath, ClassLoader telegramClassLoader) throws Exception {
         TunnelConfig cfg = loadConfig(context);
-        return startAndBindProfile(context, cfg, moduleApkPath, telegramClassLoader);
+        return startAndBindProfileWithEpoch(WgTunnelStateMachine.allocateStandaloneEpoch(), context, cfg, moduleApkPath, telegramClassLoader);
     }
 
     public static int startAndBindProfile(
@@ -1138,10 +1233,40 @@ public final class WireGuardManager {
             String moduleApkPath,
             ClassLoader telegramClassLoader
     ) throws Exception {
+        return startAndBindProfileWithEpoch(
+                WgTunnelStateMachine.allocateStandaloneEpoch(),
+                context,
+                cfg,
+                moduleApkPath,
+                telegramClassLoader
+        );
+    }
+
+    static int startAndBindProfileWithEpoch(
+            long opEpoch,
+            Context context,
+            TunnelConfig cfg,
+            String moduleApkPath,
+            ClassLoader telegramClassLoader
+    ) throws Exception {
+        final long effEpoch = opEpoch > 0L ? opEpoch : WgTunnelStateMachine.allocateStandaloneEpoch();
+        if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+            throw new OperationCancelledException();
+        }
         try {
             NativeBridgeLoader.ensureLoaded(context, moduleApkPath);
         } catch (Throwable t) {
             throw new WgStrings.WgException(WgStrings.ErrorCode.NATIVE_BRIDGE_FAILED, t.getMessage(), t);
+        }
+        try {
+            String sig = WgHealthAndContinuity.computeActiveNetworkSignature(context);
+            if (!sig.isEmpty()) {
+                Wgbridge.setHostNetworkSignature(sig);
+            }
+        } catch (Throwable ignored) {
+        }
+        if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+            throw new OperationCancelledException();
         }
 
         if (safeTrim(cfg.privateKey).isEmpty()) {
@@ -1177,12 +1302,15 @@ public final class WireGuardManager {
                 + "|" + safeTrim(cfg.transportMode).toLowerCase(Locale.ROOT)
                 + "|" + safeTrim(cfg.stripingMode).toLowerCase(Locale.ROOT);
         int sharedPort = Wgbridge.isRunning() ? 0 : WgSharedHubAndVoip.queryLiveSharedTunnelPort(context, profileSig);
+        if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+            throw new OperationCancelledException();
+        }
         if (sharedPort > 0) {
             try {
                 Wgbridge.setKillSwitchArmed(false);
                 Wgbridge.stopKillSwitchGuard();
                 if (Wgbridge.isRunning()) {
-                    Wgbridge.stopTunnel();
+                    Wgbridge.cancelAndStopTunnel(0L);
                 }
             } catch (Throwable ignored) {
             }
@@ -1217,6 +1345,9 @@ public final class WireGuardManager {
         if (!Wgbridge.isRunning()) {
             WgSharedHubAndVoip.yieldAnyExistingSharedOwner(context);
         }
+        if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+            throw new OperationCancelledException();
+        }
 
         WgHealthAndContinuity.syncEndpointDnsHintsToNative(context, cfg.endpoint);
 
@@ -1242,12 +1373,16 @@ public final class WireGuardManager {
         String endpointForGo = useDoH ? safeTrim(cfg.endpoint) : WgTunnelProber.preResolveEndpoint(cfg.endpoint);
 
         try {
-            Wgbridge.setTunnelStartupPending(true);
+            Wgbridge.beginStartupPending(effEpoch);
         } catch (Throwable ignored) {
         }
         long portLong;
         try {
-            portLong = Wgbridge.startTunnelAdvanced(
+            if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+                throw new OperationCancelledException();
+            }
+            portLong = Wgbridge.startTunnelAdvancedWithEpoch(
+                    effEpoch,
                     privHex,
                     pskHex,
                     safeTrim(cfg.address),
@@ -1260,11 +1395,19 @@ public final class WireGuardManager {
                     useDoH
             );
         } catch (Exception firstErr) {
+            if (isCancellationThrowable(firstErr) || WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+                try {
+                    Wgbridge.endStartupPending(effEpoch);
+                } catch (Throwable ignored) {
+                }
+                throw new OperationCancelledException(firstErr);
+            }
             // If DoH failed on a captive network and host was a domain, attempt system fallback once
             String sysResolved = WgTunnelProber.preResolveEndpoint(cfg.endpoint);
-            if (useDoH && !sysResolved.equals(endpointForGo)) {
+            if (useDoH && !sysResolved.equals(endpointForGo) && !WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
                 try {
-                    portLong = Wgbridge.startTunnelAdvanced(
+                    portLong = Wgbridge.startTunnelAdvancedWithEpoch(
+                            effEpoch,
                             privHex,
                             pskHex,
                             safeTrim(cfg.address),
@@ -1278,8 +1421,11 @@ public final class WireGuardManager {
                     );
                 } catch (Exception retryErr) {
                     try {
-                        Wgbridge.setTunnelStartupPending(false);
+                        Wgbridge.endStartupPending(effEpoch);
                     } catch (Throwable ignored) {
+                    }
+                    if (isCancellationThrowable(retryErr) || WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+                        throw new OperationCancelledException(retryErr);
                     }
                     if (isKillSwitchEnabled(context)) {
                         enforceKillSwitchIfDisconnected(context, moduleApkPath, telegramClassLoader);
@@ -1288,7 +1434,7 @@ public final class WireGuardManager {
                 }
             } else {
                 try {
-                    Wgbridge.setTunnelStartupPending(false);
+                    Wgbridge.endStartupPending(effEpoch);
                 } catch (Throwable ignored) {
                 }
                 if (isKillSwitchEnabled(context)) {
@@ -1298,9 +1444,16 @@ public final class WireGuardManager {
             }
         } finally {
             try {
-                Wgbridge.setTunnelStartupPending(false);
+                Wgbridge.endStartupPending(effEpoch);
             } catch (Throwable ignored) {
             }
+        }
+        if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+            try {
+                Wgbridge.cancelAndStopTunnel(effEpoch);
+            } catch (Throwable ignored) {
+            }
+            throw new OperationCancelledException();
         }
         int localPort = (int) portLong;
         SocksCredsSnapshot activeCreds = sSocksCreds;
@@ -1311,6 +1464,10 @@ public final class WireGuardManager {
         sTunnelStartedAtMs = SystemClock.elapsedRealtime();
         try {
             Wgbridge.setBackgroundPowerMode(!sAppInForeground);
+        } catch (Throwable ignored) {
+        }
+        try {
+            WgHealthAndContinuity.persistNativeDnsLkgCache(context);
         } catch (Throwable ignored) {
         }
         int liveMtu = 1280;
@@ -1363,7 +1520,7 @@ public final class WireGuardManager {
         }
         Handler mainH = getMainHandler();
         if (mainH != null) {
-            mainH.postDelayed(() -> XposedProxyReflector.smartRecoverTelegramConnections(telegramClassLoader, forceOutageReset), 120L);
+            mainH.postDelayed(() -> XposedProxyReflector.smartRecoverTelegramConnections(telegramClassLoader, forceOutageReset), 350L);
         }
     }
 
@@ -1407,7 +1564,43 @@ public final class WireGuardManager {
         }
     }
 
+    public static void cancelAndStop(
+            long upToEpoch,
+            Context context,
+            String moduleApkPath,
+            ClassLoader telegramClassLoader
+    ) {
+        try {
+            if (NativeBridgeLoader.isLoaded()) {
+                Wgbridge.cancelAndStopTunnel(upToEpoch > 0L ? upToEpoch : 0L);
+            }
+        } catch (Throwable ignored) {
+        }
+        stopAndUnbindWithEpoch(upToEpoch, context, moduleApkPath, telegramClassLoader);
+    }
+
     public static void stopAndUnbind(Context context, String moduleApkPath, ClassLoader telegramClassLoader) {
+        stopAndUnbindWithEpoch(0L, context, moduleApkPath, telegramClassLoader);
+    }
+
+    private static void stopAndUnbindWithEpoch(
+            long upToEpoch,
+            Context context,
+            String moduleApkPath,
+            ClassLoader telegramClassLoader
+    ) {
+        if (upToEpoch > 0L && WgTunnelStateMachine.hasEpochAdvancedBeyond(upToEpoch)) {
+            return;
+        }
+        try {
+            NativeBridgeLoader.ensureLoaded(context, moduleApkPath);
+            Wgbridge.cancelAndStopTunnel(upToEpoch > 0L ? upToEpoch : 0L);
+        } catch (Throwable t) {
+            Log.w(TAG, "StopTunnel warning: " + t.getMessage());
+        }
+        if (upToEpoch > 0L && WgTunnelStateMachine.hasEpochAdvancedBeyond(upToEpoch)) {
+            return;
+        }
         sUserManuallyStopped = true;
         setAppConnectedDesired(context, false);
         WgHealthAndContinuity.stopFailoverMonitor();
@@ -1434,11 +1627,8 @@ public final class WireGuardManager {
         if (context != null) {
             getPrefs(context).edit().remove(KEY_CONNECTED_PROFILE_ID).commit();
         }
-        try {
-            NativeBridgeLoader.ensureLoaded(context, moduleApkPath);
-            Wgbridge.stopTunnel();
-        } catch (Throwable t) {
-            Log.w(TAG, "StopTunnel warning: " + t.getMessage());
+        if (upToEpoch > 0L && WgTunnelStateMachine.hasEpochAdvancedBeyond(upToEpoch)) {
+            return;
         }
 
         if (isKillSwitchEnabled(context)) {
@@ -1567,7 +1757,9 @@ public final class WireGuardManager {
     public static void maybeInviteToOfficialChannel(final Context ctx, final boolean isAr, final Runnable onBeforeRedirect) { WgSyncAndCreds.maybeInviteToOfficialChannel(ctx, isAr, onBeforeRedirect); }
     public static String exportSharedSyncBundleJson(Context context) { return WgSyncAndCreds.exportSharedSyncBundleJson(context); }
     public static long importSharedSyncBundleJson(Context context, String rawJson, boolean keepIncomingRev) { return WgSyncAndCreds.importSharedSyncBundleJson(context, rawJson, keepIncomingRev); }
+    static long importSharedSyncBundleJsonFromPush(Context context, String rawJson) { return WgSyncAndCreds.importSharedSyncBundleJsonFromPush(context, rawJson); }
     public static boolean syncPullSharedStateFromProvider(Context context, boolean force) { return WgSyncAndCreds.syncPullSharedStateFromProvider(context, force); }
+    static void pollAndRunRemoteHygieneIfRequested(Context context, boolean force) { WgSyncAndCreds.pollAndRunRemoteHygieneIfRequested(context, force); }
     public static void scheduleSyncPushToProvider(Context context) { WgSyncAndCreds.scheduleSyncPushToProvider(context); }
     public static void publishWorldReadableSyncBundle(Context appCtx) { WgSyncAndCreds.publishWorldReadableSyncBundle(appCtx); }
     public static void reportHookActiveToProvider(Context context, String hostPkg) { WgSyncAndCreds.reportHookActiveToProvider(context, hostPkg); }

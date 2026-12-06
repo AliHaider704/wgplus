@@ -46,28 +46,28 @@ func (s *voipRelayUdpSession) close() {
 }
 
 type voipRelay struct {
-	targetKey       string
-	targetHost      string
-	targetPort      int
-	localIP         string
-	localPort       int
-	followActive    bool
-	parentCtx       context.Context
-	ctx             context.Context
-	cancel          context.CancelFunc
-	dialer          udpDialer
-	udpLn           *net.UDPConn
-	tcpLn           net.Listener
-	statEnt         *clientStatEntry
-	lastActive      atomic.Int64
-	lastRetErrNano  atomic.Int64
-	udpPktsTx       atomic.Uint64
-	udpPktsRx       atomic.Uint64
-	udpErrs         atomic.Uint64
-	tcpConns        atomic.Uint64
-	createdAtUnix   int64
-	closed          atomic.Bool
-	closeOnce       sync.Once
+	targetKey      string
+	targetHost     string
+	targetPort     int
+	localIP        string
+	localPort      int
+	followActive   bool
+	parentCtx      context.Context
+	ctx            context.Context
+	cancel         context.CancelFunc
+	dialer         udpDialer
+	udpLn          *net.UDPConn
+	tcpLn          net.Listener
+	statEnt        *clientStatEntry
+	lastActive     atomic.Int64
+	lastRetErrNano atomic.Int64
+	udpPktsTx      atomic.Uint64
+	udpPktsRx      atomic.Uint64
+	udpErrs        atomic.Uint64
+	tcpConns       atomic.Uint64
+	createdAtUnix  int64
+	closed         atomic.Bool
+	closeOnce      sync.Once
 
 	sessMu   sync.RWMutex
 	sessions map[string]*voipRelayUdpSession
@@ -327,22 +327,22 @@ func startVoipEndpointRelayInternal(
 		relayCtx, relayCancel = context.WithCancel(ctx)
 	}
 	r := &voipRelay{
-		targetKey:    targetKey,
-		targetHost:   trimmedHost,
-		targetPort:   targetPort,
-		localIP:      localIP,
-		localPort:    localPort,
-		followActive: followActive,
-		parentCtx:    ctx,
-		ctx:          relayCtx,
-		cancel:       relayCancel,
-		dialer:       dialer,
-		udpLn:        udpLn,
-		tcpLn:        tcpLn,
+		targetKey:     targetKey,
+		targetHost:    trimmedHost,
+		targetPort:    targetPort,
+		localIP:       localIP,
+		localPort:     localPort,
+		followActive:  followActive,
+		parentCtx:     ctx,
+		ctx:           relayCtx,
+		cancel:        relayCancel,
+		dialer:        dialer,
+		udpLn:         udpLn,
+		tcpLn:         tcpLn,
 		statEnt:       trackClientConnStart(voipRelayClientID),
 		createdAtUnix: nowNano / int64(time.Second),
 		sessions:      make(map[string]*voipRelayUdpSession),
-		dnsCache:     make(map[string]udpDnsCacheEntry),
+		dnsCache:      make(map[string]udpDnsCacheEntry),
 	}
 	r.lastActive.Store(nowNano)
 

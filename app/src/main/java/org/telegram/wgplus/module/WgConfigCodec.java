@@ -87,7 +87,11 @@ final class WgConfigCodec {
         String lowEp = endpoint == null ? "" : endpoint.trim().toLowerCase(Locale.ROOT);
         return lowEp.contains("cloudflareclient.com")
                 || lowEp.startsWith("162.159.19")
-                || lowEp.startsWith("162.159.204.");
+                || lowEp.startsWith("162.159.204.")
+                || lowEp.startsWith("188.114.96.")
+                || lowEp.startsWith("188.114.97.")
+                || lowEp.startsWith("188.114.98.")
+                || lowEp.startsWith("188.114.99.");
     }
 
     static JSONObject configToJsonObject(WireGuardManager.TunnelConfig cfg, boolean encryptKeystore) throws Exception {

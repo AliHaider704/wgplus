@@ -61,6 +61,50 @@ final class WgSyncAndCreds {
     private static volatile long sSyncPushFail = 0L;
     private static volatile long sSyncPullOk = 0L;
     private static volatile long sSyncPullFail = 0L;
+    private static volatile boolean sLastProviderIpcDenied = false;
+    private static volatile String sLastProviderDenyReason = "";
+    private static volatile long sLastDenyRecordMs = 0L;
+    private static volatile boolean sSyncObserverRegistered = false;
+
+    static void markProviderApprovalRequired(String reason) {
+        sLastProviderIpcDenied = true;
+        sLastProviderDenyReason = reason != null ? reason.trim() : "CERT_APPROVAL_REQUIRED";
+    }
+
+    static void clearProviderApprovalRequired() {
+        sLastProviderIpcDenied = false;
+        sLastProviderDenyReason = "";
+    }
+
+    static boolean isProviderApprovalRequired() {
+        return sLastProviderIpcDenied;
+    }
+
+    static String getProviderDenyReason() {
+        return sLastProviderDenyReason;
+    }
+
+    static String getLastSyncPullSource() {
+        return sLastSyncPullSource;
+    }
+
+    static String computeShortPassTag(String pass) {
+        String trimmed = WireGuardManager.safeTrim(pass);
+        if (trimmed.isEmpty()) {
+            return "none";
+        }
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] d = md.digest(("wgplus-pass-tag:" + trimmed).getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(6);
+            for (int i = 0; i < 3 && i < d.length; i++) {
+                hex.append(String.format(Locale.US, "%02x", d[i] & 0xff));
+            }
+            return hex.toString();
+        } catch (Throwable ignored) {
+            return "err";
+        }
+    }
 
     static String getSyncDiagnosticsSummary(Context ctx) {
         long nowEl = 0L;
@@ -91,6 +135,8 @@ final class WgSyncAndCreds {
                 + ", pullOkFail=" + sSyncPullOk + "/" + sSyncPullFail
                 + ", pushOkFail=" + sSyncPushOk + "/" + sSyncPushFail
                 + ", credsLoaded=" + (creds.pass != null && !creds.pass.isEmpty())
+                + ", passTag=" + computeShortPassTag(creds.pass)
+                + ", ipcDenied=" + sLastProviderIpcDenied
                 + ", xsharedUnavail=" + sXSharedPrefsUnavailable;
     }
 
@@ -125,6 +171,12 @@ final class WgSyncAndCreds {
                             .append('|').append(p.optString("endpoint", "").trim())
                             .append('|').append(p.optString("publicKey", "").trim())
                             .append('|').append(p.optInt("mtu", 1280))
+                            .append('|').append(p.optInt("keepAlive", 25))
+                            .append('|').append(p.optString("address", "").trim())
+                            .append('|').append(p.optString("dns", "").trim())
+                            .append('|').append(p.optString("masquePeerPub", "").trim())
+                            .append('|').append(p.optString("masqueIp", "").trim())
+                            .append('|').append(p.optString("reserved", "").trim())
                             .append('|').append(p.optString("transportMode", "").trim())
                             .append('|').append(p.optString("stripingMode", "").trim());
                 }
@@ -265,6 +317,9 @@ final class WgSyncAndCreds {
         }
     }
 
+    private static volatile String sLastSyncedPassesCsv = "";
+    private static volatile long sLastSyncPassesMs = 0L;
+
     static void syncAllowedProfilePasswordsToNative(Context context) {
         try {
             if (!NativeBridgeLoader.isLoaded()) {
@@ -315,9 +370,15 @@ final class WgSyncAndCreds {
                 }
                 csv.append(p);
             }
-            Wgbridge.setSocksExtraPasswords(csv.toString());
-            if (eff != null) {
-                WgSpeedBooster.isExternalConflictActive(eff);
+            String csvStr = csv.toString();
+            long nowMs = SystemClock.elapsedRealtime();
+            if (!csvStr.equals(sLastSyncedPassesCsv) || (nowMs - sLastSyncPassesMs) > 15_000L) {
+                sLastSyncedPassesCsv = csvStr;
+                sLastSyncPassesMs = nowMs;
+                Wgbridge.setSocksExtraPasswords(csvStr);
+                if (eff != null) {
+                    WgSpeedBooster.isExternalConflictActive(eff);
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -565,7 +626,8 @@ final class WgSyncAndCreds {
                     break;
                 }
             }
-            if (resolvedAct == null || resolvedAct.isFinishing()) {
+            if (resolvedAct == null || resolvedAct.isFinishing()
+                    || (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.JELLY_BEAN_MR1 && resolvedAct.isDestroyed())) {
                 return;
             }
             final Activity act = resolvedAct;
@@ -727,6 +789,46 @@ final class WgSyncAndCreds {
         }
     }
 
+    static long importSharedSyncBundleJsonFromPush(Context context, String rawJson) {
+        if (context == null || rawJson == null || rawJson.trim().isEmpty()) {
+            return -1L;
+        }
+        try {
+            JSONObject incomingObj = new JSONObject(rawJson);
+            JSONArray incomingArr = incomingObj.optJSONArray("profiles");
+            boolean incomingHasPeer = false;
+            boolean incomingHasSecrets = incomingObj.optBoolean("hasSecrets", false);
+            if (incomingArr != null) {
+                for (int i = 0; i < incomingArr.length(); i++) {
+                    JSONObject item = incomingArr.optJSONObject(i);
+                    if (item != null && !item.optString("endpoint", "").trim().isEmpty()
+                            && !item.optString("publicKey", "").trim().isEmpty()) {
+                        incomingHasPeer = true;
+                        if (!item.optString("privateKey", "").trim().isEmpty()) {
+                            incomingHasSecrets = true;
+                        }
+                        break;
+                    }
+                }
+            }
+            long incomingRev = incomingObj.optLong("stateRev", 0L);
+            long localRev = WireGuardManager.getPrefs(context).getLong(WireGuardManager.KEY_SHARED_STATE_REV, 0L);
+            // Guard against a fresh/unconfigured or outdated client wiping configured master state.
+            if (!incomingHasPeer && WireGuardManager.hasAnyConfiguredProfile(context)) {
+                WgDiagnosticsLog.record("SYNC", "PUSH_IGNORED_UNCONFIGURED",
+                        "incRev=" + incomingRev + " localRev=" + localRev);
+                return localRev;
+            }
+            if (!incomingHasSecrets && WireGuardManager.hasAnyConfiguredProfile(context)) {
+                WgDiagnosticsLog.record("SYNC", "PUSH_IGNORED_NO_SECRETS",
+                        "incRev=" + incomingRev + " localRev=" + localRev);
+                return localRev;
+            }
+        } catch (Throwable ignored) {
+        }
+        return importSharedSyncBundleJson(context, rawJson, false);
+    }
+
     static long importSharedSyncBundleJson(Context context, String rawJson, boolean keepIncomingRev) {
         synchronized (WireGuardManager.class) {
             if (context == null || rawJson == null || rawJson.trim().isEmpty()) {
@@ -787,7 +889,30 @@ final class WgSyncAndCreds {
                                 if (inc.name != null && !inc.name.isEmpty()) loc.name = inc.name;
                                 if (inc.endpoint != null && !inc.endpoint.isEmpty()) loc.endpoint = inc.endpoint;
                                 if (inc.publicKey != null && !inc.publicKey.isEmpty()) loc.publicKey = inc.publicKey;
+                                if (inc.address != null && !inc.address.isEmpty()) loc.address = inc.address;
+                                if (inc.dns != null && !inc.dns.isEmpty()) loc.dns = inc.dns;
+                                if (inc.keepAlive > 0) loc.keepAlive = inc.keepAlive;
                                 if (inc.mtu >= 1100) loc.mtu = inc.mtu;
+                                loc.jc = inc.jc;
+                                loc.jmin = inc.jmin;
+                                loc.jmax = inc.jmax;
+                                loc.s1 = inc.s1;
+                                loc.s2 = inc.s2;
+                                loc.s3 = inc.s3;
+                                loc.s4 = inc.s4;
+                                loc.h1 = inc.h1;
+                                loc.h2 = inc.h2;
+                                loc.h3 = inc.h3;
+                                loc.h4 = inc.h4;
+                                loc.i1 = inc.i1;
+                                loc.i2 = inc.i2;
+                                loc.i3 = inc.i3;
+                                loc.i4 = inc.i4;
+                                loc.i5 = inc.i5;
+                                loc.reserved = inc.reserved;
+                                loc.isWarp = inc.isWarp;
+                                if (inc.masquePeerPub != null && !inc.masquePeerPub.isEmpty()) loc.masquePeerPub = inc.masquePeerPub;
+                                if (inc.masqueIp != null && !inc.masqueIp.isEmpty()) loc.masqueIp = inc.masqueIp;
                                 if (inc.transportMode != null && !inc.transportMode.isEmpty()) loc.transportMode = inc.transportMode;
                                 if (inc.stripingMode != null && !inc.stripingMode.isEmpty()) loc.stripingMode = inc.stripingMode;
                             }
@@ -807,6 +932,28 @@ final class WgSyncAndCreds {
                         if (!incomingSyncHash.isEmpty()) {
                             ed.putString(KEY_SHARED_SYNC_HASH, incomingSyncHash);
                         }
+                        String uiLang = root.optString("uiLang", "");
+                        if (!uiLang.isEmpty()) {
+                            ed.putString(WireGuardManager.KEY_UI_LANG, uiLang);
+                        }
+                        int uiDark = root.optInt("uiDark", -1);
+                        if (uiDark == 0 || uiDark == 1) {
+                            ed.putBoolean(WireGuardManager.KEY_UI_DARK, uiDark == 1);
+                        }
+                        ed.commit();
+                    } finally {
+                        WireGuardManager.sSuppressSyncPush = false;
+                    }
+                    return localRev;
+                }
+                if (keepIncomingRev && !hasSecrets && !profiles.isEmpty() && !WireGuardManager.hasAnyConfiguredProfile(context)) {
+                    // Never overwrite a clean/unconfigured client with key-less XSharedPreferences profiles that cannot connect.
+                    // Sync only safe global UI/feature flags and preserve stateRev=0 so full-secret sync pulls cleanly once permitted.
+                    WireGuardManager.sSuppressSyncPush = true;
+                    try {
+                        SharedPreferences.Editor ed = prefs.edit()
+                                .putBoolean(WgSpeedBooster.KEY_SPEED_BOOST_ENABLED, root.optBoolean("telegramSpeedBoost", true))
+                                .putBoolean(WireGuardManager.KEY_DOH_ENABLED, root.optBoolean("dohEnabled", true));
                         String uiLang = root.optString("uiLang", "");
                         if (!uiLang.isEmpty()) {
                             ed.putString(WireGuardManager.KEY_UI_LANG, uiLang);
@@ -864,6 +1011,10 @@ final class WgSyncAndCreds {
                         String syncPass = !detPass.isEmpty() ? detPass : root.optString("socksPass", "").trim();
                         if (!syncUser.isEmpty() && !syncPass.isEmpty()) {
                             WireGuardManager.updateLocalSocksCreds(syncUser, syncPass);
+                            WireGuardManager.SharedHubSnapshot curHub = WireGuardManager.sSharedHub;
+                            if (!curHub.isOwner && curHub.port > 0 && !syncPass.equals(curHub.pass)) {
+                                WireGuardManager.updateSharedHubClient(curHub.port, syncUser, syncPass, curHub.lastHsSec, curHub.hsHealthy);
+                            }
                             ed.putString(WireGuardManager.KEY_PERSISTED_SOCKS_USER, syncUser);
                             ed.putString(WireGuardManager.KEY_PERSISTED_SOCKS_PASS, syncPass);
                             recordAllowedSocksPass(context, syncPass);
@@ -931,6 +1082,19 @@ final class WgSyncAndCreds {
                         null
                 );
                 if (res != null) {
+                    if (res.getBoolean(KeepaliveStatusProvider.RESULT_IPC_DENIED, false)) {
+                        String reason = res.getString(KeepaliveStatusProvider.RESULT_IPC_DENY_REASON, "CERT_APPROVAL_REQUIRED");
+                        markProviderApprovalRequired(reason);
+                        long el = SystemClock.elapsedRealtime();
+                        if (sLastDenyRecordMs == 0L || (el - sLastDenyRecordMs) >= 60_000L) {
+                            sLastDenyRecordMs = el;
+                            WgDiagnosticsLog.record("SYNC", "APPROVAL_REQUIRED",
+                                    "pkg=" + appCtx.getPackageName() + " reason=" + reason);
+                        }
+                        sSyncPullFail++;
+                        return false;
+                    }
+                    clearProviderApprovalRequired();
                     json = res.getString(KeepaliveStatusProvider.RESULT_JSON, "");
                     if (json != null && !json.isEmpty()) {
                         src = "provider";
@@ -1076,15 +1240,26 @@ final class WgSyncAndCreds {
                     if (PrivilegeBridge.isRootAvailablePassive(appCtx) || PrivilegeBridge.hasRootBinaryOnDisk()) {
                         PrivilegeBridge.bootstrapStandaloneDaemonAsync(
                                 appCtx,
-                                ContinuityBridgeManager.getInstalledTargetPackages(appCtx)
+                                ContinuityBridgeManager.collectActiveContinuityTargetsAndModule(appCtx)
                         );
+                        // Wait briefly for daemon registration on cold boot/first sync before writing mirrors.
+                        for (int i = 0; i < 8 && !PrivilegeBridge.isStandaloneDaemonAlive(appCtx); i++) {
+                            try {
+                                Thread.sleep(150L);
+                            } catch (InterruptedException ignored) {
+                                break;
+                            }
+                        }
                     }
-                    return;
+                    if (!PrivilegeBridge.isStandaloneDaemonAlive(appCtx)) {
+                        return;
+                    }
                 }
                 List<String> targets = ContinuityBridgeManager.getInstalledTargetPackages(appCtx);
                 if (targets == null || targets.isEmpty()) {
                     return;
                 }
+                PackageManager pm = appCtx.getPackageManager();
                 String b64 = Base64.encodeToString(
                         json.getBytes(StandardCharsets.UTF_8),
                         Base64.NO_WRAP
@@ -1094,18 +1269,29 @@ final class WgSyncAndCreds {
                     if (pkg == null || !pkg.matches("[a-zA-Z0-9._]+") || "org.telegram.wgplus.module".equals(pkg)) {
                         continue;
                     }
+                    // Never write private keys / SOCKS secrets into unapproved or tampered client sandboxes.
+                    if (pm != null && !KeepaliveStatusProvider.verifyPackageSigningTrust(appCtx, pm, pkg)) {
+                        continue;
+                    }
                     int uid;
+                    String dataDir = "/data/data/" + pkg;
                     try {
-                        uid = appCtx.getPackageManager().getPackageUid(pkg, 0);
+                        android.content.pm.ApplicationInfo ai = appCtx.getPackageManager().getApplicationInfo(pkg, 0);
+                        uid = ai.uid;
+                        if (ai.dataDir != null && ai.dataDir.startsWith("/data/") && DaemonProcessHelper.isSafeToken(ai.dataDir.replace('/', '_'))) {
+                            dataDir = ai.dataDir;
+                        }
                     } catch (Throwable ignored) {
                         continue;
                     }
-                    String dir = "/data/data/" + pkg + "/files";
+                    String dir = dataDir + "/files";
                     String path = dir + "/wg_plus_sync_mirror.json";
-                    cmd.append("mkdir -p ").append(dir)
-                            .append(" && printf '%s' '").append(b64).append("' | base64 -d > ").append(path)
-                            .append(" && chown ").append(uid).append(':').append(uid).append(' ').append(path)
-                            .append(" && chmod 600 ").append(path).append("; ");
+                    String tmpPath = dir + "/wg_plus_sync_mirror.json.tmp";
+                    cmd.append("mkdir -p '").append(dir)
+                            .append("' && printf '%s' '").append(b64).append("' | base64 -d > '").append(tmpPath)
+                            .append("' && chmod 600 '").append(tmpPath)
+                            .append("' && chown ").append(uid).append(':').append(uid).append(" '").append(tmpPath)
+                            .append("' && mv -f '").append(tmpPath).append("' '").append(path).append("'; ");
                 }
                 if (cmd.length() > 0) {
                     PrivilegeBridge.runDaemonOnlyCommand(appCtx, cmd.toString(), 4000);
@@ -1201,6 +1387,29 @@ final class WgSyncAndCreds {
             extras.putBoolean("running", running);
             extras.putBoolean("shared", hub.port > 0 && !localUp);
             extras.putString("role", role);
+            try {
+                SharedPreferences sp = WireGuardManager.getPrefs(appCtx);
+                boolean wgEnabled = WireGuardManager.isAutoConnectEnabled(appCtx);
+                boolean wantsAwake = wgEnabled || WireGuardManager.isKillSwitchEnabled(appCtx) || running;
+                extras.putLong("state_rev", sp.getLong(WireGuardManager.KEY_SHARED_STATE_REV, 0L));
+                extras.putString("sync_hash", sp.getString(KEY_SHARED_SYNC_HASH, ""));
+                extras.putString("sync_src", sLastSyncPullSource);
+                extras.putBoolean("speed_boost", WgSpeedBooster.isEnabled(appCtx));
+                extras.putBoolean("wg_enabled", wgEnabled);
+                extras.putBoolean("wants_awake", wantsAwake);
+                List<WireGuardManager.TunnelConfig> profs = WireGuardManager.loadProfiles(appCtx);
+                extras.putInt("profile_count", profs != null ? profs.size() : 0);
+                WireGuardManager.TunnelConfig activeCfg = WireGuardManager.loadConfig(appCtx);
+                if (activeCfg != null && activeCfg.name != null) {
+                    String pn = WireGuardManager.safeTrim(activeCfg.name);
+                    if (pn.length() > 28) pn = pn.substring(0, 28);
+                    extras.putString("active_profile", pn);
+                }
+                String pass = getActiveSocksPass(appCtx);
+                extras.putString("pass_tag", computeShortPassTag(pass));
+                extras.putBoolean("binding_ok", WireGuardManager.sLastBoundPort > 0 && Boolean.TRUE.equals(WireGuardManager.sLastBoundEnabled));
+            } catch (Throwable ignored) {
+            }
             if (!"org.telegram.wgplus.module".equals(hostPkg)) {
                 String tgState = WireGuardManager.inspectTelegramProxyHealthSummary(appCtx);
                 if (tgState != null && !tgState.isEmpty() && !tgState.startsWith("n/a")) {
@@ -1231,7 +1440,7 @@ final class WgSyncAndCreds {
                         res.getString(KeepaliveStatusProvider.RESULT_EXT_SPEED_SOURCE, ""),
                         res.getString(KeepaliveStatusProvider.RESULT_EXT_SPEED_PKG, "")
                 );
-                if (WgSpeedBooster.isExternalConflictActive(appCtx) && WgSpeedBooster.isAppInForeground()) {
+                if (WgSpeedBooster.isExternalConflictActiveIfStale(appCtx) && WgSpeedBooster.isAppInForeground()) {
                     WgSpeedBooster.scheduleReminderIfDue();
                 }
             }
@@ -1321,6 +1530,10 @@ final class WgSyncAndCreds {
         if (reason == null || reason.trim().isEmpty()) {
             reason = "remote_hygiene";
         }
+        if ("companion_clean_all".equals(reason) || "remote_hygiene".equals(reason)) {
+            ModuleHygieneManager.cleanHostAppOnlySafely(appCtx);
+            return;
+        }
         ModuleHygieneManager.cleanCachesImmediateForTransition(appCtx, reason);
         WireGuardManager.refreshHostTelegramConnections(
                 appCtx,
@@ -1330,11 +1543,15 @@ final class WgSyncAndCreds {
     }
 
     static void pollAndRunRemoteHygieneIfRequested(Context context) {
+        pollAndRunRemoteHygieneIfRequested(context, false);
+    }
+
+    static void pollAndRunRemoteHygieneIfRequested(Context context, boolean force) {
         if (context == null || Looper.myLooper() == Looper.getMainLooper()) {
             return;
         }
         long now = SystemClock.elapsedRealtime();
-        if (now - WireGuardManager.sLastRemoteHygieneCheckMs < 15_000L) {
+        if (!force && now - WireGuardManager.sLastRemoteHygieneCheckMs < 15_000L) {
             return;
         }
         WireGuardManager.sLastRemoteHygieneCheckMs = now;
@@ -1342,6 +1559,59 @@ final class WgSyncAndCreds {
             Bundle b = queryHookStatusFromProvider(context);
             handlePiggybackedRemoteHygiene(context, b);
         } catch (Throwable ignored) {
+        }
+    }
+
+    static void registerProcessSyncObserverIfNeeded(final Context hostCtx, final ClassLoader telegramClassLoader) {
+        if (hostCtx == null || sSyncObserverRegistered || "org.telegram.wgplus.module".equals(hostCtx.getPackageName())) {
+            return;
+        }
+        sSyncObserverRegistered = true;
+        final Context appCtx = hostCtx.getApplicationContext() != null ? hostCtx.getApplicationContext() : hostCtx;
+        try {
+            android.os.Handler h = new android.os.Handler(Looper.getMainLooper());
+            final Runnable task = () -> WireGuardManager.SYNC_EXEC.execute(() -> {
+                try {
+                    if (WgTunnelStateMachine.isBusy()) {
+                        return;
+                    }
+                    boolean pulled = WireGuardManager.syncPullSharedStateFromProvider(appCtx, true);
+                    pollAndRunRemoteHygieneIfRequested(appCtx, true);
+                    if (WgTunnelStateMachine.isBusy()) {
+                        return;
+                    }
+                    if (pulled && telegramClassLoader != null) {
+                        boolean auto = WireGuardManager.isAutoConnectEnabled(appCtx)
+                                && !WireGuardManager.isExplicitlyDisconnectedLocally(appCtx);
+                        if (auto && !WireGuardManager.isTunnelRunning(appCtx, XposedInit.getModulePath())) {
+                            WireGuardManager.startAndBind(appCtx, XposedInit.getModulePath(), telegramClassLoader);
+                        } else if (WireGuardManager.isTunnelRunning(appCtx, XposedInit.getModulePath())) {
+                            int p = WireGuardManager.getEffectiveProxyPort(appCtx, XposedInit.getModulePath());
+                            if (p > 0) {
+                                WireGuardManager.postBindTelegramProxy(
+                                        appCtx,
+                                        telegramClassLoader,
+                                        true,
+                                        p,
+                                        WireGuardManager.isRouteCallsEnabled(appCtx),
+                                        false
+                                );
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            });
+            android.database.ContentObserver observer = new android.database.ContentObserver(h) {
+                @Override
+                public void onChange(boolean selfChange) {
+                    h.removeCallbacks(task);
+                    h.postDelayed(task, 200L);
+                }
+            };
+            appCtx.getContentResolver().registerContentObserver(KeepaliveStatusProvider.SYNC_NOTIFY_URI, true, observer);
+        } catch (Throwable ignored) {
+            sSyncObserverRegistered = false;
         }
     }
 }
