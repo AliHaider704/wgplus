@@ -36,7 +36,7 @@ WireGuard Plus (`wgplus`) validates Android and Windows builds across three comp
 
 `.github/workflows/firebase-test-lab.yml` skips cleanly on `v*` tag pushes until secrets are added, so releases never fail without credentials. To enable real OEM cloud runs:
 
-1. Open [Firebase Console](https://console.firebase.google.com/), create or select a project (Spark free plan is sufficient — up to **5 physical** and **10 virtual** device tests per day).
+1. Open [Firebase Console](https://console.firebase.google.com/), create or select a project (Spark free plan is sufficient -- up to **5 physical** and **10 virtual** device tests per day).
 2. In [Google Cloud Console](https://console.cloud.google.com/), enable **Cloud Testing API** (`testing.googleapis.com`) and **Cloud Tool Results API** (`toolresults.googleapis.com`) for that project.
 3. Under **IAM & Admin -> Service Accounts**, create a service account with the **Editor** (`roles/editor`, scoped strictly to the dedicated QA project so `gcloud` can also upload APKs to Firebase's auto-provisioned free Spark `test-lab-*` bucket) and **Firebase Test Lab Admin** (`roles/cloudtestservice.testAdmin`) roles, then download its JSON key.
 4. In GitHub **Repository Settings -> Secrets and variables -> Actions**, add two secrets:
