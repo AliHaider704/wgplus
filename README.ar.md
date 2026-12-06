@@ -26,9 +26,9 @@
 
 <div dir="rtl">
 
-[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml/badge.svg?branch=qa/v2.1.3-cloud-verify)](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
+[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml/badge.svg?branch=qa/v2.1.3-cloud-verify)](https://github.com/AliHaider704/wgplus/actions/runs/47700447930) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
 
-> **حالة التحقق (`v2.1.3` المرشح):** تم التحقق محليًا بنجاح عبر Go (`109` اختبارات وحدة + مصفوفة Cloudflare الحية)، وويندوز (`51` اختبارًا عبر `10/10` حزم + `--self-check` + توقيع Ed25519)، وأندرويد (`71/71` اختبارات Debug وRelease + `audit-android-apk.py` + `apksigner` + التحقق على الأجهزة الحقيقية)؛ وجاري التحقق عبر GitHub CI وFirebase Test Lab على فرع `qa/v2.1.3-cloud-verify`.
+> **حالة Firebase Test Lab (`v2.1.3`):** **ناجح (`8/8` اختبارات) على أجهزة حقيقية** (`houji` شاومي أندرويد 15 / API 35 و`b8q` سامسونج أندرويد 17 / API 37) في [التشغيل #47700447930](https://github.com/AliHaider704/wgplus/actions/runs/47700447930)، مع نجاح كامل `7/7` في [تشغيل CI #47700447886](https://github.com/AliHaider704/wgplus/actions/runs/47700447886) والتحقق المحلي على الأجهزة الفعلية (`109` اختبارات Go، و`51` اختبار ويندوز، و`71/71` اختبارات أندرويد).
 
 ## التحميل (`v2.1.3`)
 

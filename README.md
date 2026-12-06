@@ -24,9 +24,9 @@
 
 ---
 
-[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml/badge.svg?branch=qa/v2.1.3-cloud-verify)](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
+[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml/badge.svg?branch=qa/v2.1.3-cloud-verify)](https://github.com/AliHaider704/wgplus/actions/runs/47700447930) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
 
-> **Verification Status (`v2.1.3` Candidate):** Locally verified across Go (`109` unit tests + live Cloudflare matrix), Windows (`51` tests across `10/10` packages + `--self-check` + Ed25519 `.sig`), and Android (`71/71` Debug & Release JUnit + `audit-android-apk.py` + `apksigner verify` + live hardware); running Cloud CI & Firebase Test Lab verification on `qa/v2.1.3-cloud-verify`.
+> **Firebase Test Lab Status (`v2.1.3`):** **Passed (`8/8` instrumentation tests)** on real OEM devices (`houji` Xiaomi Android 15 / API 35 & `b8q` Samsung Android 17 / API 37) in [Run #47700447930](https://github.com/AliHaider704/wgplus/actions/runs/47700447930), alongside full 7/7 CI pass ([Run #47700447886](https://github.com/AliHaider704/wgplus/actions/runs/47700447886)) and local hybrid hardware verification (`109` Go tests + live Cloudflare matrix, `51` Windows tests, `71/71` Android JUnit).
 
 ## Downloads (`v2.1.3`)
 
