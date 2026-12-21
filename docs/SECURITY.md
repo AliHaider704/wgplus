@@ -18,9 +18,9 @@ This document states the exact cryptographic, network-isolation, and storage bou
 
 ---
 
-## 2. Outbound Network Transparency (Zero Telemetry)
+## 2. Outbound Network Transparency (No Analytics; Opt-in Error Reports Only)
 
-WireGuard Plus includes **no analytics SDKs, ad networks, or crash uploaders**. The binaries initiate external network traffic **exclusively** for these explicit purposes:
+WireGuard Plus includes **no analytics SDKs, ad networks, or background crash uploaders without opt-in**. The binaries initiate external network traffic **exclusively** for these explicit purposes:
 
 | Purpose | Destination | Trigger |
 |---------|-------------|---------|
@@ -29,6 +29,9 @@ WireGuard Plus includes **no analytics SDKs, ad networks, or crash uploaders**. 
 | **3. Route & VoIP Verification** | `one.one.one.one/cdn-cgi/trace`, `1.1.1.1:53` (UDP), and Telegram DCs `1/2/4/5` routed **inside** the active tunnel (plus `1.0.0.1:443` / `8.8.8.8:53` reachability checks) | User clicking **Verify Route & Calls** |
 | **4. Optional Free WARP Registration** | `https://api.cloudflareclient.com/v0a4471/reg` (anonymous WireGuard / MASQUE registration) | User clicking **+ Free WARP (AWG 1.5)** |
 | **5. App Update & Release Notes Check** | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` (and `tags/v...` / GitHub redirect fallback) | App launch / manual update check |
+| **6. Optional Sanitized Error Reports** | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (write-only Cloud Firestore; see [PRIVACY.md](PRIVACY.md)) | Manual **Send** button, or automatic on crash/anomaly only after explicit opt-in (rate-limited) |
+
+> **Consent Reminder Behavior:** Automatic error uploads remain strictly disabled unless you explicitly opt in (declining persists opt-in as `false`, clears any pending auto payload on Android, and skips non-manual queued items on Windows). On both Android and Windows, the consent prompt intentionally re-appears on launch until explicit opt-in so users stay able to opt in and report blocks or crashes.
 
 ---
 

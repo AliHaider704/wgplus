@@ -40,3 +40,13 @@ Thumbs.db
 *.log
 .tmp.driveupload/
 /diagnostics_archive/
+
+# Graphify local artifacts
+graphify-out/manifest.json
+graphify-out/cost.json
+graphify-out/cache/
+
+# Local build snapshots
+.build/
+.build-*/
+.gradle-cache/

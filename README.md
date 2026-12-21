@@ -169,7 +169,7 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 ```
 
 - **About SmartScreen / Defender heuristic warnings (`!ml`):** As an independent open-source project without a paid commercial Authenticode certificate, new Windows Go + Wails releases can trigger an initial *"Windows protected your PC"* prompt or generic heuristic flag. The binary uses **no UPX or runtime packers** and can be built cleanly from source or verified via GitHub Actions SLSA provenance in [`.github/workflows/release-windows.yml`](.github/workflows/release-windows.yml).
-- **Outbound Network Transparency (opt-in error reports only, see docs/PRIVACY.md):** WireGuard Plus never runs analytics, ad networks, or crash uploaders. Every external connection is strictly one of:
+- **Outbound Network Transparency (opt-in error reports only, see docs/PRIVACY.md):** WireGuard Plus includes no analytics, ad networks, or background crash uploaders without opt-in. Every external connection is strictly one of:
 
 | Purpose | Destination | Trigger |
 |---------|-------------|---------|
@@ -178,6 +178,7 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 | Exit IP, Telegram DC & UDP readiness check | `one.one.one.one/cdn-cgi/trace`, `1.1.1.1:53`, Telegram DCs `1/2/4/5` via tunnel | Clicking **Verify Route & Calls** |
 | Anonymous WARP device registration | `https://api.cloudflareclient.com/v0a4471/reg` | Clicking **+ Free WARP (AWG 1.5)** |
 | GitHub release update check | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | Startup / manual update check |
+| Optional sanitized error reports | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (write-only Cloud Firestore) | Manual **Send** button, or automatic on crash/anomaly only after explicit opt-in (rate-limited) |
 
 ---
 

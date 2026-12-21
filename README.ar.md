@@ -184,6 +184,7 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 | فحص الـ IP الخارجي ومراكز بيانات تيليجرام و UDP | `one.one.one.one/cdn-cgi/trace` و `1.1.1.1:53` ومراكز `DC1/2/4/5` عبر النفق | فقط عند ضغط **فحص المسار والمكالمات** |
 | تسجيل جهاز Cloudflare WARP مجاني | `https://api.cloudflareclient.com/v0a4471/reg` | فقط عند ضغط **+ توليد WARP مجاني** |
 | التحقق من التحديثات على GitHub | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | عند التشغيل / طلب التحديث |
+| تقارير أخطاء تشخيصية منقّحة (اختياري) | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (قاعدة Cloud Firestore للكتابة فقط) | يدويًا بزر الإرسال، أو تلقائيًا عند الأعطال فقط بعد الموافقة الصريحة (بمعدل محدود) |
 
 ---
 
