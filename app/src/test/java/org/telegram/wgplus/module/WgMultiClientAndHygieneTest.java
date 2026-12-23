@@ -313,4 +313,52 @@ public class WgMultiClientAndHygieneTest {
         assertEquals("", DaemonProcessHelper.buildRevokePackageExemptionsShellScript(
                 "org.telegram.wgplus.module", "NONE"));
     }
+
+    @Test
+    public void testHygienePreservesTelegramAcacheDirAndExternalCacheOnTransition() throws Exception {
+        Path tmp = Files.createTempDirectory("wgplus_acache_guard_test");
+        try {
+            Path hostFiles = tmp.resolve("host/files");
+            Path hostCache = tmp.resolve("host/cache");
+            Path hostExtCache = tmp.resolve("host/ext_cache");
+            Path hostExtAcache = hostExtCache.resolve("acache");
+            Path hostIntAcache = hostCache.resolve("acache");
+            Path hostImgCache = hostCache.resolve("image_cache");
+            Files.createDirectories(hostFiles);
+            Files.createDirectories(hostExtAcache);
+            Files.createDirectories(hostIntAcache);
+            Files.createDirectories(hostImgCache);
+
+            Path extSticker = Files.write(hostExtAcache.resolve("sticker_1.pcache2"), new byte[64]);
+            Path intFrame = Files.write(hostIntAcache.resolve("frame.bin"), new byte[64]);
+            Path disposable = Files.write(hostImgCache.resolve("temp.bin"), new byte[64]);
+
+            assertFalse(ModuleHygieneManager.isSafeCachePath("acache/sticker.pcache2"));
+            assertFalse(ModuleHygieneManager.isSafeCachePath("stickers/a.webp"));
+            assertFalse(ModuleHygieneManager.isSafeCachePath("emoji/e.tgs"));
+            assertFalse(ModuleHygieneManager.isSafeCachePath("tcache/x.bin"));
+            assertFalse(ModuleHygieneManager.isSafeCachePath("video_cache/v.mp4"));
+
+            Context hostCtx = newFakeContext("org.telegram.plus", hostFiles.toFile(), hostCache.toFile(), hostExtCache.toFile());
+            ModuleHygieneManager.cleanCachesImmediateForTransition(hostCtx, "module_update");
+
+            assertTrue("External acache directory must remain intact", Files.isDirectory(hostExtAcache));
+            assertTrue("External acache sticker file must remain intact", Files.exists(extSticker));
+            assertTrue("Internal acache directory must remain intact", Files.isDirectory(hostIntAcache));
+            assertTrue("Internal acache file must remain intact", Files.exists(intFrame));
+            assertTrue("Subdirectory image_cache must remain intact even after emptying", Files.isDirectory(hostImgCache));
+            assertFalse("Disposable file in image_cache must still be cleaned", Files.exists(disposable));
+
+            // Even with forced external sweep, hooked Telegram client externalCacheDir must never be touched
+            ModuleHygieneManager.cleanCachesSafely(hostCtx, true, 0L, true);
+            assertTrue("Hooked client externalCacheDir must never be swept", Files.exists(extSticker));
+        } finally {
+            Files.walk(tmp).sorted((a, b) -> b.compareTo(a)).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+    }
 }

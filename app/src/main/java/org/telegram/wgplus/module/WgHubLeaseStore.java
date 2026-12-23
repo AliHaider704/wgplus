@@ -50,8 +50,26 @@ final class WgHubLeaseStore {
 
     private static final Object LOCK = new Object();
     private static final Object HEARTBEAT_LOCK = new Object();
+    private static final java.util.WeakHashMap<SharedPreferences, VolatileLeaseState> sVolatileLeaseStates =
+            new java.util.WeakHashMap<>();
     private static volatile java.util.concurrent.ScheduledFuture<?> sLeaseHeartbeatFuture = null;
     private static volatile long sLeaseHeartbeatToken = 0L;
+
+    private static final class VolatileLeaseState {
+        final String ownerPkg;
+        final long leaderEpoch;
+        final long expiresBootMs;
+        final long updatedBootMs;
+        final boolean hsHealthy;
+
+        VolatileLeaseState(String ownerPkg, long leaderEpoch, long expiresBootMs, long updatedBootMs, boolean hsHealthy) {
+            this.ownerPkg = ownerPkg != null ? ownerPkg : "";
+            this.leaderEpoch = leaderEpoch;
+            this.expiresBootMs = expiresBootMs;
+            this.updatedBootMs = updatedBootMs;
+            this.hsHealthy = hsHealthy;
+        }
+    }
 
     static final class ClaimResult {
         final boolean ok;
@@ -175,15 +193,27 @@ final class WgHubLeaseStore {
     }
 
     private static LeaseSnapshot readSnapshotLocked(SharedPreferences prefs) {
+        String owner = prefs.getString(PREF_OWNER_PKG, "");
+        long leaderEpoch = prefs.getLong(PREF_LEADER_EPOCH, 0L);
+        long expiresBootMs = prefs.getLong(PREF_EXPIRES_BOOT_MS, 0L);
+        long revokedEpoch = prefs.getLong(PREF_REVOKED_EPOCH, 0L);
+        boolean hsHealthy = prefs.getBoolean(PREF_HS_HEALTHY, false);
+        long updatedBootMs = prefs.getLong(PREF_UPDATED_BOOT_MS, 0L);
+        VolatileLeaseState v = sVolatileLeaseStates.get(prefs);
+        if (v != null && v.ownerPkg.equals(owner) && v.leaderEpoch == leaderEpoch && leaderEpoch > revokedEpoch) {
+            expiresBootMs = v.expiresBootMs;
+            updatedBootMs = v.updatedBootMs;
+            hsHealthy = v.hsHealthy;
+        }
         return new LeaseSnapshot(
-                prefs.getString(PREF_OWNER_PKG, ""),
+                owner,
                 prefs.getInt(PREF_PORT, 0),
-                prefs.getLong(PREF_LEADER_EPOCH, 0L),
-                prefs.getLong(PREF_EXPIRES_BOOT_MS, 0L),
-                prefs.getLong(PREF_REVOKED_EPOCH, 0L),
+                leaderEpoch,
+                expiresBootMs,
+                revokedEpoch,
                 prefs.getString(PREF_PROFILE_SIG, ""),
-                prefs.getBoolean(PREF_HS_HEALTHY, false),
-                prefs.getLong(PREF_UPDATED_BOOT_MS, 0L)
+                hsHealthy,
+                updatedBootMs
         );
     }
 
@@ -232,6 +262,7 @@ final class WgHubLeaseStore {
                 return false;
             }
             String safeSig = profileSig != null ? profileSig : "";
+            sVolatileLeaseStates.remove(prefs);
             prefs.edit()
                     .putString(PREF_OWNER_PKG, ownerPkg)
                     .putInt(PREF_PORT, Math.max(0, port))
@@ -270,11 +301,20 @@ final class WgHubLeaseStore {
                     || isExpired(snap, now)) {
                 return false;
             }
-            prefs.edit()
-                    .putLong(PREF_EXPIRES_BOOT_MS, expiresAt)
-                    .putBoolean(PREF_HS_HEALTHY, hsHealthy)
-                    .putLong(PREF_UPDATED_BOOT_MS, now)
-                    .apply();
+            sVolatileLeaseStates.put(prefs, new VolatileLeaseState(ownerPkg, epoch, expiresAt, now, hsHealthy));
+            long diskExpires = prefs.getLong(PREF_EXPIRES_BOOT_MS, 0L);
+            boolean diskHs = prefs.getBoolean(PREF_HS_HEALTHY, false);
+            boolean needsDiskFlush = (hsHealthy != diskHs)
+                    || (diskExpires <= 0L)
+                    || (expiresAt < diskExpires)
+                    || ((diskExpires - now) < (ttlMs / 2L));
+            if (needsDiskFlush) {
+                prefs.edit()
+                        .putLong(PREF_EXPIRES_BOOT_MS, expiresAt)
+                        .putBoolean(PREF_HS_HEALTHY, hsHealthy)
+                        .putLong(PREF_UPDATED_BOOT_MS, now)
+                        .apply();
+            }
             return true;
         }
     }
@@ -291,6 +331,7 @@ final class WgHubLeaseStore {
                     .putLong(PREF_REVOKED_EPOCH, nextRevoked)
                     .putLong(PREF_UPDATED_BOOT_MS, now);
             if (epoch >= snap.leaderEpoch) {
+                sVolatileLeaseStates.remove(prefs);
                 ed.putString(PREF_OWNER_PKG, "")
                         .putInt(PREF_PORT, 0)
                         .putLong(PREF_EXPIRES_BOOT_MS, 0L)
@@ -450,6 +491,7 @@ final class WgHubLeaseStore {
             } else {
                 ed.remove(PREF_SOCKS_PASS_HASH);
             }
+            sVolatileLeaseStates.remove(sp);
             ed.apply();
             return new ClaimResult(true, changed, effEpoch, snap.revokedEpoch, expiresAt, "");
         }
@@ -484,6 +526,7 @@ final class WgHubLeaseStore {
             boolean shouldYield = (reqEpoch > snap.revokedEpoch) || !snap.ownerPkg.isEmpty();
             SharedPreferences.Editor ed = sp.edit();
             clearSharedOwnerFieldsPreservingEpochLocked(ed);
+            sVolatileLeaseStates.remove(sp);
             ed.putLong(PREF_REVOKED_EPOCH, nextRevoked)
                     .putLong(PREF_LEADER_EPOCH, nextLeader)
                     .putLong(PREF_UPDATED_BOOT_MS, now)
@@ -510,6 +553,7 @@ final class WgHubLeaseStore {
             long nextRevoked = Math.max(snap.revokedEpoch, expectedEpoch);
             SharedPreferences.Editor ed = sp.edit();
             clearSharedOwnerFieldsPreservingEpochLocked(ed);
+            sVolatileLeaseStates.remove(sp);
             ed.putLong(PREF_REVOKED_EPOCH, nextRevoked)
                     .putLong(PREF_LEADER_EPOCH, Math.max(snap.leaderEpoch, expectedEpoch))
                     .putLong(PREF_UPDATED_BOOT_MS, now)
@@ -538,10 +582,17 @@ final class WgHubLeaseStore {
                 if (nextRevoked > snap.revokedEpoch) {
                     ed.putLong(PREF_REVOKED_EPOCH, nextRevoked);
                 }
+                sVolatileLeaseStates.remove(sp);
                 ed.apply();
                 return true;
             }
             return false;
+        }
+    }
+
+    static void clearVolatileLeaseStatesForTest() {
+        synchronized (LOCK) {
+            sVolatileLeaseStates.clear();
         }
     }
 
@@ -552,6 +603,7 @@ final class WgHubLeaseStore {
         synchronized (LOCK) {
             SharedPreferences.Editor ed = sp.edit();
             clearSharedOwnerFieldsPreservingEpochLocked(ed);
+            sVolatileLeaseStates.remove(sp);
             ed.apply();
         }
     }

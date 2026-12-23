@@ -485,6 +485,7 @@ func BuildEngineDiagnosticsBundleJSON() string {
 			"heapAllocMB":     float64(memStats.HeapAlloc) / (1024.0 * 1024.0),
 			"sysMB":           float64(memStats.Sys) / (1024.0 * 1024.0),
 			"numGC":           memStats.NumGC,
+			"gcCpuFraction":   memStats.GCCPUFraction,
 			"stormSuppressed": getStormSuppressedCount(),
 			"recoveredPanics": getRecoveredPanicCount(),
 		},

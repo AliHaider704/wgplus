@@ -595,6 +595,11 @@ func convertToFullAddrFast(endpoint netip.AddrPort) (tcpip.FullAddress, tcpip.Ne
 	}, protoNumber
 }
 
+const (
+	innerTcpKeepaliveIdle     = 60 * time.Second
+	innerTcpKeepaliveInterval = 15 * time.Second
+)
+
 func (fnet *fastNet) DialContextTCPAddrPort(ctx context.Context, addr netip.AddrPort) (*gonet.TCPConn, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -606,9 +611,9 @@ func (fnet *fastNet) DialContextTCPAddrPort(ctx context.Context, addr netip.Addr
 		return nil, errors.New(tcpErr.String())
 	}
 	ep.SocketOptions().SetKeepAlive(true)
-	keepIdle := tcpip.KeepaliveIdleOption(25 * time.Second)
+	keepIdle := tcpip.KeepaliveIdleOption(innerTcpKeepaliveIdle)
 	_ = ep.SetSockOpt(&keepIdle)
-	keepIntvl := tcpip.KeepaliveIntervalOption(10 * time.Second)
+	keepIntvl := tcpip.KeepaliveIntervalOption(innerTcpKeepaliveInterval)
 	_ = ep.SetSockOpt(&keepIntvl)
 	_ = ep.SetSockOptInt(tcpip.KeepaliveCountOption, 3)
 

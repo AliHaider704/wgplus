@@ -1456,3 +1456,25 @@ func TestCreateFastNetTUNForDesktopMasqueH2QueueDepth2048(t *testing.T) {
 		t.Fatalf("expected desktop masque-h2 incomingPacket cap 2048, got %d", cap(ft.incomingPacket))
 	}
 }
+
+func TestIdlePowerTuningAndDiagGcCpuFraction(t *testing.T) {
+	if innerTcpKeepaliveIdle != 60*time.Second {
+		t.Fatalf("innerTcpKeepaliveIdle=%v, want 60s", innerTcpKeepaliveIdle)
+	}
+	if innerTcpKeepaliveInterval != 15*time.Second {
+		t.Fatalf("innerTcpKeepaliveInterval=%v, want 15s", innerTcpKeepaliveInterval)
+	}
+	raw := BuildEngineDiagnosticsBundleJSON()
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatalf("invalid diagnostics JSON: %v", err)
+	}
+	rt, ok := parsed["runtime"].(map[string]any)
+	if !ok {
+		t.Fatal("missing runtime section in diagnostics bundle")
+	}
+	gcFrac, ok := rt["gcCpuFraction"].(float64)
+	if !ok || gcFrac < 0 {
+		t.Fatalf("expected non-negative numeric runtime.gcCpuFraction, got %#v", rt["gcCpuFraction"])
+	}
+}

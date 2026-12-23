@@ -46,6 +46,7 @@ public class WgHubFailoverTest {
 
     private static final class InMemoryPrefs implements SharedPreferences {
         final Map<String, Object> map = new ConcurrentHashMap<>();
+        final AtomicInteger applyCount = new AtomicInteger(0);
 
         @Override
         public Map<String, ?> getAll() {
@@ -152,6 +153,7 @@ public class WgHubFailoverTest {
                 }
 
                 private void flush() {
+                    applyCount.incrementAndGet();
                     if (clearFirst) {
                         map.clear();
                     }
@@ -759,5 +761,76 @@ public class WgHubFailoverTest {
                 WgSharedHubAndVoip.shouldDisarmInsteadOfRevoke(0L, 7L));
         assertFalse(WgSharedHubAndVoip.shouldDisarmInsteadOfRevoke(5L, 0L));
         assertFalse(WgSharedHubAndVoip.shouldDisarmInsteadOfRevoke(5L, 9L));
+    }
+
+    @Test
+    public void testSteadyStateRenewLeaseAvoidsDiskWritesAndPreservesSnapshot() {
+        InMemoryPrefs prefs = new InMemoryPrefs();
+        AtomicLong bootMs = new AtomicLong(1_000L);
+        WgHubLeaseStore.BootClock clock = bootMs::get;
+
+        long ep1 = WgHubLeaseStore.nextEpoch(prefs);
+        assertTrue(WgHubLeaseStore.claimLease(prefs, "org.telegram.plus", 48729, ep1, 30_000L, "sigA", true, clock));
+        assertEquals(1, prefs.applyCount.get());
+
+        // t=13s: disk still has 18s remaining (>= ttlMs/2=15s), MUST skip disk flush
+        bootMs.addAndGet(12_000L);
+        assertTrue(WgHubLeaseStore.renewLease(prefs, "org.telegram.plus", ep1, 30_000L, true, clock));
+        assertEquals("Early steady-state renewLease must skip SharedPreferences write", 1, prefs.applyCount.get());
+        assertEquals(bootMs.get() + 30_000L, WgHubLeaseStore.readSnapshot(prefs).expiresBootMs);
+
+        // t=25s: disk only has 6s remaining (< ttlMs/2=15s), MUST checkpoint to disk for LMK safety
+        bootMs.addAndGet(12_000L);
+        assertTrue(WgHubLeaseStore.renewLease(prefs, "org.telegram.plus", ep1, 30_000L, true, clock));
+        assertEquals("Half-TTL checkpoint must persist to disk", 2, prefs.applyCount.get());
+        assertEquals(bootMs.get() + 30_000L, prefs.getLong(WgHubLeaseStore.PREF_EXPIRES_BOOT_MS, 0L));
+
+        // 5 more renewals at 12s cadence should cut disk writes in half (>= 50% reduction)
+        for (int i = 0; i < 4; i++) {
+            bootMs.addAndGet(12_000L);
+            assertTrue(WgHubLeaseStore.renewLease(prefs, "org.telegram.plus", ep1, 30_000L, true, clock));
+        }
+        assertTrue("Expected <= 4 disk writes across 6 renewals + 1 claim, got " + prefs.applyCount.get(),
+                prefs.applyCount.get() <= 4);
+
+        // Simulate provider process restart: clear volatile map; lease MUST still be active from checkpointed disk state
+        WgHubLeaseStore.clearVolatileLeaseStatesForTest();
+        assertTrue("Lease must survive provider restart via half-TTL disk checkpoint",
+                WgHubLeaseStore.isLeaseActive(WgHubLeaseStore.readSnapshot(prefs), bootMs.get()));
+
+        // BG -> FG TTL shrink must tighten expiresBootMs immediately and flush to disk
+        assertTrue(WgHubLeaseStore.renewLease(prefs, "org.telegram.plus", ep1, 10_000L, true, clock));
+        assertEquals(bootMs.get() + 10_000L, WgHubLeaseStore.readSnapshot(prefs).expiresBootMs);
+
+        // hsHealthy transition must persist immediately
+        int beforeHsFlip = prefs.applyCount.get();
+        bootMs.addAndGet(2_000L);
+        assertTrue(WgHubLeaseStore.renewLease(prefs, "org.telegram.plus", ep1, 10_000L, false, clock));
+        assertEquals("hsHealthy transition must persist immediately", beforeHsFlip + 1, prefs.applyCount.get());
+        assertFalse(WgHubLeaseStore.readSnapshot(prefs).hsHealthy);
+
+        // Stale-epoch revoke must NOT drop active lease
+        assertTrue(WgHubLeaseStore.revokeLease(prefs, ep1, clock));
+        assertFalse(WgHubLeaseStore.isLeaseActive(WgHubLeaseStore.readSnapshot(prefs), bootMs.get()));
+
+        long ep2 = WgHubLeaseStore.nextEpoch(prefs);
+        assertTrue(WgHubLeaseStore.claimLease(prefs, "org.telegram.plus", 48729, ep2, 30_000L, "sigA", true, clock));
+        bootMs.addAndGet(10_000L);
+        assertTrue(WgHubLeaseStore.renewLease(prefs, "org.telegram.plus", ep2, 30_000L, true, clock));
+        long extendedExp = bootMs.get() + 30_000L;
+        assertTrue(WgHubLeaseStore.revokeLease(prefs, ep1, clock));
+        assertEquals("Stale revokeLease must not evict newer epoch volatile state",
+                extendedExp, WgHubLeaseStore.readSnapshot(prefs).expiresBootMs);
+    }
+
+    @Test
+    public void testBackgroundCadenceConstantsStayLowDrainWithoutRelaxingFg() {
+        assertEquals(8_000L, WgSyncAndCreds.syncPullIntervalMs(true));
+        assertEquals(300_000L, WgSyncAndCreds.syncPullIntervalMs(false));
+        assertEquals(15_000L, WgSyncAndCreds.hookHeartbeatIntervalMs(true));
+        assertEquals(300_000L, WgSyncAndCreds.hookHeartbeatIntervalMs(false));
+        assertEquals(60_000L, WgHealthAndContinuity.ownerTunnelReportIntervalMs(true, 1L));
+        assertEquals(180_000L, WgHealthAndContinuity.ownerTunnelReportIntervalMs(false, 1L));
+        assertEquals(60_000L, WgHealthAndContinuity.ownerTunnelReportIntervalMs(false, 0L));
     }
 }

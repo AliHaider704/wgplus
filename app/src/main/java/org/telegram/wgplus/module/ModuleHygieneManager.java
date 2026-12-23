@@ -139,7 +139,12 @@ public final class ModuleHygieneManager {
                 ".art",
                 "tgnet",
                 "cache4.db",
-                "userconfing"
+                "userconfing",
+                "acache",
+                "stickers",
+                "emoji",
+                "tcache",
+                "video_cache"
         };
         for (String token : blocked) {
             if (low.contains(token)) {
@@ -223,7 +228,7 @@ public final class ModuleHygieneManager {
      * and stale proxy streams on state transitions (module update, external booster removal, mode switch).
      */
     public static HygieneReport cleanCachesImmediateForTransition(Context ctx, String reason) {
-        HygieneReport report = cleanCachesSafely(ctx, true, 0L);
+        HygieneReport report = cleanCachesSafely(ctx, true, 0L, false);
         try {
             if (NativeBridgeLoader.isLoaded()) {
                 Wgbridge.resetSocksAuthRejectCount();
@@ -389,20 +394,28 @@ public final class ModuleHygieneManager {
                     .append("find '").append(dataDir).append("/cache' -maxdepth 3 -type f ")
                     .append("! -path '*lspatch*' ! -path '*lsposed*' ! -path '*xposed*' ")
                     .append("! -path '*televip*' ! -path '*webview*' ! -path '*chromium*' ")
-                    .append("! -name '*.dex' ! -name '*.oat' ! -name '*.so' ! -name 'cache4.db*' ")
+                    .append("! -path '*acache*' ! -path '*stickers*' ! -path '*emoji*' ! -path '*tcache*' ! -path '*video_cache*' ")
+                    .append("! -path '*tgnet*' ! -path '*userconfing*' ! -path '*wg_native*' ")
+                    .append("! -name '*.dex' ! -name '*.oat' ! -name '*.vdex' ! -name '*.art' ! -name '*.so' ! -name 'cache4.db*' ")
                     .append("-print0 2>/dev/null | wc -c 2>/dev/null >/dev/null || true; ")
                     .append("c=$(find '").append(dataDir).append("/cache' -maxdepth 3 -type f ")
                     .append("! -path '*lspatch*' ! -path '*lsposed*' ! -path '*xposed*' ")
                     .append("! -path '*televip*' ! -path '*webview*' ! -path '*chromium*' ")
-                    .append("! -name '*.dex' ! -name '*.oat' ! -name '*.so' ! -name 'cache4.db*' 2>/dev/null | wc -l); ")
+                    .append("! -path '*acache*' ! -path '*stickers*' ! -path '*emoji*' ! -path '*tcache*' ! -path '*video_cache*' ")
+                    .append("! -path '*tgnet*' ! -path '*userconfing*' ! -path '*wg_native*' ")
+                    .append("! -name '*.dex' ! -name '*.oat' ! -name '*.vdex' ! -name '*.art' ! -name '*.so' ! -name 'cache4.db*' 2>/dev/null | wc -l); ")
                     .append("b=$(find '").append(dataDir).append("/cache' -maxdepth 3 -type f ")
                     .append("! -path '*lspatch*' ! -path '*lsposed*' ! -path '*xposed*' ")
                     .append("! -path '*televip*' ! -path '*webview*' ! -path '*chromium*' ")
-                    .append("! -name '*.dex' ! -name '*.oat' ! -name '*.so' ! -name 'cache4.db*' -exec wc -c {} + 2>/dev/null | tail -n 1 | awk '{print $1}'); ")
+                    .append("! -path '*acache*' ! -path '*stickers*' ! -path '*emoji*' ! -path '*tcache*' ! -path '*video_cache*' ")
+                    .append("! -path '*tgnet*' ! -path '*userconfing*' ! -path '*wg_native*' ")
+                    .append("! -name '*.dex' ! -name '*.oat' ! -name '*.vdex' ! -name '*.art' ! -name '*.so' ! -name 'cache4.db*' -exec wc -c {} + 2>/dev/null | tail -n 1 | awk '{print $1}'); ")
                     .append("find '").append(dataDir).append("/cache' -maxdepth 3 -type f ")
                     .append("! -path '*lspatch*' ! -path '*lsposed*' ! -path '*xposed*' ")
                     .append("! -path '*televip*' ! -path '*webview*' ! -path '*chromium*' ")
-                    .append("! -name '*.dex' ! -name '*.oat' ! -name '*.so' ! -name 'cache4.db*' -delete 2>/dev/null || true; ")
+                    .append("! -path '*acache*' ! -path '*stickers*' ! -path '*emoji*' ! -path '*tcache*' ! -path '*video_cache*' ")
+                    .append("! -path '*tgnet*' ! -path '*userconfing*' ! -path '*wg_native*' ")
+                    .append("! -name '*.dex' ! -name '*.oat' ! -name '*.vdex' ! -name '*.art' ! -name '*.so' ! -name 'cache4.db*' -delete 2>/dev/null || true; ")
                     .append("echo \"WGP_CLEAN:").append(pkg).append(":$c:$b\"; fi; ")
                     .append("find '").append(dataDir).append("/files/wg_native' -maxdepth 1 -type f -name '*.tmp' -delete 2>/dev/null || true; ");
         }
@@ -496,8 +509,8 @@ public final class ModuleHygieneManager {
             }
         }
 
-        // 3. Trim stale external cache files during manual companion or immediate transition optimization
-        if (forceThresholdBypass && includeExternalCache) {
+        // 3. Trim stale external cache files during manual companion optimization only (never touch hooked Telegram clients' external cache)
+        if (forceThresholdBypass && includeExternalCache && "org.telegram.wgplus.module".equals(appCtx.getPackageName())) {
             try {
                 File extCache = appCtx.getExternalCacheDir();
                 if (extCache != null && extCache.isDirectory()) {
@@ -564,10 +577,6 @@ public final class ModuleHygieneManager {
             }
             if (child.isDirectory()) {
                 purgeOldSafeFiles(child, rootPath, nowMs, minAgeMs, depth + 1, stats);
-                String[] remain = child.list();
-                if (remain != null && remain.length == 0) {
-                    child.delete();
-                }
             } else if ((nowMs - child.lastModified()) >= minAgeMs) {
                 long len = Math.max(0L, child.length());
                 if (child.delete()) {

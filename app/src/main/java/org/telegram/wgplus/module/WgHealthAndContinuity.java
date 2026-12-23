@@ -194,6 +194,10 @@ final class WgHealthAndContinuity {
         }
     }
 
+    static long ownerTunnelReportIntervalMs(boolean inForeground, long leaseEpoch) {
+        return (!inForeground && leaseEpoch > 0L) ? 180_000L : 60_000L;
+    }
+
     static boolean shouldHoldContinuousWakeLock(boolean osOnline, boolean usingSharedHubOnly, boolean activeVoipCall) {
         return osOnline && !usingSharedHubOnly && activeVoipCall;
     }
@@ -1409,7 +1413,7 @@ final class WgHealthAndContinuity {
                     && WgHubLeaseStore.renewLocalOwnerLeaseIfDue(appCtx, moduleApkPath, WireGuardManager.sAppInForeground, hsNow) < 0L) {
                 return;
             }
-            if (hsNow && (!WireGuardManager.sLastReportedHsHealthy || Math.abs(SystemClock.elapsedRealtime() - WireGuardManager.sLastSharedTunnelHeartbeatMs) >= 60_000L)) {
+            if (hsNow && (!WireGuardManager.sLastReportedHsHealthy || Math.abs(SystemClock.elapsedRealtime() - WireGuardManager.sLastSharedTunnelHeartbeatMs) >= ownerTunnelReportIntervalMs(WireGuardManager.sAppInForeground, WireGuardManager.sLocalHubLeaseEpoch))) {
                 WireGuardManager.TunnelConfig activeCfg = WireGuardManager.getConnectedProfile(appCtx, moduleApkPath);
                 if (activeCfg != null && activeCfg.keepAlive > 0) {
                     sCachedKeepAliveSec = activeCfg.keepAlive;

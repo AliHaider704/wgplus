@@ -1145,6 +1145,14 @@ final class WgSyncAndCreds {
         }
     }
 
+    static long syncPullIntervalMs(boolean inForeground) {
+        return inForeground ? 8_000L : 300_000L;
+    }
+
+    static long hookHeartbeatIntervalMs(boolean inForeground) {
+        return inForeground ? 15_000L : 300_000L;
+    }
+
     static boolean syncPullSharedStateFromProvider(Context context, boolean force) {
         if (context == null || "org.telegram.wgplus.module".equals(context.getPackageName())) {
             return false;
@@ -1153,7 +1161,7 @@ final class WgSyncAndCreds {
         if (isInApprovalBackoff(now)) {
             return false;
         }
-        long minIntervalMs = WireGuardManager.sAppInForeground ? 8_000L : 60_000L;
+        long minIntervalMs = syncPullIntervalMs(WireGuardManager.sAppInForeground);
         if (!force && now - WireGuardManager.sLastSyncPullMs < minIntervalMs) {
             return false;
         }
@@ -1737,7 +1745,7 @@ final class WgSyncAndCreds {
             return;
         }
         long now = SystemClock.elapsedRealtime();
-        if (now - WireGuardManager.sLastHookHeartbeatMs < 15_000L) {
+        if (now - WireGuardManager.sLastHookHeartbeatMs < hookHeartbeatIntervalMs(WireGuardManager.sAppInForeground)) {
             return;
         }
         WireGuardManager.sLastHookHeartbeatMs = now;
