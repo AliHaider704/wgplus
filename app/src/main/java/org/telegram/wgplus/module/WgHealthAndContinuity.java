@@ -758,7 +758,14 @@ final class WgHealthAndContinuity {
             }
             OuterVpnInfo vpnInfo = detectOuterVpnInfo(context);
             String vpnSuffix = vpnInfo.active ? ("|vpn=1:" + vpnInfo.ifName + ":" + vpnInfo.mtu) : "|vpn=0";
-            return active.toString() + "|" + transport + "|" + ifName + "|" + String.join(",", addrs) + vpnSuffix;
+            StringBuilder addrCsv = new StringBuilder();
+            for (int i = 0; i < addrs.size(); i++) {
+                if (i > 0) {
+                    addrCsv.append(',');
+                }
+                addrCsv.append(addrs.get(i));
+            }
+            return active.toString() + "|" + transport + "|" + ifName + "|" + addrCsv + vpnSuffix;
         } catch (Throwable ignored) {
             return "";
         }

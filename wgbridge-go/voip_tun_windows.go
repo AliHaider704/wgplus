@@ -142,11 +142,118 @@ var (
 	procCreateIpForwardEntry2    = modVoipIphlpapi.NewProc("CreateIpForwardEntry2")
 	procDeleteIpForwardEntry2    = modVoipIphlpapi.NewProc("DeleteIpForwardEntry2")
 	procGetIpForwardTable2       = modVoipIphlpapi.NewProc("GetIpForwardTable2")
-	procInitIpInterfaceEntry     = modVoipIphlpapi.NewProc("InitializeIpInterfaceEntry")
-	procGetIpInterfaceEntry      = modVoipIphlpapi.NewProc("GetIpInterfaceEntry")
-	procSetIpInterfaceEntry      = modVoipIphlpapi.NewProc("SetIpInterfaceEntry")
-	procFreeMibTable             = modVoipIphlpapi.NewProc("FreeMibTable")
+	procInitIpInterfaceEntry        = modVoipIphlpapi.NewProc("InitializeIpInterfaceEntry")
+	procGetIpInterfaceEntry         = modVoipIphlpapi.NewProc("GetIpInterfaceEntry")
+	procSetIpInterfaceEntry         = modVoipIphlpapi.NewProc("SetIpInterfaceEntry")
+	procConvertInterfaceAliasToLuid = modVoipIphlpapi.NewProc("ConvertInterfaceAliasToLuid")
+	procFreeMibTable                = modVoipIphlpapi.NewProc("FreeMibTable")
 )
+
+func lookupVoipTunAliasLUID(alias string) (uint64, bool) {
+	if strings.TrimSpace(alias) == "" {
+		return 0, false
+	}
+	if err := procConvertInterfaceAliasToLuid.Find(); err != nil {
+		return 0, false
+	}
+	aliasPtr, err := windows.UTF16PtrFromString(alias)
+	if err != nil {
+		return 0, false
+	}
+	var luid uint64
+	if r0, _, _ := procConvertInterfaceAliasToLuid.Call(
+		uintptr(unsafe.Pointer(aliasPtr)),
+		uintptr(unsafe.Pointer(&luid)),
+	); r0 != 0 || luid == 0 {
+		return 0, false
+	}
+	return luid, true
+}
+
+func flushVoipTunAll(luid uint64) {
+	if luid == 0 {
+		return
+	}
+	flushVoipTunIPv4(luid)
+	flushVoipTunIPv6(luid)
+}
+
+// demandStartNetSetupSvcBestEffort only starts NetSetupSvc if it is currently stopped.
+// Never stops, pauses, or reconfigures the service.
+func demandStartNetSetupSvcBestEffort() {
+	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return
+	}
+	defer windows.CloseServiceHandle(scm)
+	svcName, err := windows.UTF16PtrFromString("NetSetupSvc")
+	if err != nil {
+		return
+	}
+	svc, err := windows.OpenService(scm, svcName, windows.SERVICE_QUERY_STATUS|windows.SERVICE_START)
+	if err != nil {
+		return
+	}
+	defer windows.CloseServiceHandle(svc)
+	var status windows.SERVICE_STATUS
+	if err := windows.QueryServiceStatus(svc, &status); err != nil {
+		return
+	}
+	if status.CurrentState == windows.SERVICE_STOPPED {
+		_ = windows.StartService(svc, 0, nil)
+	}
+}
+
+// cleanupLingeringVoipTunInterface guards against Windows 11 Build 26300 lingering Wintun
+// GetIfTable2 interface rows: flushes residual routes/addresses, polls 5x80ms, and if still
+// lingering triggers NetSetupSvc demand-start once before polling 8x100ms.
+func cleanupLingeringVoipTunInterface(
+	alias string,
+	flushFn func(uint64),
+	lookupFn func(string) (uint64, bool),
+	startSvcFn func(),
+	sleepFn func(time.Duration),
+) bool {
+	if lookupFn == nil {
+		return false
+	}
+	luid, found := lookupFn(alias)
+	if !found || luid == 0 {
+		return false
+	}
+	if flushFn != nil {
+		flushFn(luid)
+	}
+	RecordDiag("VOIP_TUN", "LINGERING_IFROW", fmt.Sprintf("alias=%s luid=%d", alias, luid))
+	for i := 0; i < 5; i++ {
+		if sleepFn != nil {
+			sleepFn(80 * time.Millisecond)
+		}
+		curLuid, still := lookupFn(alias)
+		if !still || curLuid == 0 {
+			return true
+		}
+		if flushFn != nil {
+			flushFn(curLuid)
+		}
+	}
+	if startSvcFn != nil {
+		startSvcFn()
+	}
+	for i := 0; i < 8; i++ {
+		if sleepFn != nil {
+			sleepFn(100 * time.Millisecond)
+		}
+		curLuid, still := lookupFn(alias)
+		if !still || curLuid == 0 {
+			return true
+		}
+		if flushFn != nil {
+			flushFn(curLuid)
+		}
+	}
+	return false
+}
 
 // ABI-exact mirrors of Windows netioapi.h structs (amd64 / arm64, matching WireGuard winipcfg).
 type winRawSockaddrInet struct {
@@ -416,10 +523,31 @@ func StartWindowsVoipTun(dllDir string) error {
 		_, _ = windows.LoadLibrary(filepath.Join(trimmedDir, "wintun.dll"))
 	}
 
+	cleanupLingeringVoipTunInterface(
+		voipTunAdapterName,
+		flushVoipTunAll,
+		lookupVoipTunAliasLUID,
+		demandStartNetSetupSvcBestEffort,
+		time.Sleep,
+	)
+
 	tunDev, err := tun.CreateTUN(voipTunAdapterName, voipTunMTU)
 	if err != nil {
-		recordVoipTunStartError("CREATE_ERR", err)
-		return err
+		if _, lingering := lookupVoipTunAliasLUID(voipTunAdapterName); lingering {
+			cleanupLingeringVoipTunInterface(
+				voipTunAdapterName,
+				flushVoipTunAll,
+				lookupVoipTunAliasLUID,
+				demandStartNetSetupSvcBestEffort,
+				time.Sleep,
+			)
+			time.Sleep(300 * time.Millisecond)
+			tunDev, err = tun.CreateTUN(voipTunAdapterName, voipTunMTU)
+		}
+		if err != nil {
+			recordVoipTunStartError("CREATE_ERR", err)
+			return err
+		}
 	}
 
 	nativeTun, ok := tunDev.(*tun.NativeTun)
@@ -882,8 +1010,9 @@ func (s *winVoipTunSession) close() {
 			}
 			s.tcpEp.Close()
 		}
-		if s.tunDev != nil {
-			_ = s.tunDev.Close()
+		if s.luid != 0 {
+			flushVoipTunIPv4(s.luid)
+			flushVoipTunIPv6(s.luid)
 		}
 		s.natMu.Lock()
 		for k, e := range s.nat {
@@ -892,6 +1021,28 @@ func (s *winVoipTunSession) close() {
 		}
 		s.natMu.Unlock()
 		s.drainAndCloseWriteCh()
+		if s.tunDev != nil {
+			_ = s.tunDev.Close()
+			if s.luid != 0 {
+				expectedLuid := s.luid
+				scopedLookup := func(alias string) (uint64, bool) {
+					luid, ok := lookupVoipTunAliasLUID(alias)
+					if !ok || luid != expectedLuid {
+						return 0, false
+					}
+					return luid, true
+				}
+				if _, lingering := scopedLookup(voipTunAdapterName); lingering {
+					cleanupLingeringVoipTunInterface(
+						voipTunAdapterName,
+						flushVoipTunAll,
+						scopedLookup,
+						demandStartNetSetupSvcBestEffort,
+						time.Sleep,
+					)
+				}
+			}
+		}
 		trackClientConnEnd(s.statEnt)
 		RecordDiag("VOIP_TUN", "STOPPED", "")
 	})

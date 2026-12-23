@@ -6,21 +6,27 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
+	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
 
+	"golang.zx2c4.com/wireguard/tun"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
 	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 )
 
 func TestVoipTunWindowsMibStructInitialization(t *testing.T) {
@@ -358,5 +364,204 @@ func TestVoipTunTcpForwarderDisablesRackRecovery(t *testing.T) {
 	}
 	if string(cc) != "reno" {
 		t.Fatalf("expected Sacred Invariant #7 CongestionControlOption=reno, got %q", cc)
+	}
+}
+
+func TestCleanupLingeringVoipTunInterface(t *testing.T) {
+	// Absent interface: zero flushes, zero service starts, zero sleeps.
+	var flushes, starts, sleeps int
+	ok := cleanupLingeringVoipTunInterface(
+		"WireGuardPlusCalls",
+		func(uint64) { flushes++ },
+		func(string) (uint64, bool) { return 0, false },
+		func() { starts++ },
+		func(time.Duration) { sleeps++ },
+	)
+	if ok || flushes != 0 || starts != 0 || sleeps != 0 {
+		t.Fatalf("absent interface should be no-op: ok=%v flushes=%d starts=%d sleeps=%d", ok, flushes, starts, sleeps)
+	}
+
+	// Lingering interface cleared after NetSetupSvc demand-start.
+	flushes, starts, sleeps = 0, 0, 0
+	var calls int
+	ok = cleanupLingeringVoipTunInterface(
+		"WireGuardPlusCalls",
+		func(uint64) { flushes++ },
+		func(string) (uint64, bool) {
+			calls++
+			// Initial + 5 pre-start polls + 1 post-start poll = still lingering; disappears on call 8.
+			if calls <= 7 {
+				return 42, true
+			}
+			return 0, false
+		},
+		func() { starts++ },
+		func(time.Duration) { sleeps++ },
+	)
+	if !ok {
+		t.Fatal("expected cleanupLingeringVoipTunInterface to report cleared=true")
+	}
+	if starts != 1 {
+		t.Fatalf("expected NetSetupSvc startFn called exactly once, got %d", starts)
+	}
+	if flushes != 7 {
+		t.Fatalf("expected flush called while lingering (7), got %d", flushes)
+	}
+	if sleeps != 7 {
+		t.Fatalf("expected 5 pre-start + 2 post-start sleeps (7), got %d", sleeps)
+	}
+
+	// Persistent lingering row exhausts 5+8 polls and returns false without looping forever.
+	flushes, starts, sleeps = 0, 0, 0
+	ok = cleanupLingeringVoipTunInterface(
+		"WireGuardPlusCalls",
+		func(uint64) { flushes++ },
+		func(string) (uint64, bool) { return 99, true },
+		func() { starts++ },
+		func(time.Duration) { sleeps++ },
+	)
+	if ok || starts != 1 || sleeps != 13 || flushes != 14 {
+		t.Fatalf("persistent lingering mismatch: ok=%v starts=%d sleeps=%d flushes=%d", ok, starts, sleeps, flushes)
+	}
+}
+
+type fakeSinglePktTun struct {
+	pkt  []byte
+	sent atomic.Bool
+}
+
+func (f *fakeSinglePktTun) File() *os.File              { return nil }
+func (f *fakeSinglePktTun) MTU() (int, error)           { return voipTunMTU, nil }
+func (f *fakeSinglePktTun) Name() (string, error)       { return voipTunAdapterName, nil }
+func (f *fakeSinglePktTun) Events() <-chan tun.Event    { return nil }
+func (f *fakeSinglePktTun) BatchSize() int              { return 1 }
+func (f *fakeSinglePktTun) Close() error                { return nil }
+func (f *fakeSinglePktTun) Write([][]byte, int) (int, error) { return 0, nil }
+func (f *fakeSinglePktTun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	if f.sent.CompareAndSwap(false, true) {
+		n := copy(bufs[0][offset:], f.pkt)
+		sizes[0] = n
+		return 1, nil
+	}
+	return 0, io.EOF
+}
+
+type failingPacketConn struct {
+	writes atomic.Int32
+	closed atomic.Bool
+}
+
+func (c *failingPacketConn) ReadFrom([]byte) (int, net.Addr, error) { return 0, nil, io.EOF }
+func (c *failingPacketConn) WriteTo([]byte, net.Addr) (int, error) {
+	c.writes.Add(1)
+	return 0, errors.New("stale nat socket")
+}
+func (c *failingPacketConn) Close() error                       { c.closed.Store(true); return nil }
+func (c *failingPacketConn) LocalAddr() net.Addr                { return &net.UDPAddr{IP: net.IPv6loopback} }
+func (c *failingPacketConn) SetDeadline(time.Time) error        { return nil }
+func (c *failingPacketConn) SetReadDeadline(time.Time) error    { return nil }
+func (c *failingPacketConn) SetWriteDeadline(time.Time) error   { return nil }
+
+func TestVoipTunIPv6StaleNatWriteRetry(t *testing.T) {
+	st := stack.New(stack.Options{
+		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv6.NewProtocol},
+		TransportProtocols: []stack.TransportProtocolFactory{udp.NewProtocol},
+	})
+	defer st.Close()
+	ep := channel.New(64, voipTunMTU, "")
+	if tcpipErr := st.CreateNIC(1, ep); tcpipErr != nil {
+		t.Fatalf("CreateNIC: %v", tcpipErr)
+	}
+	localV6 := netip.MustParseAddr("fd00:254:254::2").As16()
+	_ = st.AddProtocolAddress(1, tcpip.ProtocolAddress{
+		Protocol: ipv6.ProtocolNumber,
+		AddressWithPrefix: tcpip.AddressWithPrefix{
+			Address:   tcpip.AddrFrom16(localV6),
+			PrefixLen: 64,
+		},
+	}, stack.AddressProperties{})
+	st.AddRoute(tcpip.Route{Destination: header.IPv6EmptySubnet, NIC: 1})
+
+	fnet := &fastNet{
+		ep:    ep,
+		stack: st,
+		hasV6: true,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	mu.Lock()
+	prevRunning, prevTnet, prevCtx := running, activeTnet, activeCtx
+	running = true
+	activeTnet = fnet
+	activeCtx = ctx
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		running, activeTnet, activeCtx = prevRunning, prevTnet, prevCtx
+		mu.Unlock()
+	}()
+
+	srcV6 := localV6
+	dstV6 := netip.MustParseAddr("2001:b28:f23d:f001::a").As16()
+	payload := []byte("ipv6-retry-probe")
+	pkt := make([]byte, 48+len(payload))
+	n, err := buildIPv6UDPPacket(pkt, srcV6, dstV6, 51234, 1400, payload)
+	if err != nil {
+		t.Fatalf("buildIPv6UDPPacket: %v", err)
+	}
+
+	staleConn := &failingPacketConn{}
+	key := voipTunNatKey{clientIP: srcV6, srcPort: 51234, isV6: true}
+	staleEntry := &voipTunNatEntry{
+		clientIP:   srcV6,
+		clientPort: 51234,
+		isV6:       true,
+		pConn:      staleConn,
+		dialer:     fnet,
+	}
+	staleEntry.counted.Store(true)
+	activeUdpAssocs.Add(1)
+
+	sess := &winVoipTunSession{
+		tunDev:  &fakeSinglePktTun{pkt: pkt[:n]},
+		dialer:  fnet,
+		ctx:     ctx,
+		cancel:  cancel,
+		writeCh: make(chan voipTunWriteItem, 16),
+		statEnt: trackClientConnStart(voipTunClientLabel),
+		nat:     map[voipTunNatKey]*voipTunNatEntry{key: staleEntry},
+	}
+	defer func() {
+		sess.closed.Store(true)
+		sess.natMu.Lock()
+		for k, e := range sess.nat {
+			e.close()
+			delete(sess.nat, k)
+		}
+		sess.natMu.Unlock()
+		sess.drainAndCloseWriteCh()
+		trackClientConnEnd(sess.statEnt)
+	}()
+
+	txBefore := udpPacketsTx.Load()
+	errBefore := udpSendErrors.Load()
+
+	sess.runReadLoop()
+
+	if staleConn.writes.Load() != 1 || !staleConn.closed.Load() {
+		t.Fatalf("expected stale IPv6 NAT conn written once and closed, writes=%d closed=%v",
+			staleConn.writes.Load(), staleConn.closed.Load())
+	}
+	if udpPacketsTx.Load() <= txBefore {
+		t.Fatalf("expected fresh IPv6 NAT retry to succeed and increment udpPacketsTx (before=%d after=%d errBefore=%d errAfter=%d)",
+			txBefore, udpPacketsTx.Load(), errBefore, udpSendErrors.Load())
+	}
+	sess.natMu.RLock()
+	cur := sess.nat[key]
+	sess.natMu.RUnlock()
+	if cur == nil || cur == staleEntry {
+		t.Fatalf("expected stale IPv6 NAT entry replaced by fresh entry")
 	}
 }

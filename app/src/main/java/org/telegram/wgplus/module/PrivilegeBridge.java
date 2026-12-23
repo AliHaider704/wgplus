@@ -59,6 +59,22 @@ public final class PrivilegeBridge {
     private static final String KEY_EXEMPTIONS_BOOT = "exemptions_applied_boot";
 
     private static final Object ROOT_BOOTSTRAP_LOCK = new Object();
+    private static final Object SU_SINGLE_FLIGHT_LOCK = new Object();
+    static final long SU_MIN_COOLDOWN_MS = 15_000L;
+
+    interface SuExecutor {
+        ShellResult execute(String command, int timeoutMs);
+    }
+
+    interface ElapsedClock {
+        long nowMs();
+    }
+
+    static volatile SuExecutor sSuExecutorForTest = null;
+    static volatile ElapsedClock sElapsedClockForTest = null;
+    static volatile Boolean sRootBinaryPresentForTest = null;
+    static volatile Boolean sSuOnPathForTest = null;
+
     private static final ExecutorService DAEMON_EXEC = Executors.newSingleThreadExecutor();
     private static volatile IBinder sCachedActivityBinder;
     private static volatile int sCachedSetProcessImportantTx = -1;
@@ -66,16 +82,51 @@ public final class PrivilegeBridge {
     private static volatile long sLastRootCheckMs;
     private static volatile boolean sRootProbedOnce;
     private static volatile boolean sLastRootAvailable;
+    private static volatile long sLastSuAttemptElapsedMs = -1L;
     private static volatile long sLastDaemonPingMs;
     private static volatile boolean sLastDaemonAlive;
     private static volatile int sLastDaemonUid = -1;
     private static volatile long sLastDaemonLaunchMs;
     private static final ConcurrentHashMap<Integer, Boolean> sLastDaemonImpSent = new ConcurrentHashMap<>();
     private static final AtomicLong sSuInvocations = new AtomicLong(0L);
+    private static final AtomicLong sSuCooldownSkips = new AtomicLong(0L);
     private static final AtomicLong sDaemonBootstrapCount = new AtomicLong(0L);
     private static volatile String sLastSuReason = "none";
     private static volatile long sLastSuElapsedMs = 0L;
     private static volatile String sLastDaemonState = "unprobed";
+
+    static void resetForTest(SuExecutor executor, ElapsedClock clock) {
+        synchronized (ROOT_BOOTSTRAP_LOCK) {
+            synchronized (SU_SINGLE_FLIGHT_LOCK) {
+                sSuExecutorForTest = executor;
+                sElapsedClockForTest = clock;
+                sRootBinaryPresentForTest = null;
+                sSuOnPathForTest = null;
+                sLastSuAttemptElapsedMs = -1L;
+                sSuInvocations.set(0L);
+                sSuCooldownSkips.set(0L);
+                sLastSuReason = "none";
+                sLastSuElapsedMs = 0L;
+                sRootProbedOnce = false;
+                sLastRootAvailable = false;
+                sLastRootCheckMs = 0L;
+                sLastDaemonAlive = false;
+                sLastDaemonUid = -1;
+                sLastDaemonPingMs = 0L;
+                sLastDaemonLaunchMs = 0L;
+                sDaemonFailCount = 0;
+                sLastDaemonImpSent.clear();
+            }
+        }
+    }
+
+    private static long elapsedNowMs() {
+        ElapsedClock clock = sElapsedClockForTest;
+        if (clock != null) {
+            return clock.nowMs();
+        }
+        return safeElapsedMs();
+    }
 
     private static long safeElapsedMs() {
         try {
@@ -98,7 +149,7 @@ public final class PrivilegeBridge {
     }
 
     public static String getDiagnosticsSummary(Context ctx) {
-        long now = safeElapsedMs();
+        long now = elapsedNowMs();
         long suAge = (sLastSuElapsedMs > 0L && now >= sLastSuElapsedMs) ? (now - sLastSuElapsedMs) / 1000L : -1L;
         boolean daemonAlive = sLastDaemonAlive;
         boolean adbPaired = false;
@@ -114,6 +165,7 @@ public final class PrivilegeBridge {
             }
         }
         return "suCalls=" + sSuInvocations.get()
+                + ", suSkips=" + sSuCooldownSkips.get()
                 + ", lastSu=" + sLastSuReason
                 + ", lastSuAgeSec=" + suAge
                 + ", daemonBootstraps=" + sDaemonBootstrapCount.get()
@@ -240,6 +292,10 @@ public final class PrivilegeBridge {
     }
 
     public static boolean hasRootBinaryOnDisk() {
+        Boolean testOverride = sRootBinaryPresentForTest;
+        if (testOverride != null) {
+            return testOverride;
+        }
         for (String path : new String[]{
                 "/system/bin/su",
                 "/system/xbin/su",
@@ -275,6 +331,27 @@ public final class PrivilegeBridge {
         return false;
     }
 
+    private static boolean hasSuBinaryAvailable() {
+        if (hasRootBinaryOnDisk()) {
+            return true;
+        }
+        Boolean pathOverride = sSuOnPathForTest;
+        if (pathOverride != null) {
+            return pathOverride;
+        }
+        ShellResult res = runLocalProcess(new String[]{"/system/bin/sh", "-c", "command -v su"}, 800);
+        return res.ok && !res.output.isEmpty();
+    }
+
+    private static boolean isOnMainLooper() {
+        try {
+            Looper my = Looper.myLooper();
+            return my != null && my == Looper.getMainLooper();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static boolean hasRootAccess() {
         if (sLastDaemonAlive && sLastDaemonUid == 0) {
             sLastRootAvailable = true;
@@ -284,23 +361,32 @@ public final class PrivilegeBridge {
         if (sRootProbedOnce) {
             return sLastRootAvailable;
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
+        if (isOnMainLooper()) {
             return sLastRootAvailable;
         }
-        boolean foundBin = hasRootBinaryOnDisk();
-        if (!foundBin) {
-            ShellResult res = runLocalProcess(new String[]{"/system/bin/sh", "-c", "command -v su"}, 800);
-            foundBin = res.ok && !res.output.isEmpty();
+        synchronized (ROOT_BOOTSTRAP_LOCK) {
+            if (sLastDaemonAlive && sLastDaemonUid == 0) {
+                sLastRootAvailable = true;
+                sRootProbedOnce = true;
+                return true;
+            }
+            if (sRootProbedOnce) {
+                return sLastRootAvailable;
+            }
+            boolean foundBin = hasSuBinaryAvailable();
+            boolean rootOk = false;
+            if (foundBin) {
+                ShellResult idRes = runRootCommand("id", 1500);
+                if (idRes.exitCode < 0) {
+                    return false;
+                }
+                rootOk = idRes.ok && idRes.output.contains("uid=0");
+            }
+            sLastRootAvailable = rootOk;
+            sRootProbedOnce = true;
+            sLastRootCheckMs = System.currentTimeMillis();
+            return rootOk;
         }
-        boolean rootOk = false;
-        if (foundBin) {
-            ShellResult idRes = runRootCommand("id", 1500);
-            rootOk = idRes.ok && idRes.output.contains("uid=0");
-        }
-        sLastRootAvailable = rootOk;
-        sRootProbedOnce = true;
-        sLastRootCheckMs = System.currentTimeMillis();
-        return rootOk;
     }
 
     public static boolean isRootAvailableCached() {
@@ -308,10 +394,27 @@ public final class PrivilegeBridge {
     }
 
     public static ShellResult runRootCommand(String command, int timeoutMs) {
-        sSuInvocations.incrementAndGet();
-        sLastSuReason = classifyRootReason(command);
-        sLastSuElapsedMs = safeElapsedMs();
-        return runLocalProcess(new String[]{"su", "-c", command + " 2>&1"}, timeoutMs);
+        if (isOnMainLooper()) {
+            return new ShellResult(-1, "main_looper", false);
+        }
+        synchronized (SU_SINGLE_FLIGHT_LOCK) {
+            long now = elapsedNowMs();
+            if (sLastSuAttemptElapsedMs >= 0L
+                    && now >= sLastSuAttemptElapsedMs
+                    && (now - sLastSuAttemptElapsedMs) < SU_MIN_COOLDOWN_MS) {
+                sSuCooldownSkips.incrementAndGet();
+                return new ShellResult(-3, "su_cooldown", false);
+            }
+            sLastSuAttemptElapsedMs = now;
+            sSuInvocations.incrementAndGet();
+            sLastSuReason = classifyRootReason(command);
+            sLastSuElapsedMs = now;
+            SuExecutor exec = sSuExecutorForTest;
+            if (exec != null) {
+                return exec.execute(command, timeoutMs);
+            }
+            return runLocalProcess(new String[]{"su", "-c", command + " 2>&1"}, timeoutMs);
+        }
     }
 
     /**
@@ -438,9 +541,9 @@ public final class PrivilegeBridge {
                 }
             }, "wgplus-local-io");
             reader.start();
-            boolean finished = p.waitFor(Math.max(400, timeoutMs), TimeUnit.MILLISECONDS);
+            boolean finished = awaitProcess(p, Math.max(400L, timeoutMs));
             if (!finished) {
-                p.destroyForcibly();
+                destroyProcess(p);
                 return new ShellResult(-2, "timeout", false);
             }
             reader.join(350);
@@ -449,6 +552,33 @@ public final class PrivilegeBridge {
             return new ShellResult(code, text, code == 0);
         } catch (Throwable t) {
             return new ShellResult(-1, t.getMessage(), false);
+        }
+    }
+
+    private static boolean awaitProcess(java.lang.Process p, long timeoutMs) throws InterruptedException {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return p.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+        }
+        long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (true) {
+            try {
+                p.exitValue();
+                return true;
+            } catch (IllegalThreadStateException ignored) {
+            }
+            long remainMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime());
+            if (remainMs <= 0L) {
+                return false;
+            }
+            Thread.sleep(Math.min(25L, remainMs));
+        }
+    }
+
+    private static void destroyProcess(java.lang.Process p) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            p.destroyForcibly();
+        } else {
+            p.destroy();
         }
     }
 
@@ -543,6 +673,9 @@ public final class PrivilegeBridge {
         sLastDaemonUid = uid;
         sLastDaemonPingMs = System.currentTimeMillis();
         sLastDaemonImpSent.clear();
+        if (sLastDaemonAlive) {
+            WgSyncAndCreds.migrateLegacyPlaintextMirrorsIfDaemonAliveAsync(context);
+        }
     }
 
     public static void cacheResolvedTxCode(Context context, int txCode) {
@@ -741,7 +874,7 @@ public final class PrivilegeBridge {
             String listenerComponent,
             boolean grantListener
     ) {
-        if (context == null) {
+        if (context == null || isOnMainLooper()) {
             return false;
         }
         Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
@@ -755,7 +888,12 @@ public final class PrivilegeBridge {
                 }
                 return true;
             }
-            if (!hasRootAccess()) {
+            if (sRootProbedOnce && !sLastRootAvailable) {
+                return false;
+            }
+            if (!sRootProbedOnce && !hasSuBinaryAvailable()) {
+                sLastRootAvailable = false;
+                sRootProbedOnce = true;
                 return false;
             }
             String launchCmd = buildDaemonLaunchCommand(appCtx, targetPackages);
@@ -776,6 +914,8 @@ public final class PrivilegeBridge {
             }
             ShellResult res = runRootCommand(combined.toString(), 12000);
             if (res.ok) {
+                sLastRootAvailable = true;
+                sRootProbedOnce = true;
                 int boot = getBootCount(appCtx);
                 SharedPreferences.Editor ed = cachePrefs(appCtx).edit();
                 if (boot >= 0) {
@@ -796,6 +936,10 @@ public final class PrivilegeBridge {
                     }
                 }
                 return true;
+            }
+            if (res.exitCode > 0) {
+                sLastRootAvailable = false;
+                sRootProbedOnce = true;
             }
             return false;
         }
@@ -876,7 +1020,7 @@ public final class PrivilegeBridge {
     }
 
     public static boolean syncDaemonTargets(Context context, Collection<String> targets) {
-        if (context == null || Looper.myLooper() == Looper.getMainLooper()) {
+        if (context == null || isOnMainLooper()) {
             return false;
         }
         String modulePkg = context.getPackageName();
@@ -1019,7 +1163,10 @@ public final class PrivilegeBridge {
             return booted || listenerOk || grantListener == KeepaliveBridgeListenerService.isNotificationListenerEnabled(context);
         }
 
-        if (hasRootAccess()) {
+        if (sRootProbedOnce && !sLastRootAvailable) {
+            return listenerOk;
+        }
+        if (hasRootBinaryOnDisk() || isRootAvailablePassive(context)) {
             return bootstrapRootOncePerBoot(context, targetPackages, listenerComponent, grantListener)
                     || listenerOk;
         }

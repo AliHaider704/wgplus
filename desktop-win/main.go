@@ -134,7 +134,7 @@ func main() {
 		Windows: &windows.Options{
 			Theme:               windows.Dark,
 			WebviewUserDataPath: app.WebviewDataDir(),
-			OnSuspend:           func() {},
+			OnSuspend:           app.handleSuspend,
 			OnResume:            app.handleWakeRecovery,
 		},
 	})

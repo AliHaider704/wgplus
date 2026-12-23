@@ -95,7 +95,9 @@ func (a *App) repairCorruptedProfiles() {
 		}
 	}
 	if changed && a.store != nil {
-		_ = a.store.Save(a.state)
+		if sErr := a.store.Save(a.state); sErr != nil {
+			wgbridge.RecordDiag("VAULT", "SAVE_ERR", "repairProfiles: "+sErr.Error())
+		}
 	}
 }
 
@@ -548,7 +550,9 @@ func (a *App) PingProfile(id string) (int, error) {
 			break
 		}
 	}
-	_ = a.store.Save(a.state)
+	if sErr := a.store.Save(a.state); sErr != nil {
+		wgbridge.RecordDiag("VAULT", "SAVE_ERR", "pingProfile: "+sErr.Error())
+	}
 	a.mu.Unlock()
 	a.refreshTray()
 	a.emitStateChanged()
@@ -588,7 +592,9 @@ func (a *App) PingAllProfiles() ([]config.ServerProfile, error) {
 			}
 		}
 	}
-	_ = a.store.Save(a.state)
+	if sErr := a.store.Save(a.state); sErr != nil {
+		wgbridge.RecordDiag("VAULT", "SAVE_ERR", "pingAllProfiles: "+sErr.Error())
+	}
 	out := make([]config.ServerProfile, len(a.state.Profiles))
 	copy(out, a.state.Profiles)
 	a.mu.Unlock()
@@ -638,7 +644,9 @@ func (a *App) DiscoverOptimalMTUForProfile(prof config.ServerProfile) (int, erro
 				break
 			}
 		}
-		_ = a.store.Save(a.state)
+		if sErr := a.store.Save(a.state); sErr != nil {
+			wgbridge.RecordDiag("VAULT", "SAVE_ERR", "discoverMTU: "+sErr.Error())
+		}
 		isActive := a.connected && a.activeID == prof.ID
 		a.mu.Unlock()
 		a.emitStateChanged()

@@ -44,6 +44,9 @@ const (
 	updaterEd25519BackupPubHex  = "29bdbf62b4ffd4036299415a9f874346877ea01628dd532c8265d5e2445c068b"
 	lastSeenFile                = "last_seen_version"
 	runningInstanceFile         = "running_instance.json"
+	runningLockFile             = "running.lock"
+	minValidExeBytes            = 2 * 1024 * 1024
+	maxValidExeBytes            = 256 * 1024 * 1024
 )
 
 // ReleaseNotes holds bilingual bullet lists parsed from a release body.
@@ -210,18 +213,35 @@ func parseNotes(body string) (en, ar []string) {
 	return
 }
 
+func parseStrictSemver3(s string) ([3]int, bool) {
+	var out [3]int
+	trimmed := strings.TrimSpace(s)
+	parts := strings.Split(trimmed, ".")
+	if len(parts) < 1 || len(parts) > 3 {
+		return out, false
+	}
+	for i, part := range parts {
+		if part == "" {
+			return out, false
+		}
+		v, err := strconv.Atoi(part)
+		if err != nil || v < 0 {
+			return out, false
+		}
+		out[i] = v
+	}
+	return out, true
+}
+
 func versionNewer(a, b string) bool {
-	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	pa, okA := parseStrictSemver3(a)
+	pb, okB := parseStrictSemver3(b)
+	if !okA || !okB {
+		return false
+	}
 	for i := 0; i < 3; i++ {
-		var x, y int
-		if i < len(pa) {
-			x, _ = strconv.Atoi(pa[i])
-		}
-		if i < len(pb) {
-			y, _ = strconv.Atoi(pb[i])
-		}
-		if x != y {
-			return x > y
+		if pa[i] != pb[i] {
+			return pa[i] > pb[i]
 		}
 	}
 	return false
@@ -263,6 +283,327 @@ type runningInstanceMeta struct {
 	Version string `json:"version"`
 }
 
+func (a *App) acquireRunningLock() error {
+	if a.store == nil {
+		return nil
+	}
+	lockPath := filepath.Join(a.store.DataDir(), runningLockFile)
+	pPtr, err := windows.UTF16PtrFromString(lockPath)
+	if err != nil {
+		return err
+	}
+	h, err := windows.CreateFile(
+		pPtr,
+		windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ, // no write or delete share while running
+		nil,
+		windows.OPEN_ALWAYS,
+		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	if err != nil {
+		return err
+	}
+	var bhfi windows.ByHandleFileInformation
+	if infoErr := windows.GetFileInformationByHandle(h, &bhfi); infoErr != nil {
+		_ = windows.CloseHandle(h)
+		return infoErr
+	}
+	if bhfi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+		bhfi.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		_ = windows.CloseHandle(h)
+		return errors.New("running.lock must not be a reparse point or directory")
+	}
+	meta := runningInstanceMeta{
+		PID:     uint32(os.Getpid()),
+		Version: AppVersion,
+	}
+	if exePath, eErr := os.Executable(); eErr == nil {
+		meta.ExePath = filepath.Clean(exePath)
+	}
+	raw, mErr := json.Marshal(meta)
+	if mErr != nil {
+		_ = windows.CloseHandle(h)
+		return mErr
+	}
+	if _, err := windows.SetFilePointer(h, 0, nil, windows.FILE_BEGIN); err != nil {
+		_ = windows.CloseHandle(h)
+		return err
+	}
+	var written uint32
+	if err := windows.WriteFile(h, raw, &written, nil); err != nil {
+		_ = windows.CloseHandle(h)
+		return err
+	}
+	if err := windows.SetEndOfFile(h); err != nil {
+		_ = windows.CloseHandle(h)
+		return err
+	}
+	if err := windows.FlushFileBuffers(h); err != nil {
+		_ = windows.CloseHandle(h)
+		return err
+	}
+	a.runningLockMu.Lock()
+	if a.runningLockHandle != 0 && a.runningLockHandle != windows.InvalidHandle {
+		_ = windows.CloseHandle(a.runningLockHandle)
+	}
+	a.runningLockHandle = h
+	a.runningLockMu.Unlock()
+	return nil
+}
+
+func (a *App) releaseRunningLock() {
+	a.runningLockMu.Lock()
+	h := a.runningLockHandle
+	a.runningLockHandle = 0
+	a.runningLockMu.Unlock()
+	if h != 0 && h != windows.InvalidHandle {
+		_ = windows.CloseHandle(h)
+	}
+	if a.store != nil {
+		_ = os.Remove(filepath.Join(a.store.DataDir(), runningLockFile))
+	}
+}
+
+func isSafeLocalExePath(p string) bool {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" || strings.HasPrefix(trimmed, `\\`) || !filepath.IsAbs(trimmed) {
+		return false
+	}
+	if len(trimmed) > 2 && strings.ContainsRune(trimmed[2:], ':') {
+		return false
+	}
+	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '\\' || r == '/' }) {
+		if seg == ".." {
+			return false
+		}
+	}
+	clean := filepath.Clean(trimmed)
+	cur := clean
+	for {
+		u16, err := windows.UTF16PtrFromString(cur)
+		if err != nil {
+			return false
+		}
+		attrs, err := windows.GetFileAttributes(u16)
+		if err != nil {
+			return false
+		}
+		if attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return false
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur || parent == "." || parent == `\` {
+			break
+		}
+		cur = parent
+	}
+	resolved, err := filepath.EvalSymlinks(clean)
+	return err == nil && strings.EqualFold(filepath.Clean(resolved), clean)
+}
+
+func isValidPEFileSizeAndMagic(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() || st.Size() < minValidExeBytes || st.Size() > maxValidExeBytes {
+		return false
+	}
+	var hdr [2]byte
+	if _, err := io.ReadFull(f, hdr[:]); err != nil {
+		return false
+	}
+	return hdr[0] == 'M' && hdr[1] == 'Z'
+}
+
+func copyFileBytesExclusiveSynced(src, dst string, perm os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	return out.Close()
+}
+
+// renameHandleInPlace renames an already-open file handle via SetFileInformationByHandle
+// (FileRenameInfo) so verification and replacement stay bound to the exact locked inode.
+func renameHandleInPlace(h windows.Handle, newPath string) error {
+	u16, err := windows.UTF16FromString(newPath)
+	if err != nil {
+		return err
+	}
+	if len(u16) > 0 && u16[len(u16)-1] == 0 {
+		u16 = u16[:len(u16)-1] // FILE_RENAME_INFO.FileName is counted in bytes without null terminator
+	}
+	nameBytes := len(u16) * 2
+	// Layout on 64-bit Windows: Flags/ReplaceIfExists (4) + pad (4) + RootDirectory (8) + FileNameLength (4) + FileName (nameBytes).
+	const hdrLen = 20
+	buf := make([]byte, hdrLen+nameBytes)
+	buf[0] = 1 // ReplaceIfExists = TRUE
+	buf[16] = byte(nameBytes)
+	buf[17] = byte(nameBytes >> 8)
+	buf[18] = byte(nameBytes >> 16)
+	buf[19] = byte(nameBytes >> 24)
+	for i, ch := range u16 {
+		buf[hdrLen+i*2] = byte(ch)
+		buf[hdrLen+i*2+1] = byte(ch >> 8)
+	}
+	return windows.SetFileInformationByHandle(h, windows.FileRenameInfo, &buf[0], uint32(len(buf)))
+}
+
+// verifyAndReplaceHandleLocked opens tmpPath with GENERIC_READ|DELETE and FILE_SHARE_READ
+// ONLY (no write, no delete share), verifies reparse/size/MZ/SHA-256 directly from that locked
+// handle, and renames the locked handle into targetExe atomically via SetFileInformationByHandle
+// with rollback on failure (never falling back to symlink-following copy/truncate, UU-B3).
+func verifyAndReplaceHandleLocked(targetExe, tmpPath, expectedHash string) error {
+	cleanTarget := filepath.Clean(targetExe)
+	pPtr, err := windows.UTF16PtrFromString(tmpPath)
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	h, err := windows.CreateFile(
+		pPtr,
+		windows.GENERIC_READ|windows.DELETE,
+		windows.FILE_SHARE_READ, // NO FILE_SHARE_WRITE, NO FILE_SHARE_DELETE
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	if err != nil || h == 0 || h == windows.InvalidHandle {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("failed locking staged update handle: %w", err)
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = windows.CloseHandle(h)
+		}
+	}()
+
+	var bhfi windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &bhfi); err != nil {
+		_ = windows.CloseHandle(h)
+		closed = true
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if bhfi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+		bhfi.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		_ = windows.CloseHandle(h)
+		closed = true
+		_ = os.Remove(tmpPath)
+		return errors.New("staged update must not be a directory or reparse point")
+	}
+	sz := (int64(bhfi.FileSizeHigh) << 32) | int64(bhfi.FileSizeLow)
+	if sz < minValidExeBytes {
+		_ = windows.CloseHandle(h)
+		closed = true
+		_ = os.Remove(tmpPath)
+		return errors.New("downloaded binary too small")
+	}
+	if sz > maxValidExeBytes {
+		_ = windows.CloseHandle(h)
+		closed = true
+		_ = os.Remove(tmpPath)
+		return errors.New("downloaded binary exceeds maximum allowed size")
+	}
+
+	hasher := sha256.New()
+	var buf [64 * 1024]byte
+	var hdr [2]byte
+	var total int64
+	for {
+		var n uint32
+		rErr := windows.ReadFile(h, buf[:], &n, nil)
+		if n > 0 {
+			if total == 0 {
+				hdr[0] = buf[0]
+				if n >= 2 {
+					hdr[1] = buf[1]
+				}
+			} else if total == 1 {
+				hdr[1] = buf[0]
+			}
+			total += int64(n)
+			if total > maxValidExeBytes {
+				_ = windows.CloseHandle(h)
+				closed = true
+				_ = os.Remove(tmpPath)
+				return errors.New("downloaded binary exceeds maximum allowed size")
+			}
+			_, _ = hasher.Write(buf[:n])
+		}
+		if rErr == io.EOF || (rErr == nil && n == 0) {
+			break
+		}
+		if rErr != nil {
+			_ = windows.CloseHandle(h)
+			closed = true
+			_ = os.Remove(tmpPath)
+			return rErr
+		}
+	}
+	if hdr[0] != 'M' || hdr[1] != 'Z' {
+		_ = windows.CloseHandle(h)
+		closed = true
+		_ = os.Remove(tmpPath)
+		return errors.New("downloaded file is not a valid Windows executable")
+	}
+	gotHash := hex.EncodeToString(hasher.Sum(nil))
+	if !strings.EqualFold(gotHash, expectedHash) {
+		_ = windows.CloseHandle(h)
+		closed = true
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("update SHA-256 mismatch: got %s, want %s", gotHash, expectedHash)
+	}
+
+	oldPath := cleanTarget + ".old"
+	_ = os.Remove(oldPath)
+	if _, err := os.Stat(oldPath); err == nil {
+		oldPath = fmt.Sprintf("%s.old.%d", cleanTarget, time.Now().UnixNano())
+	}
+	movedOld := false
+	if _, err := os.Stat(cleanTarget); err == nil {
+		if rErr := os.Rename(cleanTarget, oldPath); rErr != nil {
+			_ = windows.CloseHandle(h)
+			closed = true
+			_ = os.Remove(tmpPath)
+			return fmt.Errorf("failed moving existing executable out of the way: %w", rErr)
+		}
+		movedOld = true
+	}
+	if rErr := renameHandleInPlace(h, cleanTarget); rErr != nil {
+		if movedOld {
+			_ = os.Rename(oldPath, cleanTarget)
+		}
+		_ = windows.CloseHandle(h)
+		closed = true
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("failed renaming verified handle into target path: %w", rErr)
+	}
+	_ = os.Remove(oldPath)
+	return nil
+}
+
 func (a *App) recordRunningInstance() {
 	if a.store == nil {
 		return
@@ -276,8 +617,49 @@ func (a *App) recordRunningInstance() {
 		ExePath: filepath.Clean(exePath),
 		Version: AppVersion,
 	}
-	if raw, mErr := json.Marshal(meta); mErr == nil {
-		_ = os.WriteFile(filepath.Join(a.store.DataDir(), runningInstanceFile), raw, 0o600)
+	raw, mErr := json.Marshal(meta)
+	if mErr != nil {
+		return
+	}
+	p := filepath.Join(a.store.DataDir(), runningInstanceFile)
+	pPtr, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return
+	}
+	h, err := windows.CreateFile(
+		pPtr,
+		windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ,
+		nil,
+		windows.OPEN_ALWAYS,
+		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	if err != nil {
+		return
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	var bhfi windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &bhfi); err != nil {
+		return
+	}
+	if bhfi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+		bhfi.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		return
+	}
+	if _, err := windows.SetFilePointer(h, 0, nil, windows.FILE_BEGIN); err != nil {
+		return
+	}
+	var written uint32
+	if err := windows.WriteFile(h, raw, &written, nil); err != nil {
+		return
+	}
+	if err := windows.SetEndOfFile(h); err != nil {
+		wgbridge.RecordDiag("HYGIENE", "INSTANCE_EOF_ERR", err.Error())
+		return
+	}
+	if err := windows.FlushFileBuffers(h); err != nil {
+		wgbridge.RecordDiag("HYGIENE", "INSTANCE_FLUSH_ERR", err.Error())
 	}
 }
 
@@ -305,24 +687,6 @@ func cleanupOldExecutableSidecars() {
 	}
 }
 
-func copyFileBytes(src, dst string, perm os.FileMode) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(dst)
-		return err
-	}
-	return out.Close()
-}
-
 // replaceBinaryFileInPlace replaces targetExe atomically while targetExe may still be executing
 // using NTFS rename-while-running, cleaning old sidecars cleanly when possible.
 func replaceBinaryFileInPlace(targetExe, newFilePath string) error {
@@ -343,13 +707,10 @@ func replaceBinaryFileInPlace(targetExe, newFilePath string) error {
 	}
 
 	if rErr := os.Rename(cleanNew, cleanTarget); rErr != nil {
-		if cErr := copyFileBytes(cleanNew, cleanTarget, 0o755); cErr != nil {
-			if movedOld {
-				_ = os.Rename(oldPath, cleanTarget)
-			}
-			return fmt.Errorf("failed placing new executable at target path: %w", cErr)
+		if movedOld {
+			_ = os.Rename(oldPath, cleanTarget)
 		}
-		_ = os.Remove(cleanNew)
+		return fmt.Errorf("failed placing new executable at target path: %w", rErr)
 	}
 	_ = os.Remove(oldPath)
 	return nil
@@ -414,11 +775,13 @@ func maybeUpgradeInstalledCopyInPlace() bool {
 
 	var targetExe string
 	var targetPid uint32
+	var targetVer string
 	if raw, rErr := os.ReadFile(filepath.Join(dataDir, runningInstanceFile)); rErr == nil {
 		var meta runningInstanceMeta
 		if json.Unmarshal(raw, &meta) == nil && strings.TrimSpace(meta.ExePath) != "" {
 			targetExe = filepath.Clean(meta.ExePath)
 			targetPid = meta.PID
+			targetVer = strings.TrimSpace(meta.Version)
 		}
 	}
 	if targetExe == "" {
@@ -429,10 +792,22 @@ func maybeUpgradeInstalledCopyInPlace() bool {
 	if targetExe == "" || strings.EqualFold(cleanMy, targetExe) {
 		return false
 	}
+	if !isSafeLocalExePath(cleanMy) || !isSafeLocalExePath(targetExe) || !isSafeLocalExePath(filepath.Dir(targetExe)) {
+		return false
+	}
 	if !strings.Contains(strings.ToLower(filepath.Base(targetExe)), "wireguardplus") {
 		return false
 	}
 	if st, sErr := os.Stat(targetExe); sErr != nil || st.IsDir() {
+		return false
+	}
+	if targetVer == "" || !versionNewer(AppVersion, targetVer) {
+		return false
+	}
+	if syswin.IsAdminACLProtectedPath(targetExe) && !isProcessElevated() {
+		return false
+	}
+	if !isValidPEFileSizeAndMagic(cleanMy) {
 		return false
 	}
 
@@ -457,12 +832,11 @@ func maybeUpgradeInstalledCopyInPlace() bool {
 		time.Sleep(200 * time.Millisecond)
 	}
 
-	staged := targetExe + ".staged"
-	if err := copyFileBytes(cleanMy, staged, 0o755); err != nil {
+	staged := fmt.Sprintf("%s.staged.%d.%d", targetExe, os.Getpid(), time.Now().UnixNano())
+	if err := copyFileBytesExclusiveSynced(cleanMy, staged, 0o755); err != nil {
 		return false
 	}
-	if err := replaceBinaryFileInPlace(targetExe, staged); err != nil {
-		_ = os.Remove(staged)
+	if err := verifyAndReplaceHandleLocked(targetExe, staged, myHash); err != nil {
 		return false
 	}
 
@@ -616,35 +990,32 @@ func downloadBinaryWithClient(c *http.Client, fullURL, dstPath string) error {
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("download HTTP %d", resp.StatusCode)
 	}
-	f, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	f, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(f, resp.Body)
-	closeErr := f.Close()
+	n, err := io.Copy(f, io.LimitReader(resp.Body, maxValidExeBytes+1))
 	if err != nil {
+		_ = f.Close()
 		_ = os.Remove(dstPath)
 		return err
 	}
-	if closeErr != nil {
+	if sErr := f.Sync(); sErr != nil {
+		_ = f.Close()
+		_ = os.Remove(dstPath)
+		return sErr
+	}
+	if closeErr := f.Close(); closeErr != nil {
 		_ = os.Remove(dstPath)
 		return closeErr
 	}
-	if n < 2*1024*1024 {
+	if n < minValidExeBytes {
 		_ = os.Remove(dstPath)
 		return errors.New("downloaded binary too small")
 	}
-	hdr := make([]byte, 2)
-	vf, err := os.Open(dstPath)
-	if err != nil {
+	if n > maxValidExeBytes {
 		_ = os.Remove(dstPath)
-		return err
-	}
-	_, rErr := io.ReadFull(vf, hdr)
-	_ = vf.Close()
-	if rErr != nil || hdr[0] != 'M' || hdr[1] != 'Z' {
-		_ = os.Remove(dstPath)
-		return errors.New("downloaded file is not a valid Windows executable")
+		return errors.New("downloaded binary exceeds maximum allowed size")
 	}
 	return nil
 }
@@ -706,7 +1077,7 @@ func (a *App) ApplySelfUpdate(downloadURL string) error {
 		return errors.New("cannot resolve current executable path")
 	}
 	cleanExe := filepath.Clean(exePath)
-	tmpPath := cleanExe + ".download"
+	tmpPath := fmt.Sprintf("%s.download.%d.%d", cleanExe, os.Getpid(), time.Now().UnixNano())
 
 	var lastErr error
 	for _, client := range clients {
@@ -721,13 +1092,7 @@ func (a *App) ApplySelfUpdate(downloadURL string) error {
 		return lastErr
 	}
 
-	gotHash, err := fileSHA256Hex(tmpPath)
-	if err != nil || !strings.EqualFold(gotHash, expectedHash) {
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("update SHA-256 mismatch: got %s, want %s", gotHash, expectedHash)
-	}
-
-	if err := replaceBinaryFileInPlace(cleanExe, tmpPath); err != nil {
+	if err := verifyAndReplaceHandleLocked(cleanExe, tmpPath, expectedHash); err != nil {
 		return err
 	}
 	if err := syswin.SpawnProcessDetached(cleanExe, a.ShouldAlwaysRunAsAdmin() || isProcessElevated(), os.Getpid()); err != nil {

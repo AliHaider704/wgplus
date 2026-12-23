@@ -83,6 +83,7 @@ type TrayCallbacks struct {
 	OnCopyLink      func()
 	OnQuit          func()
 	OnSuspend       func()
+	OnDisplayOff    func()
 	OnWake          func()
 	OnNetworkChange func()
 	GetSnapshot     func() (lang string, state TrayVisualState, tooltip string, connected bool, profiles []TrayMenuProfile, clients []TrayMenuClient)
@@ -106,7 +107,25 @@ var (
 		Data3: 0x47a0,
 		Data4: [8]byte{0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47},
 	}
+	guidLowPowerEpoch = windows.GUID{
+		Data1: 0x02731015,
+		Data2: 0x4510,
+		Data3: 0x4526,
+		Data4: [8]byte{0x99, 0xe6, 0xe5, 0xa1, 0x7e, 0xbd, 0x1a, 0xea},
+	}
 	lastPowerWakeEmitNano atomic.Int64
+
+	trayCallbackMu          sync.RWMutex
+	hwndHostMap             = make(map[uintptr]*Host)
+	pendingCreateHost       *Host
+	activeStandbyHost       *Host
+	trayWndProcOnce         sync.Once
+	trayWndProcPtr          uintptr
+	modernStandbyCbOnce     sync.Once
+	modernStandbyCbPtr      uintptr
+	powerWakeCooldownNanos  = int64(2 * time.Second)
+	powerQueueOnce          sync.Once
+	powerQueueCh            chan func()
 
 	procGetModuleHandleW      = modKernel32.NewProc("GetModuleHandleW")
 	procRegisterClassExW      = modUser32.NewProc("RegisterClassExW")
@@ -169,11 +188,12 @@ type iconInfo struct {
 	HbmColor uintptr
 }
 
-type powerBroadcastSetting struct {
+type powerBroadcastSettingHeader struct {
 	PowerSetting windows.GUID
 	DataLength   uint32
-	Data         [1]byte
 }
+
+const powerSettingHeaderSize = 20 // 16-byte GUID + 4-byte DataLength
 
 type notifyIconDataW struct {
 	CbSize           uint32
@@ -200,10 +220,201 @@ type Host struct {
 	wmTaskbarCreated uint32
 	callbacks        TrayCallbacks
 	icons            map[TrayVisualState]uintptr
+	trayVisible      bool
 	started          bool
 	stopped          bool
 	doneCh           chan struct{}
 	netHandle        windows.Handle
+}
+
+// classifyPowerSettingEvent maps a WM_POWERBROADCAST PBT_POWERSETTINGCHANGE payload to a
+// logical action: "wake", "display_off", "suspend", or "".
+func classifyPowerSettingEvent(guid windows.GUID, dataLen uint32, dataByte byte) string {
+	if dataLen < 1 {
+		return ""
+	}
+	switch guid {
+	case guidConsoleDisplayState:
+		switch dataByte {
+		case 1:
+			return "wake"
+		case 0:
+			return "display_off"
+		default:
+			// 2 = dimmed
+			return ""
+		}
+	case guidLowPowerEpoch:
+		if dataByte != 0 {
+			return "suspend"
+		}
+		return "wake"
+	default:
+		return ""
+	}
+}
+
+// ResetPowerWakeDebounce clears the wake debounce timestamp so a subsequent resume event
+// immediately after suspend/display-off is never dropped.
+func ResetPowerWakeDebounce() {
+	lastPowerWakeEmitNano.Store(0)
+}
+
+// enqueuePowerCallback dispatches power callbacks through a single-consumer FIFO worker
+// so suspend/display-off/wake transitions execute strictly in OS arrival order.
+func enqueuePowerCallback(cb func()) {
+	if cb == nil {
+		return
+	}
+	powerQueueOnce.Do(func() {
+		powerQueueCh = make(chan func(), 64)
+		go func() {
+			for fn := range powerQueueCh {
+				fn()
+			}
+		}()
+	})
+	select {
+	case powerQueueCh <- cb:
+	default:
+		// Non-blocking drop prevents stalling the Win32 message pump on extreme bursts.
+	}
+}
+
+func emitDebouncedWake(cb func()) {
+	if cb == nil {
+		return
+	}
+	nowNano := time.Now().UnixNano()
+	prev := lastPowerWakeEmitNano.Load()
+	if nowNano-prev >= powerWakeCooldownNanos && lastPowerWakeEmitNano.CompareAndSwap(prev, nowNano) {
+		enqueuePowerCallback(cb)
+	}
+}
+
+func getModernStandbyCallback() uintptr {
+	modernStandbyCbOnce.Do(func() {
+		modernStandbyCbPtr = windows.NewCallback(func(_ uintptr, powerType uint32, _ uintptr) uintptr {
+			trayCallbackMu.RLock()
+			host := activeStandbyHost
+			trayCallbackMu.RUnlock()
+			if host == nil {
+				return 0
+			}
+			switch powerType {
+			case pbtApmSuspend:
+				ResetPowerWakeDebounce()
+				enqueuePowerCallback(host.callbacks.OnSuspend)
+			case pbtApmResumeAuto, pbtApmResumeSusp:
+				emitDebouncedWake(host.callbacks.OnWake)
+			}
+			return 0
+		})
+	})
+	return modernStandbyCbPtr
+}
+
+func getTrayWndProc() uintptr {
+	trayWndProcOnce.Do(func() {
+		trayWndProcPtr = windows.NewCallback(func(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
+			trayCallbackMu.RLock()
+			h := hwndHostMap[hwnd]
+			if h == nil && pendingCreateHost != nil {
+				h = pendingCreateHost
+				trayCallbackMu.RUnlock()
+				trayCallbackMu.Lock()
+				hwndHostMap[hwnd] = h
+				trayCallbackMu.Unlock()
+			} else {
+				trayCallbackMu.RUnlock()
+			}
+			if h == nil {
+				ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+				return ret
+			}
+			if h.wmTaskbarCreated != 0 && msg == h.wmTaskbarCreated && h.trayVisible {
+				h.applyTrayIcon(hwnd, nimAdd)
+				return 0
+			}
+			switch msg {
+			case wmTrayUpdate:
+				if h.trayVisible {
+					h.applyTrayIcon(hwnd, nimModify)
+				}
+				return 0
+			case wmTrayShutdown:
+				if h.trayVisible {
+					h.applyTrayIcon(hwnd, nimDelete)
+					h.trayVisible = false
+				}
+				procDestroyWindow.Call(hwnd)
+				return 0
+			case wmDestroy:
+				if h.trayVisible {
+					h.applyTrayIcon(hwnd, nimDelete)
+					h.trayVisible = false
+				}
+				trayCallbackMu.Lock()
+				delete(hwndHostMap, hwnd)
+				trayCallbackMu.Unlock()
+				procPostQuitMessage.Call(0)
+				return 0
+			case wmPowerBroadcast:
+				switch wParam {
+				case pbtApmSuspend:
+					ResetPowerWakeDebounce()
+					enqueuePowerCallback(h.callbacks.OnSuspend)
+				case pbtApmResumeAuto, pbtApmResumeSusp:
+					emitDebouncedWake(h.callbacks.OnWake)
+				case pbtPowerSettingChange:
+					if lParam != 0 {
+						if err := procRtlMoveMemory.Find(); err == nil {
+							var hdr powerBroadcastSettingHeader
+							procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&hdr)), lParam, powerSettingHeaderSize)
+							var dataByte byte
+							if hdr.DataLength >= 4 {
+								var val uint32
+								procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&val)), lParam+powerSettingHeaderSize, 4)
+								if val != 0 {
+									dataByte = byte(val)
+									if dataByte == 0 {
+										dataByte = 1
+									}
+								}
+							} else if hdr.DataLength >= 1 {
+								procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&dataByte)), lParam+powerSettingHeaderSize, 1)
+							}
+							switch classifyPowerSettingEvent(hdr.PowerSetting, hdr.DataLength, dataByte) {
+							case "wake":
+								emitDebouncedWake(h.callbacks.OnWake)
+							case "display_off":
+								ResetPowerWakeDebounce()
+								enqueuePowerCallback(h.callbacks.OnDisplayOff)
+							case "suspend":
+								ResetPowerWakeDebounce()
+								enqueuePowerCallback(h.callbacks.OnSuspend)
+							}
+						}
+					}
+				}
+				return 1
+			case wmTrayCallback:
+				ev := uint32(lParam)
+				switch ev {
+				case wmLButtonDblClk, wmLButtonUp:
+					if h.callbacks.OnOpenWindow != nil {
+						go h.callbacks.OnOpenWindow()
+					}
+				case wmRButtonUp:
+					h.showContextMenu(hwnd)
+				}
+				return 0
+			}
+			ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+			return ret
+		})
+	})
+	return trayWndProcPtr
 }
 
 func createCircleIcon(r, g, b byte) uintptr {
@@ -306,6 +517,12 @@ func (h *Host) Stop() {
 		case <-h.doneCh:
 		case <-time.After(2 * time.Second):
 		}
+		trayCallbackMu.Lock()
+		delete(hwndHostMap, hwnd)
+		if activeStandbyHost == h {
+			activeStandbyHost = nil
+		}
+		trayCallbackMu.Unlock()
 	}
 }
 
@@ -316,24 +533,14 @@ type deviceNotifySubscribeParams struct {
 
 const deviceNotifyCallback = 2
 
-func registerModernStandbyNotification(h *Host) (uintptr, uintptr) {
+func registerModernStandbyNotification(h *Host) uintptr {
 	if err := procPowerRegisterSuspendResumeNotification.Find(); err != nil {
-		return 0, 0
-	}
-	cb := windows.NewCallback(func(_ uintptr, powerType uint32, _ uintptr) uintptr {
-		switch powerType {
-		case pbtApmSuspend:
-			if h.callbacks.OnSuspend != nil {
-				go h.callbacks.OnSuspend()
-			}
-		case pbtApmResumeAuto, pbtApmResumeSusp:
-			if h.callbacks.OnWake != nil {
-				go h.callbacks.OnWake()
-			}
-		}
 		return 0
-	})
-	params := deviceNotifySubscribeParams{Callback: cb, Context: 0}
+	}
+	trayCallbackMu.Lock()
+	activeStandbyHost = h
+	trayCallbackMu.Unlock()
+	params := deviceNotifySubscribeParams{Callback: getModernStandbyCallback(), Context: 0}
 	var regHandle uintptr
 	r1, _, _ := procPowerRegisterSuspendResumeNotification.Call(
 		deviceNotifyCallback,
@@ -341,12 +548,17 @@ func registerModernStandbyNotification(h *Host) (uintptr, uintptr) {
 		uintptr(unsafe.Pointer(&regHandle)),
 	)
 	if r1 != 0 {
-		return 0, 0
+		return 0
 	}
-	return regHandle, cb
+	return regHandle
 }
 
-func unregisterModernStandbyNotification(regHandle uintptr) {
+func unregisterModernStandbyNotification(h *Host, regHandle uintptr) {
+	trayCallbackMu.Lock()
+	if activeStandbyHost == h {
+		activeStandbyHost = nil
+	}
+	trayCallbackMu.Unlock()
 	if regHandle == 0 {
 		return
 	}
@@ -361,8 +573,8 @@ func (h *Host) runMessageLoop(readyCh chan<- error, showTrayIcon bool) {
 	defer runtime.UnlockOSThread()
 	defer close(h.doneCh)
 
-	modernStandbyHandle, _ := registerModernStandbyNotification(h)
-	defer unregisterModernStandbyNotification(modernStandbyHandle)
+	modernStandbyHandle := registerModernStandbyNotification(h)
+	defer unregisterModernStandbyNotification(h, modernStandbyHandle)
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	clsName, _ := windows.UTF16PtrFromString(fmt.Sprintf("WireGuardPlusWinHost_%d", time.Now().UnixNano()))
@@ -382,82 +594,9 @@ func (h *Host) runMessageLoop(readyCh chan<- error, showTrayIcon bool) {
 		}
 	}()
 
-	var trayVisible bool
-	var wndProc uintptr
-	wndProc = windows.NewCallback(func(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
-		if h.wmTaskbarCreated != 0 && msg == h.wmTaskbarCreated && trayVisible {
-			h.applyTrayIcon(hwnd, nimAdd)
-			return 0
-		}
-		switch msg {
-		case wmTrayUpdate:
-			if trayVisible {
-				h.applyTrayIcon(hwnd, nimModify)
-			}
-			return 0
-		case wmTrayShutdown:
-			if trayVisible {
-				h.applyTrayIcon(hwnd, nimDelete)
-				trayVisible = false
-			}
-			procDestroyWindow.Call(hwnd)
-			return 0
-		case wmDestroy:
-			if trayVisible {
-				h.applyTrayIcon(hwnd, nimDelete)
-				trayVisible = false
-			}
-			procPostQuitMessage.Call(0)
-			return 0
-		case wmPowerBroadcast:
-			switch wParam {
-			case pbtApmSuspend:
-				if h.callbacks.OnSuspend != nil {
-					go h.callbacks.OnSuspend()
-				}
-			case pbtApmResumeAuto, pbtApmResumeSusp:
-				if h.callbacks.OnWake != nil {
-					nowNano := time.Now().UnixNano()
-					prev := lastPowerWakeEmitNano.Load()
-					if nowNano-prev >= int64(2*time.Second) && lastPowerWakeEmitNano.CompareAndSwap(prev, nowNano) {
-						go h.callbacks.OnWake()
-					}
-				}
-			case pbtPowerSettingChange:
-				if lParam != 0 && h.callbacks.OnWake != nil {
-					var ps powerBroadcastSetting
-					if err := procRtlMoveMemory.Find(); err == nil {
-						procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&ps)), lParam, unsafe.Sizeof(ps))
-						if ps.PowerSetting == guidConsoleDisplayState && ps.DataLength >= 1 && ps.Data[0] != 0 {
-							nowNano := time.Now().UnixNano()
-							prev := lastPowerWakeEmitNano.Load()
-							if nowNano-prev >= int64(2*time.Second) && lastPowerWakeEmitNano.CompareAndSwap(prev, nowNano) {
-								go h.callbacks.OnWake()
-							}
-						}
-					}
-				}
-			}
-			return 1
-		case wmTrayCallback:
-			ev := uint32(lParam)
-			switch ev {
-			case wmLButtonDblClk, wmLButtonUp:
-				if h.callbacks.OnOpenWindow != nil {
-					go h.callbacks.OnOpenWindow()
-				}
-			case wmRButtonUp:
-				h.showContextMenu(hwnd)
-			}
-			return 0
-		}
-		ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
-		return ret
-	})
-
 	wc := wndClassExW{
 		CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
-		LpfnWndProc:   wndProc,
+		LpfnWndProc:   getTrayWndProc(),
 		HInstance:     hInst,
 		LpszClassName: clsName,
 	}
@@ -467,6 +606,9 @@ func (h *Host) runMessageLoop(readyCh chan<- error, showTrayIcon bool) {
 		return
 	}
 
+	trayCallbackMu.Lock()
+	pendingCreateHost = h
+	trayCallbackMu.Unlock()
 	// Hidden top-level window (hwndParent=0) ensures WM_POWERBROADCAST & TaskbarCreated delivery.
 	hwnd, _, cwErr := procCreateWindowExW.Call(
 		0,
@@ -476,6 +618,12 @@ func (h *Host) runMessageLoop(readyCh chan<- error, showTrayIcon bool) {
 		0, 0, 0, 0,
 		0, 0, hInst, 0,
 	)
+	trayCallbackMu.Lock()
+	pendingCreateHost = nil
+	if hwnd != 0 {
+		hwndHostMap[hwnd] = h
+	}
+	trayCallbackMu.Unlock()
 	if hwnd == 0 {
 		readyCh <- fmt.Errorf("CreateWindowExW failed: %v", cwErr)
 		return
@@ -487,6 +635,7 @@ func (h *Host) runMessageLoop(readyCh chan<- error, showTrayIcon bool) {
 	h.mu.Unlock()
 
 	var dispNotifyHandle uintptr
+	var lowPowerNotifyHandle uintptr
 	if err := procRegisterPowerSettingNotification.Find(); err == nil {
 		hReg, _, _ := procRegisterPowerSettingNotification.Call(
 			hwnd,
@@ -494,14 +643,23 @@ func (h *Host) runMessageLoop(readyCh chan<- error, showTrayIcon bool) {
 			deviceNotifyWindow,
 		)
 		dispNotifyHandle = hReg
+		hLow, _, _ := procRegisterPowerSettingNotification.Call(
+			hwnd,
+			uintptr(unsafe.Pointer(&guidLowPowerEpoch)),
+			deviceNotifyWindow,
+		)
+		lowPowerNotifyHandle = hLow
 	}
 	if dispNotifyHandle != 0 {
 		defer procUnregisterPowerSettingNotification.Call(dispNotifyHandle)
 	}
+	if lowPowerNotifyHandle != 0 {
+		defer procUnregisterPowerSettingNotification.Call(lowPowerNotifyHandle)
+	}
 
 	if showTrayIcon {
 		h.applyTrayIcon(hwnd, nimAdd)
-		trayVisible = true
+		h.trayVisible = true
 	}
 
 	readyCh <- nil

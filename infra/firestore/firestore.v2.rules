@@ -1,0 +1,120 @@
+// WireGuard Plus Cloud Firestore Security Rules (v2 draft)
+// MANUAL DEPLOY ONLY - DO NOT auto-deploy from CI or agent sessions.
+// Strictly write-only anonymous diagnostic ingestion supporting:
+//   - schemaVersion == 1 (exact 12-field Phase A legacy schema)
+//   - schemaVersion == 2 (platform-explicit Android/Windows schema)
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidSchemaV1(d) {
+      return 'schemaVersion' in d && d.schemaVersion is int && d.schemaVersion == 1
+        && d.keys().hasAll([
+          'schemaVersion',
+          'createdAt',
+          'moduleVersion',
+          'hostPackage',
+          'hostVersion',
+          'deviceModel',
+          'androidRelease',
+          'sdkInt',
+          'triggerCode',
+          'continuityTier',
+          'fingerprint',
+          'reportMarkdown'
+        ])
+        && d.keys().hasOnly([
+          'schemaVersion',
+          'createdAt',
+          'moduleVersion',
+          'hostPackage',
+          'hostVersion',
+          'deviceModel',
+          'androidRelease',
+          'sdkInt',
+          'triggerCode',
+          'continuityTier',
+          'fingerprint',
+          'reportMarkdown'
+        ])
+        && isBoundedString(d.createdAt, 10, 40)
+        && isBoundedString(d.moduleVersion, 1, 32)
+        && isBoundedString(d.hostPackage, 1, 128)
+        && isBoundedString(d.hostVersion, 1, 64)
+        && isBoundedString(d.deviceModel, 1, 128)
+        && isBoundedString(d.androidRelease, 1, 64)
+        && d.sdkInt is int && d.sdkInt >= 0 && d.sdkInt <= 100000
+        && isBoundedString(d.triggerCode, 1, 64)
+        && isBoundedString(d.continuityTier, 1, 64)
+        && isBoundedString(d.fingerprint, 8, 64)
+        && isBoundedString(d.reportMarkdown, 1, 16000);
+    }
+
+    function isValidSchemaV2(d) {
+      return 'schemaVersion' in d && d.schemaVersion is int && d.schemaVersion == 2
+        && d.keys().hasAll([
+          'schemaVersion',
+          'createdAt',
+          'platform',
+          'moduleVersion',
+          'hostPackage',
+          'hostVersion',
+          'deviceModel',
+          'osName',
+          'osVersion',
+          'osBuild',
+          'arch',
+          'triggerCode',
+          'continuityTier',
+          'fingerprint',
+          'reportMarkdown'
+        ])
+        && d.keys().hasOnly([
+          'schemaVersion',
+          'createdAt',
+          'platform',
+          'moduleVersion',
+          'hostPackage',
+          'hostVersion',
+          'deviceModel',
+          'osName',
+          'osVersion',
+          'osBuild',
+          'arch',
+          'triggerCode',
+          'continuityTier',
+          'fingerprint',
+          'reportMarkdown'
+        ])
+        && d.platform in ['android', 'windows']
+        && isBoundedString(d.createdAt, 10, 40)
+        && isBoundedString(d.moduleVersion, 1, 32)
+        && isBoundedString(d.hostPackage, 1, 128)
+        && isBoundedString(d.hostVersion, 1, 64)
+        && isBoundedString(d.deviceModel, 1, 128)
+        && isBoundedString(d.osName, 1, 64)
+        && isBoundedString(d.osVersion, 1, 64)
+        && d.osBuild is int && d.osBuild >= 0 && d.osBuild <= 100000
+        && isBoundedString(d.arch, 1, 32)
+        && isBoundedString(d.triggerCode, 1, 64)
+        && isBoundedString(d.continuityTier, 1, 64)
+        && isBoundedString(d.fingerprint, 8, 64)
+        && isBoundedString(d.reportMarkdown, 1, 16000);
+    }
+
+    match /wgplus_diagnostics/{docId} {
+      allow create: if isValidSchemaV1(request.resource.data)
+                    || isValidSchemaV2(request.resource.data);
+      allow read, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

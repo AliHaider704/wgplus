@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unsafe"
 
+	"golang.org/x/sys/windows"
 	"wgplus-win/internal/config"
 )
 
@@ -108,5 +110,82 @@ func TestPortableEncryptedBackupRoundTrip(t *testing.T) {
 	}
 	if len(out.Profiles) != 1 || out.Profiles[0].PrivateKey != "secret-key-xyz" {
 		t.Fatalf("backup payload mismatch: %+v", out)
+	}
+}
+
+func TestVaultProtectedOwnerOnlyDACL(t *testing.T) {
+	tmp := t.TempDir()
+	store, err := NewStoreAt(tmp, false)
+	if err != nil {
+		t.Fatalf("NewStoreAt: %v", err)
+	}
+	st := config.PersistedState{
+		SchemaVersion: 2,
+		Settings:      config.DefaultSettings(),
+	}
+	if err := store.Save(st); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	adv := windows.NewLazySystemDLL("advapi32.dll")
+	getAclInfo := adv.NewProc("GetAclInformation")
+	getAce := adv.NewProc("GetAce")
+
+	type aclSizeInfo struct {
+		AceCount      uint32
+		AclBytesInUse uint32
+		AclBytesFree  uint32
+	}
+	type accessAllowedAce struct {
+		AceType  uint8
+		AceFlags uint8
+		AceSize  uint16
+		Mask     uint32
+		SidStart uint32
+	}
+
+	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatalf("GetTokenUser: %v", err)
+	}
+	allowed := map[string]bool{
+		tu.User.Sid.String(): true,
+		"S-1-5-32-544":       true,
+		"S-1-5-18":           true,
+	}
+
+	for _, target := range []string{tmp, filepath.Join(tmp, "state.json")} {
+		sd, err := windows.GetNamedSecurityInfo(target, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatalf("GetNamedSecurityInfo(%s): %v", target, err)
+		}
+		ctrl, _, err := sd.Control()
+		if err != nil || ctrl&windows.SE_DACL_PROTECTED == 0 {
+			t.Fatalf("expected SE_DACL_PROTECTED on %s (ctrl=0x%x err=%v)", target, ctrl, err)
+		}
+		dacl, _, err := sd.DACL()
+		if err != nil || dacl == nil {
+			t.Fatalf("expected non-nil DACL on %s", target)
+		}
+		var info aclSizeInfo
+		r1, _, _ := getAclInfo.Call(uintptr(unsafe.Pointer(dacl)), uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info), 2)
+		if r1 == 0 || info.AceCount == 0 {
+			t.Fatalf("GetAclInformation failed on %s", target)
+		}
+		for i := uint32(0); i < info.AceCount; i++ {
+			var p unsafe.Pointer
+			r2, _, _ := getAce.Call(uintptr(unsafe.Pointer(dacl)), uintptr(i), uintptr(unsafe.Pointer(&p)))
+			if r2 == 0 || p == nil {
+				t.Fatalf("GetAce failed on %s[%d]", target, i)
+			}
+			ace := (*accessAllowedAce)(p)
+			if ace.AceType != 0 {
+				continue
+			}
+			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart)).String()
+			if !allowed[sid] {
+				t.Fatalf("unexpected ACE SID %s on %s (Everyone/Users forbidden)", sid, target)
+			}
+		}
 	}
 }

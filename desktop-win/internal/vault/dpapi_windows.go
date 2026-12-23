@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -61,11 +62,50 @@ func NewStore() (*Store, error) {
 	return NewStoreAt(dir, portable)
 }
 
+// setOwnerOnlyDACL applies a protected NTFS DACL granting Full Control strictly to
+// the current user token SID, BUILTIN\Administrators (BA), and NT AUTHORITY\SYSTEM (SY).
+func setOwnerOnlyDACL(path string, isDir bool) error {
+	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil || tu == nil || tu.User.Sid == nil {
+		return fmt.Errorf("GetTokenUser failed: %w", err)
+	}
+	userSID := tu.User.Sid.String()
+	var sddl string
+	if isDir {
+		sddl = fmt.Sprintf("D:P(A;OICI;FA;;;%s)(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", userSID)
+	} else {
+		sddl = fmt.Sprintf("D:P(A;;FA;;;%s)(A;;FA;;;BA)(A;;FA;;;SY)", userSID)
+	}
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return fmt.Errorf("SecurityDescriptorFromString failed: %w", err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil || dacl == nil {
+		return errors.New("parsed protected DACL is nil")
+	}
+	err = windows.SetNamedSecurityInfo(
+		path,
+		windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		nil,
+		nil,
+		dacl,
+		nil,
+	)
+	// On non-NTFS portable drives (exFAT/FAT32) NTFS DACLs are unsupported; do not block saves.
+	if errors.Is(err, windows.ERROR_INVALID_FUNCTION) || errors.Is(err, windows.ERROR_NOT_SUPPORTED) {
+		return nil
+	}
+	return err
+}
+
 // NewStoreAt opens or initializes the vault at an explicit directory (useful for tests).
 func NewStoreAt(dir string, portable bool) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, fmt.Errorf("failed creating vault dir: %w", err)
 	}
+	_ = setOwnerOnlyDACL(dir, true)
 	return &Store{
 		dataDir:    dir,
 		statePath:  filepath.Join(dir, "state.json"),
@@ -139,9 +179,13 @@ func UnprotectDPAPI(encoded string) (string, error) {
 	if outBlob.Size == 0 || outBlob.Data == nil {
 		return "", nil
 	}
+	unmanaged := unsafe.Slice(outBlob.Data, outBlob.Size)
 	plain := make([]byte, outBlob.Size)
-	copy(plain, unsafe.Slice(outBlob.Data, outBlob.Size))
-	return string(plain), nil
+	copy(plain, unmanaged)
+	clear(unmanaged)
+	out := string(plain)
+	clear(plain)
+	return out, nil
 }
 
 func GenerateRandomCredential(length int) string {
@@ -304,13 +348,37 @@ func (s *Store) saveLocked(st config.PersistedState) error {
 	if err != nil {
 		return err
 	}
-	tmpPath := fmt.Sprintf("%s.tmp.%d", s.statePath, os.Getpid())
-	if err := os.WriteFile(tmpPath, payload, 0600); err != nil {
+	tmpPath := fmt.Sprintf("%s.tmp.%d.%d", s.statePath, os.Getpid(), time.Now().UnixNano())
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
 		return err
+	}
+	_, wErr := f.Write(payload)
+	clear(payload)
+	if wErr != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return wErr
+	}
+	if sErr := f.Sync(); sErr != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return sErr
+	}
+	if cErr := f.Close(); cErr != nil {
+		_ = os.Remove(tmpPath)
+		return cErr
+	}
+	if dErr := setOwnerOnlyDACL(tmpPath, false); dErr != nil {
+		_ = os.Remove(tmpPath)
+		return dErr
 	}
 	if err := os.Rename(tmpPath, s.statePath); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
+	}
+	if dErr := setOwnerOnlyDACL(s.statePath, false); dErr != nil {
+		return dErr
 	}
 	return nil
 }

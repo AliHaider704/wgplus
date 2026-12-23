@@ -296,3 +296,41 @@ func TestVerifiedProcCacheMemoizesRunningPidAndInvalidatesOnChange(t *testing.T)
 	}
 }
 
+func TestCheckUdpPeerWithLocalClientAndVerifyAuthenticodeLocked(t *testing.T) {
+	pg := NewProcessGuard()
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("ListenPacket udp4 failed: %v", err)
+	}
+	defer pc.Close()
+	ua := pc.LocalAddr().(*net.UDPAddr)
+	if !pg.CheckUdpPeer(ua, "local-client") {
+		t.Fatalf("expected self PID UDP peer with expectedLabel=local-client to be allowed")
+	}
+	if pg.CheckUdpPeer(&net.UDPAddr{IP: net.ParseIP("1.1.1.1"), Port: 53}, "local-client") {
+		t.Fatal("expected non-loopback UDP peer to be rejected")
+	}
+
+	tmpDir := t.TempDir()
+	unsigned := filepath.Join(tmpDir, "unsigned.exe")
+	if err := os.WriteFile(unsigned, []byte("MZnot-signed"), 0o755); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if sha, ok := verifyAuthenticodeLocked(unsigned, strings.ToLower(unsigned)); ok || sha == "" {
+		t.Fatalf("expected unsigned file rejected with computed sha256, got ok=%v sha=%q", ok, sha)
+	}
+	if _, ok := verifyAuthenticodeLocked(tmpDir, strings.ToLower(tmpDir)); ok {
+		t.Fatal("expected directory path rejected by verifyAuthenticodeLocked")
+	}
+	if _, ok := verifyAuthenticodeLocked("", ""); ok {
+		t.Fatal("expected empty path rejected by verifyAuthenticodeLocked")
+	}
+	// Verify junction/reparse point rejection if we can detect a symlink or directory reparse.
+	linkPath := filepath.Join(tmpDir, "link.exe")
+	if err := os.Symlink(unsigned, linkPath); err == nil {
+		if _, ok := verifyAuthenticodeLocked(linkPath, strings.ToLower(linkPath)); ok {
+			t.Fatal("expected symlink/reparse point rejected by verifyAuthenticodeLocked")
+		}
+	}
+}
+

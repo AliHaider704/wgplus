@@ -106,6 +106,14 @@ var (
 	testCancelTunnelHook  func(upToEpoch int64)
 	testGenerateWarpHook  func(ctx context.Context) (config.ServerProfile, error)
 	testWintunStartHook   func(epoch int64, dir string) error
+	hasOutboundIPv4Fn     = syswin.HasOutboundIPv4
+	forceRebindFn         = wgbridge.ForceRebindAndHandshake
+	steppedRecoveryDelays = []time.Duration{
+		500 * time.Millisecond,
+		1500 * time.Millisecond,
+		2500 * time.Millisecond,
+		3500 * time.Millisecond,
+	}
 )
 
 // App coordinates the Go WireGuard engine, Windows Process Guard, DPAPI Vault,
@@ -142,8 +150,12 @@ type App struct {
 	pendingConf           string
 	manualStop            atomic.Bool
 	networkOffline        atomic.Bool
+	suspended             atomic.Bool
+	powerMu               sync.Mutex
 	lastVoipTunMutateAt   atomic.Int64
 	recoveryGen           atomic.Uint64
+	runningLockMu         sync.Mutex
+	runningLockHandle     windows.Handle
 	telemetry             telemetryManager
 }
 
@@ -308,10 +320,16 @@ func (a *App) startup(ctx context.Context) {
 	a.mu.Unlock()
 
 	if ks {
-		_, _ = wgbridge.StartKillSwitchGuard()
+		if _, ksErr := wgbridge.StartKillSwitchGuard(); ksErr != nil {
+			wgbridge.RecordDiag("KILL_SWITCH", "START_ERR", ksErr.Error())
+			a.recordAppAnomaly("KILL_SWITCH_START_FAILED", ksErr.Error())
+		}
 	}
 	if httpOn {
-		_, _ = wgbridge.StartHttpProxy(httpPort)
+		if _, hpErr := wgbridge.StartHttpProxy(httpPort); hpErr != nil {
+			wgbridge.RecordDiag("HTTP_PROXY", "START_ERR", hpErr.Error())
+			a.recordAppAnomaly("HTTP_PROXY_START_FAILED", hpErr.Error())
+		}
 	}
 	a.syncMonitoredPorts()
 
@@ -384,6 +402,8 @@ func (a *App) startup(ctx context.Context) {
 		OnAttachClient:  func(cid string) { _, _ = a.ApplyProxyToClient(cid) },
 		OnCopyLink:      func() { _, _ = a.CopyProxyLink() },
 		OnQuit:          a.QuitApp,
+		OnSuspend:       a.handleSuspend,
+		OnDisplayOff:    a.handleDisplayOff,
 		OnWake:          a.handleWakeRecovery,
 		OnNetworkChange: a.handleNetworkSwitch,
 		GetSnapshot:     a.traySnapshot,
@@ -403,6 +423,9 @@ func (a *App) startup(ctx context.Context) {
 	}, a.onClientsWatcherEvent)
 
 	cleanupOldExecutableSidecars()
+	if lErr := a.acquireRunningLock(); lErr != nil {
+		wgbridge.RecordDiag("HYGIENE", "LOCK_ERR", lErr.Error())
+	}
 	a.recordRunningInstance()
 	a.syncAutostartRegistry()
 	a.checkPreviousCrashOnStartup()
@@ -467,8 +490,10 @@ func (a *App) autoConnectOnLaunch() {
 		if up {
 			return
 		}
-		if err := a.Connect(id); err == nil {
-			return
+		if hasOutboundIPv4Fn() {
+			if err := a.Connect(id); err == nil {
+				return
+			}
 		}
 		select {
 		case <-a.bgCtx.Done():
@@ -503,6 +528,7 @@ func (a *App) shutdown(_ context.Context) {
 	wgbridge.StopKillSwitchGuard()
 	wgbridge.SetClientGuard(nil)
 	wgbridge.SetUdpPeerGuard(nil)
+	a.releaseRunningLock()
 }
 
 func (a *App) applyCoreSettings() {
@@ -740,16 +766,20 @@ func (a *App) onClientsWatcherEvent(ev clients.WatcherEvent) {
 }
 
 func (a *App) runSteppedRecovery(reason string, triggerFailoverOnExhaust bool) {
+	if a.suspended.Load() {
+		wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason+" (suspended)")
+		return
+	}
+	if !hasOutboundIPv4Fn() {
+		a.networkOffline.Store(true)
+		wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason)
+		return
+	}
 	gen := a.recoveryGen.Add(1)
 	wgbridge.ClearDnsCache()
 	wgbridge.RecordDiag("RECOVERY", "START", reason)
 
-	delays := []time.Duration{
-		500 * time.Millisecond,
-		1500 * time.Millisecond,
-		2500 * time.Millisecond,
-		3500 * time.Millisecond,
-	}
+	delays := steppedRecoveryDelays
 	recovered := false
 	for idx, wait := range delays {
 		if a.bgCtx != nil && a.bgCtx.Err() != nil {
@@ -758,27 +788,47 @@ func (a *App) runSteppedRecovery(reason string, triggerFailoverOnExhaust bool) {
 		if a.recoveryGen.Load() != gen {
 			return
 		}
+		if a.suspended.Load() {
+			wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason+" (suspended)")
+			return
+		}
+		if !hasOutboundIPv4Fn() {
+			a.networkOffline.Store(true)
+			wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason)
+			return
+		}
 		a.mu.Lock()
 		isUp := a.connected
 		a.mu.Unlock()
 		if !isUp {
 			return
 		}
-		if idx > 0 {
-			timer := time.NewTimer(wait)
-			select {
-			case <-a.bgCtx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
+		if wait > 0 {
+			if a.bgCtx != nil {
+				timer := time.NewTimer(wait)
+				select {
+				case <-a.bgCtx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			} else {
+				time.Sleep(wait)
 			}
 			if a.recoveryGen.Load() != gen {
 				return
 			}
-		} else {
-			time.Sleep(wait)
 		}
-		if wgbridge.ForceRebindAndHandshake() {
+		if a.suspended.Load() {
+			wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason+" (suspended)")
+			return
+		}
+		if !hasOutboundIPv4Fn() {
+			a.networkOffline.Store(true)
+			wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason)
+			return
+		}
+		if forceRebindFn() {
 			recovered = true
 			wgbridge.RecordDiag("RECOVERY", "OK", fmt.Sprintf("%s attempt=%d", reason, idx+1))
 			a.flushPendingTelemetryAsync()
@@ -787,6 +837,15 @@ func (a *App) runSteppedRecovery(reason string, triggerFailoverOnExhaust bool) {
 	}
 
 	if !recovered && a.recoveryGen.Load() == gen {
+		if a.suspended.Load() {
+			wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason+" (suspended)")
+			return
+		}
+		if !hasOutboundIPv4Fn() {
+			a.networkOffline.Store(true)
+			wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason)
+			return
+		}
 		a.reportAnomalyAsync("STEPPED_RECOVERY_EXHAUSTED", reason)
 		if triggerFailoverOnExhaust && a.failover != nil && a.bgCtx != nil {
 			wgbridge.RecordDiag("RECOVERY", "FAILOVER", reason)
@@ -798,7 +857,29 @@ func (a *App) runSteppedRecovery(reason string, triggerFailoverOnExhaust bool) {
 	a.emitStateChanged()
 }
 
+func (a *App) handleSuspend() {
+	a.powerMu.Lock()
+	defer a.powerMu.Unlock()
+	syswin.ResetPowerWakeDebounce()
+	a.suspended.Store(true)
+	a.recoveryGen.Add(1)
+	wgbridge.SetBackgroundPowerMode(true)
+	wgbridge.RecordDiag("POWER", "SUSPEND", "")
+}
+
+func (a *App) handleDisplayOff() {
+	a.powerMu.Lock()
+	defer a.powerMu.Unlock()
+	syswin.ResetPowerWakeDebounce()
+	wgbridge.SetBackgroundPowerMode(true)
+	wgbridge.RecordDiag("POWER", "DISPLAY_OFF", "")
+}
+
 func (a *App) handleWakeRecovery() {
+	a.powerMu.Lock()
+	a.suspended.Store(false)
+	wgbridge.SetBackgroundPowerMode(false)
+	a.powerMu.Unlock()
 	wgbridge.ClearDnsCache()
 	a.mu.Lock()
 	isUp := a.connected
@@ -806,12 +887,12 @@ func (a *App) handleWakeRecovery() {
 	busy := a.connecting
 	a.mu.Unlock()
 	if !isUp {
-		if on && !busy && !a.manualStop.Load() && syswin.HasOutboundIPv4() {
+		if on && !busy && !a.manualStop.Load() && hasOutboundIPv4Fn() {
 			go a.autoConnectOnLaunch()
 		}
 		return
 	}
-	if !syswin.HasOutboundIPv4() {
+	if !hasOutboundIPv4Fn() {
 		a.networkOffline.Store(true)
 		return
 	}
@@ -839,10 +920,13 @@ func (a *App) handleWakeRecovery() {
 }
 
 func (a *App) handleNetworkSwitch() {
+	if a.suspended.Load() {
+		return
+	}
 	if lastMut := a.lastVoipTunMutateAt.Load(); lastMut > 0 && time.Since(time.Unix(0, lastMut)) < 3*time.Second {
 		return
 	}
-	if !syswin.HasOutboundIPv4() {
+	if !hasOutboundIPv4Fn() {
 		a.networkOffline.Store(true)
 		return
 	}
@@ -1333,9 +1417,11 @@ func (a *App) failLifecycleOp(ep int64, err error, reportAnomaly bool) {
 		return
 	}
 	a.mu.Lock()
-	if a.opEpoch.Load() <= ep && !a.isEpochCancelled(ep, nil) {
+	isCurrent := a.opEpoch.Load() <= ep && !a.isEpochCancelled(ep, nil)
+	wasConnected := wgbridge.IsRunning()
+	if isCurrent {
 		a.connecting = false
-		a.connected = wgbridge.IsRunning()
+		a.connected = wasConnected
 		a.lastError = err.Error()
 		a.lastErrorEpoch = ep
 		if !a.connected {
@@ -1345,8 +1431,8 @@ func (a *App) failLifecycleOp(ep int64, err error, reportAnomaly bool) {
 		}
 	}
 	a.mu.Unlock()
-	if reportAnomaly && syswin.HasOutboundIPv4() {
-		a.reportAnomalyAsync("TUNNEL_START_FAILED", err.Error())
+	if isCurrent && reportAnomaly && hasOutboundIPv4Fn() {
+		a.reportAnomalyForEpochAsync("TUNNEL_START_FAILED", err.Error(), ep, wasConnected)
 	}
 	a.refreshTray()
 	a.emitStateChanged()
@@ -1459,7 +1545,9 @@ func (a *App) connectWithEpoch(myEpoch int64, opCtx context.Context, profileID s
 	if err != nil {
 		a.failLifecycleOp(myEpoch, err, true)
 		if ks && !wgbridge.IsRunning() {
-			_, _ = wgbridge.StartKillSwitchGuard()
+			if _, ksErr := wgbridge.StartKillSwitchGuard(); ksErr != nil {
+				wgbridge.RecordDiag("KILL_SWITCH", "START_ERR", ksErr.Error())
+			}
 		}
 		return err
 	}
@@ -1468,6 +1556,8 @@ func (a *App) connectWithEpoch(myEpoch int64, opCtx context.Context, profileID s
 	a.connecting = false
 	a.connected = true
 	a.phase = "connected"
+	a.lastError = ""
+	a.lastErrorEpoch = 0
 	a.activeID = prof.ID
 	a.startedAt = time.Now()
 	a.state.Settings.ActiveProfileID = prof.ID
@@ -1475,7 +1565,9 @@ func (a *App) connectWithEpoch(myEpoch int64, opCtx context.Context, profileID s
 		a.state.Settings.SocksPort = port
 	}
 	if a.store != nil {
-		_ = a.store.Save(a.state)
+		if sErr := a.store.Save(a.state); sErr != nil {
+			wgbridge.RecordDiag("VAULT", "SAVE_ERR", "connectWithEpoch: "+sErr.Error())
+		}
 	}
 	var dataDir string
 	if a.store != nil {
@@ -1560,7 +1652,9 @@ func (a *App) refreshActiveProfileLiveTelemetry(profileID string) {
 			}
 		}
 		if updated && a.store != nil {
-			_ = a.store.Save(a.state)
+			if sErr := a.store.Save(a.state); sErr != nil {
+				wgbridge.RecordDiag("VAULT", "SAVE_ERR", "liveTelemetry: "+sErr.Error())
+			}
 		}
 	}
 	a.mu.Unlock()
@@ -1615,7 +1709,9 @@ func (a *App) CancelOrDisconnect() error {
 	a.mu.Unlock()
 
 	if shouldArmKillSwitch {
-		_, _ = wgbridge.StartKillSwitchGuard()
+		if _, ksErr := wgbridge.StartKillSwitchGuard(); ksErr != nil {
+			wgbridge.RecordDiag("KILL_SWITCH", "START_ERR", ksErr.Error())
+		}
 	}
 	a.syncMonitoredPorts()
 	a.refreshTray()
@@ -1999,7 +2095,10 @@ func (a *App) UpdateSettings(s config.AppSettings) (config.AppSettings, error) {
 			wgbridge.StopKillSwitchGuard()
 		}
 		if s.KillSwitch {
-			_, _ = wgbridge.StartKillSwitchGuard()
+			if _, ksErr := wgbridge.StartKillSwitchGuard(); ksErr != nil {
+				wgbridge.RecordDiag("KILL_SWITCH", "START_ERR", ksErr.Error())
+				return s, ksErr
+			}
 		} else {
 			wgbridge.StopKillSwitchGuard()
 		}
@@ -2009,6 +2108,7 @@ func (a *App) UpdateSettings(s config.AppSettings) (config.AppSettings, error) {
 
 	if s.HttpProxyEnabled {
 		if _, err := wgbridge.StartHttpProxy(s.HttpProxyPort); err != nil {
+			wgbridge.RecordDiag("HTTP_PROXY", "START_ERR", err.Error())
 			return s, err
 		}
 	} else {

@@ -72,13 +72,37 @@ type telemetryManager struct {
 	flushing bool
 }
 
-// sanitizeWindowsDiagText scrubs WireGuard/AWG secrets, SOCKS passwords, non-loopback
-// endpoints, and local Windows account usernames from diagnostic text.
+// anomalyTriggerMeta captures the exact lifecycle state at the moment an anomaly is
+// raised (before spawning any asynchronous upload goroutine) so healthy-at-flush reports
+// remain diagnosable.
+type anomalyTriggerMeta struct {
+	Code               string
+	Detail             string
+	TriggeredAtUTC     string
+	Epoch              int64
+	ConnectedAtTrigger bool
+	RunningAtTrigger   bool
+}
+
+func (m anomalyTriggerMeta) stateLabel() string {
+	if m.ConnectedAtTrigger {
+		return "connected"
+	}
+	if m.RunningAtTrigger {
+		return "running"
+	}
+	return "disconnected"
+}
+
+// sanitizeWindowsDiagText delegates first to shared wgbridge.RedactDiagnosticText
+// (bare IPv4/IPv6, Bearer/Basic, api_key, cookie, WireGuard/MASQUE keys), then applies
+// Windows-specific key/path scrubbing (including public_key KV and C:\Users\[USER]).
 func sanitizeWindowsDiagText(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	s := reWinKvSecret.ReplaceAllString(raw, "${1}${2}[REDACTED]")
+	s := wgbridge.RedactDiagnosticText(raw)
+	s = reWinKvSecret.ReplaceAllString(s, "${1}${2}[REDACTED]")
 	s = reWinB64Key.ReplaceAllString(s, "${1}[KEY_REDACTED]${3}")
 	s = reWinHex64Key.ReplaceAllString(s, "[HEX_KEY_REDACTED]")
 	s = reWinEpV4.ReplaceAllStringFunc(s, func(m string) string {
@@ -376,7 +400,11 @@ func (a *App) snapshotAppAnomalies() []string {
 }
 
 func (a *App) buildCloudPayload(triggerCode string) ([]byte, int, bool, string, string, error) {
-	rawReport := a.buildDiagnosticMarkdown(true)
+	return a.buildCloudPayloadWithMeta(triggerCode, nil)
+}
+
+func (a *App) buildCloudPayloadWithMeta(triggerCode string, meta *anomalyTriggerMeta) ([]byte, int, bool, string, string, error) {
+	rawReport := a.buildDiagnosticMarkdownWithMeta(true, meta)
 	osRel, buildNum, devModel := queryWindowsOSInfo()
 
 	a.mu.Lock()
@@ -469,6 +497,22 @@ func (a *App) SendDiagnosticReportNow() (string, error) {
 }
 
 func (a *App) reportAnomalyAsync(triggerCode, detail string) {
+	a.mu.Lock()
+	conn := a.connected
+	ep := a.opEpoch.Load()
+	a.mu.Unlock()
+	a.reportAnomalyForEpochAsync(triggerCode, detail, ep, conn)
+}
+
+func (a *App) reportAnomalyForEpochAsync(triggerCode, detail string, ep int64, connectedAtTrigger bool) {
+	meta := anomalyTriggerMeta{
+		Code:               triggerCode,
+		Detail:             sanitizeWindowsDiagText(strings.TrimSpace(detail)),
+		TriggeredAtUTC:     time.Now().UTC().Format(time.RFC3339),
+		Epoch:              ep,
+		ConnectedAtTrigger: connectedAtTrigger,
+		RunningAtTrigger:   wgbridge.IsRunning(),
+	}
 	a.recordAppAnomaly(triggerCode, detail)
 
 	a.mu.Lock()
@@ -503,17 +547,17 @@ func (a *App) reportAnomalyAsync(triggerCode, detail string) {
 	a.saveTelemetryStateLocked(st)
 	a.telemetry.mu.Unlock()
 
-	go func() {
-		payload, port, authOn, user, pass, err := a.buildCloudPayload(triggerCode)
+	go func(snap anomalyTriggerMeta) {
+		payload, port, authOn, user, pass, err := a.buildCloudPayloadWithMeta(snap.Code, &snap)
 		if err != nil {
 			return
 		}
 		if _, postErr := postFirestoreTelemetry(payload, port, authOn, user, pass); postErr != nil {
-			a.enqueuePendingTelemetry(triggerCode, payload)
+			a.enqueuePendingTelemetry(snap.Code, payload)
 		} else {
-			wgbridge.RecordDiag("TELEMETRY", "AUTO_SENT", triggerCode)
+			wgbridge.RecordDiag("TELEMETRY", "AUTO_SENT", snap.Code)
 		}
-	}()
+	}(meta)
 }
 
 func (a *App) flushPendingTelemetryAsync() {
@@ -722,6 +766,10 @@ func (a *App) GetDiagnosticReport() string {
 }
 
 func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
+	return a.buildDiagnosticMarkdownWithMeta(capForCloud, nil)
+}
+
+func (a *App) buildDiagnosticMarkdownWithMeta(capForCloud bool, meta *anomalyTriggerMeta) string {
 	a.mu.Lock()
 	s := a.state.Settings
 	isConn := a.connected
@@ -787,7 +835,33 @@ func (a *App) buildDiagnosticMarkdown(capForCloud bool) string {
 	goruntime.ReadMemStats(&appMem)
 
 	var b strings.Builder
+	trigName := "MANUAL_USER_REPORT"
+	trigEpoch := a.opEpoch.Load()
+	trigState := "disconnected"
+	if isConn {
+		trigState = "connected"
+	} else if st.Running {
+		trigState = "running"
+	}
+	if meta != nil {
+		if strings.TrimSpace(meta.Code) != "" {
+			trigName = strings.TrimSpace(meta.Code)
+		}
+		trigEpoch = meta.Epoch
+		trigState = meta.stateLabel()
+	}
+	safeOsMeta := strings.ReplaceAll(strings.ReplaceAll(osRel, `"`, ""), "-->", "")
+	fmt.Fprintf(&b, "<!-- wgplus-meta platform=windows os=\"%s\" build=%d arch=%s portable=%v admin=%v appVersion=%s trigger=%s epoch=%d stateAtTrigger=%s -->\n",
+		safeOsMeta, buildNum, goruntime.GOARCH, portable, isProcessElevated(), AppVersion, trigName, trigEpoch, trigState)
 	b.WriteString("### WireGuard Plus Diagnostics (Windows)\n")
+	if meta != nil {
+		detail := sanitizeWindowsDiagText(meta.Detail)
+		if len(detail) > 220 {
+			detail = truncateUTF8Prefix(detail, 220)
+		}
+		fmt.Fprintf(&b, "- **Trigger Context**: code=`%s`, epoch=`%d`, triggeredAt=`%s`, stateAtTrigger=`%s`, detail=`%s`\n",
+			meta.Code, meta.Epoch, meta.TriggeredAtUTC, meta.stateLabel(), detail)
+	}
 	fmt.Fprintf(&b, "- **App Version**: `v%s`\n", AppVersion)
 	fmt.Fprintf(&b, "- **Device / OS**: `%s` - %s (arch=%s, build=%d, portable=%v, admin=%v)\n",
 		devModel, osRel, goruntime.GOARCH, buildNum, portable, isProcessElevated())

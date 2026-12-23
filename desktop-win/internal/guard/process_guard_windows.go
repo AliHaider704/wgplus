@@ -30,11 +30,16 @@ var (
 	modIphlpapi             = windows.NewLazySystemDLL("iphlpapi.dll")
 	procGetExtendedTcpTable = modIphlpapi.NewProc("GetExtendedTcpTable")
 	procGetExtendedUdpTable = modIphlpapi.NewProc("GetExtendedUdpTable")
-	modWintrust             = windows.NewLazySystemDLL("wintrust.dll")
-	procWinVerifyTrust      = modWintrust.NewProc("WinVerifyTrust")
-	modCrypt32              = windows.NewLazySystemDLL("crypt32.dll")
-	procCryptMsgGetParam    = modCrypt32.NewProc("CryptMsgGetParam")
-	procCryptMsgClose       = modCrypt32.NewProc("CryptMsgClose")
+	modWintrust                       = windows.NewLazySystemDLL("wintrust.dll")
+	procWinVerifyTrust                = modWintrust.NewProc("WinVerifyTrust")
+	procWTHelperProvDataFromStateData = modWintrust.NewProc("WTHelperProvDataFromStateData")
+	procWTHelperGetProvSignerFromChain = modWintrust.NewProc("WTHelperGetProvSignerFromChain")
+	procWTHelperGetProvCertFromChain  = modWintrust.NewProc("WTHelperGetProvCertFromChain")
+	modCrypt32                        = windows.NewLazySystemDLL("crypt32.dll")
+	procCryptMsgGetParam              = modCrypt32.NewProc("CryptMsgGetParam")
+	procCryptMsgClose                 = modCrypt32.NewProc("CryptMsgClose")
+	modGuardKernel32                  = windows.NewLazySystemDLL("kernel32.dll")
+	procGuardRtlMoveMemory            = modGuardKernel32.NewProc("RtlMoveMemory")
 )
 
 const cmsgSignerInfoParam = 6
@@ -458,20 +463,157 @@ func (pg *ProcessGuard) ResolveUdpPeerPid(peerPort uint16) (uint32, error) {
 	return 0, fmt.Errorf("no matching IPv4/IPv6 UDP owner for port %d", peerPort)
 }
 
-func verifyAuthenticodeFile(exePath string) bool {
+type cryptProviderCert struct {
+	cbStruct uint32
+	pCert    *windows.CertContext
+}
+
+func extractSignerFromWVTStateData(hWVTStateData windows.Handle) (string, bool) {
+	if hWVTStateData == 0 {
+		return "", false
+	}
+	if err := procWTHelperProvDataFromStateData.Find(); err != nil {
+		return "", false
+	}
+	if err := procWTHelperGetProvSignerFromChain.Find(); err != nil {
+		return "", false
+	}
+	if err := procWTHelperGetProvCertFromChain.Find(); err != nil {
+		return "", false
+	}
+	provData, _, _ := procWTHelperProvDataFromStateData.Call(uintptr(hWVTStateData))
+	if provData == 0 {
+		return "", false
+	}
+	sgnr, _, _ := procWTHelperGetProvSignerFromChain.Call(provData, 0, 0, 0)
+	if sgnr == 0 {
+		return "", false
+	}
+	certPtr, _, _ := procWTHelperGetProvCertFromChain.Call(sgnr, 0)
+	if certPtr == 0 {
+		return "", false
+	}
+	if err := procGuardRtlMoveMemory.Find(); err != nil {
+		return "", false
+	}
+	var provCert cryptProviderCert
+	procGuardRtlMoveMemory.Call(uintptr(unsafe.Pointer(&provCert)), certPtr, unsafe.Sizeof(provCert))
+	if provCert.cbStruct < uint32(unsafe.Sizeof(cryptProviderCert{})) || provCert.pCert == nil {
+		return "", false
+	}
+	var nameBuf [256]uint16
+	n := windows.CertGetNameString(
+		provCert.pCert,
+		windows.CERT_NAME_SIMPLE_DISPLAY_TYPE,
+		0,
+		nil,
+		&nameBuf[0],
+		uint32(len(nameBuf)),
+	)
+	if n <= 1 {
+		return "", false
+	}
+	name := strings.TrimSpace(windows.UTF16ToString(nameBuf[:n-1]))
+	return name, name != ""
+}
+
+func finalHandlePathLower(hFile windows.Handle) (string, bool) {
+	var buf [windows.MAX_PATH * 4]uint16
+	n, err := windows.GetFinalPathNameByHandle(hFile, &buf[0], uint32(len(buf)), 0)
+	if err != nil || n == 0 || int(n) >= len(buf) {
+		return "", false
+	}
+	p := windows.UTF16ToString(buf[:n])
+	if strings.HasPrefix(p, `\\?\UNC\`) {
+		p = `\\` + p[len(`\\?\UNC\`):]
+	} else if strings.HasPrefix(p, `\\?\`) {
+		p = p[len(`\\?\`):]
+	}
+	return strings.ToLower(filepath.Clean(p)), true
+}
+
+// verifyAuthenticodeLocked opens exePath ONCE without write/delete/rename sharing, rejects
+// reparse points/directories/>256 MiB, validates the final kernel handle path matches normPath,
+// hashes SHA-256 directly from the open handle, runs WinVerifyTrust with fi.hFile bound to that
+// handle, and extracts the verified leaf signer directly from td.hWVTStateData BEFORE
+// WTD_STATEACTION_CLOSE (zero path re-open TOCTOU, UU-B4).
+func verifyAuthenticodeLocked(exePath, normPath string) (sha256Hex string, valid bool) {
+	const maxHashBytes = int64(256 * 1024 * 1024)
 	if strings.TrimSpace(exePath) == "" {
-		return false
+		return "", false
 	}
 	if err := procWinVerifyTrust.Find(); err != nil {
-		return false
+		return "", false
 	}
 	pathPtr, err := windows.UTF16PtrFromString(exePath)
 	if err != nil {
-		return false
+		return "", false
 	}
+	hFile, err := windows.CreateFile(
+		pathPtr,
+		windows.GENERIC_READ,
+		windows.FILE_SHARE_READ,
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	if err != nil || hFile == 0 || hFile == windows.InvalidHandle {
+		return "", false
+	}
+	defer func() { _ = windows.CloseHandle(hFile) }()
+
+	var bhfi windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(hFile, &bhfi); err != nil {
+		return "", false
+	}
+	if bhfi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+		bhfi.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		return "", false
+	}
+	cleanNorm := strings.ToLower(filepath.Clean(strings.TrimSpace(normPath)))
+	if cleanNorm == "" || cleanNorm == "." {
+		cleanNorm = strings.ToLower(filepath.Clean(strings.TrimSpace(exePath)))
+	}
+	finalPath, fpOk := finalHandlePathLower(hFile)
+	if !fpOk || finalPath != cleanNorm {
+		return "", false
+	}
+	sz := (int64(bhfi.FileSizeHigh) << 32) | int64(bhfi.FileSizeLow)
+	if sz < 0 || sz > maxHashBytes {
+		return "", false
+	}
+
+	h := sha256.New()
+	var buf [64 * 1024]byte
+	var total int64
+	for {
+		var n uint32
+		rErr := windows.ReadFile(hFile, buf[:], &n, nil)
+		if n > 0 {
+			total += int64(n)
+			if total > maxHashBytes {
+				return "", false
+			}
+			_, _ = h.Write(buf[:n])
+		}
+		if rErr == io.EOF || (rErr == nil && n == 0) {
+			break
+		}
+		if rErr != nil {
+			return "", false
+		}
+	}
+	sha256Hex = hex.EncodeToString(h.Sum(nil))
+
+	if _, err := windows.SetFilePointer(hFile, 0, nil, windows.FILE_BEGIN); err != nil {
+		return sha256Hex, false
+	}
+
 	fi := winTrustFileInfo{
 		cbStruct:      uint32(unsafe.Sizeof(winTrustFileInfo{})),
 		pcwszFilePath: pathPtr,
+		hFile:         hFile,
 	}
 	td := winTrustData{
 		cbStruct:            uint32(unsafe.Sizeof(winTrustData{})),
@@ -487,21 +629,29 @@ func verifyAuthenticodeFile(exePath string) bool {
 		uintptr(unsafe.Pointer(&winTrustActionGenericVerifyV2)),
 		uintptr(unsafe.Pointer(&td)),
 	)
+	var signer string
+	var signerOk bool
+	if r1 == 0 {
+		signer, signerOk = extractSignerFromWVTStateData(td.hWVTStateData)
+	}
 	td.dwStateAction = 2 // WTD_STATEACTION_CLOSE
 	_, _, _ = procWinVerifyTrust.Call(
 		0,
 		uintptr(unsafe.Pointer(&winTrustActionGenericVerifyV2)),
 		uintptr(unsafe.Pointer(&td)),
 	)
-	if r1 != 0 {
-		return false
+	runtime.KeepAlive(fi)
+	runtime.KeepAlive(pathPtr)
+	if r1 != 0 || !signerOk {
+		return sha256Hex, false
 	}
-	signer, ok := extractAuthenticodeSignerName(exePath)
-	if !ok {
-		return false
-	}
+	return sha256Hex, isTrustedTelegramPublisher(signer, finalPath)
+}
+
+func verifyAuthenticodeFile(exePath string) bool {
 	normPath := strings.ToLower(filepath.Clean(strings.TrimSpace(exePath)))
-	return isTrustedTelegramPublisher(signer, normPath)
+	_, ok := verifyAuthenticodeLocked(exePath, normPath)
+	return ok
 }
 
 func extractAuthenticodeSignerName(exePath string) (string, bool) {
@@ -766,8 +916,7 @@ func (pg *ProcessGuard) verifyAuthenticodeCachedForPid(pid uint32, exePath, norm
 			}
 		}
 	}
-	curHash, _ := fastExecutableSHA256(exePath, sz)
-	valid := verifyAuthenticodeFile(exePath)
+	curHash, valid := verifyAuthenticodeLocked(exePath, normPath)
 	pg.mu.Lock()
 	if len(pg.verifiedSigCache) > 256 {
 		pg.verifiedSigCache = make(map[string]sigCacheEntry)
