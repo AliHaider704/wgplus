@@ -304,7 +304,10 @@ public class WgHubLeaseAndElectionTest {
         // Default transport validation guards
         assertEquals("ERR ARGS", WgHubElectionClient.sendDefault(0, "pw", "CAPABILITIES", 200));
         assertEquals("ERR ARGS", WgHubElectionClient.sendDefault(48729, "pw\r\nX", "CAPABILITIES", 200));
+        assertEquals("ERR ARGS", WgHubElectionClient.sendDefault(48729, "pw with space", "CAPABILITIES", 200));
+        assertEquals("ERR ARGS", WgHubElectionClient.sendDefault(48729, "pw\u0007ctrl", "CAPABILITIES", 200));
         assertEquals("ERR ARGS", WgHubElectionClient.sendDefault(48729, "pw", "CAPABILITIES\nINJECT", 200));
+        assertEquals("abcdef", WgHubElectionClient.sanitizeCorrId("ab\u0000\u0007c\u001bd\u007fef"));
         String huge = String.join("", Collections.nCopies(520, "a"));
         assertEquals("ERR LINE_TOO_LONG", WgHubElectionClient.sendDefault(48729, "pw", huge, 200));
     }

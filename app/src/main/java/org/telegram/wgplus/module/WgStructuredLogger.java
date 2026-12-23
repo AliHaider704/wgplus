@@ -41,8 +41,13 @@ public final class WgStructuredLogger {
     static final String KEY_LAST_UNCAUGHT_CRASH = "wg_last_uncaught_crash";
 
     private static final Object FILE_LOCK = new Object();
+    private static final Object CRASH_TELEMETRY_LOCK = new Object();
     private static final AtomicBoolean CRASH_HANDLER_INSTALLED = new AtomicBoolean(false);
     private static final AtomicBoolean INIT_RECOVERY_DISPATCHED = new AtomicBoolean(false);
+
+    interface CrashTelemetrySink {
+        void report(String apkPath, String summary);
+    }
 
     private static final Pattern BEARER_RE = Pattern.compile("(?i)(Bearer\\s+)[A-Za-z0-9._~+/=-]{8,}");
     private static final Pattern JWT_RE = Pattern.compile("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{4,}\\b");
@@ -64,6 +69,7 @@ public final class WgStructuredLogger {
 
     private static volatile Context sAppCtx;
     private static volatile String sModuleApkPath;
+    private static volatile String sPendingCrashTelemetry = "";
     private static volatile String sCachedOsExitSummary = "";
     static volatile File sLogDirOverrideForTest = null;
 
@@ -74,7 +80,7 @@ public final class WgStructuredLogger {
         if (raw == null || raw.isEmpty()) {
             return "";
         }
-        String s = WgDiagnosticsLog.sanitizeCore(raw);
+        String s = WgDiagnosticsLog.redactForDisk(raw);
         s = BEARER_RE.matcher(s).replaceAll("$1[REDACTED]");
         s = JWT_RE.matcher(s).replaceAll("[JWT_REDACTED]");
         s = EMAIL_RE.matcher(s).replaceAll("[EMAIL_REDACTED]");
@@ -167,8 +173,17 @@ public final class WgStructuredLogger {
         }
         final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         sAppCtx = appCtx;
-        if (moduleApkPath != null && !moduleApkPath.isEmpty()) {
-            sModuleApkPath = moduleApkPath;
+        String effApk = moduleApkPath;
+        if (effApk == null || effApk.isEmpty()) {
+            try {
+                if (appCtx.getApplicationInfo() != null && appCtx.getApplicationInfo().sourceDir != null) {
+                    effApk = appCtx.getApplicationInfo().sourceDir;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (effApk != null && !effApk.isEmpty()) {
+            sModuleApkPath = effApk;
         }
         if (CRASH_HANDLER_INSTALLED.compareAndSet(false, true)) {
             final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
@@ -176,8 +191,10 @@ public final class WgStructuredLogger {
                 try {
                     if (mentionsModuleOrBridge(throwable)) {
                         String tName = thread != null ? thread.getName() : "unknown";
-                        String summary = "[" + WgDiagnosticsLog.formatUtcNow() + "] [UNCAUGHT/" + tName + "] "
-                                + redactForDisk(WgDiagnosticsLog.sanitizeReportText(formatThrowableSummary(throwable), 2400));
+                        String summary = redactForDisk(
+                                "[" + WgDiagnosticsLog.formatUtcNow() + "] [UNCAUGHT/" + tName + "] "
+                                        + WgDiagnosticsLog.sanitizeReportText(formatThrowableSummary(throwable), 2400)
+                        );
                         File logDir = resolveLogDir(sAppCtx);
                         if (logDir != null) {
                             writeLastCrashToDir(logDir, summary);
@@ -197,8 +214,58 @@ public final class WgStructuredLogger {
             });
         }
         if (INIT_RECOVERY_DISPATCHED.compareAndSet(false, true)) {
-            LOG_EXEC.execute(() -> initAndRecoverAsync(appCtx, sModuleApkPath));
+            final String initApk = sModuleApkPath;
+            Thread recoverThread = new Thread(() -> initAndRecoverAsync(appCtx, initApk), "wgplus-crash-recover");
+            recoverThread.setDaemon(true);
+            recoverThread.start();
+        } else if (effApk != null && !effApk.isEmpty()) {
+            final String flushApk = effApk;
+            final CrashTelemetrySink realSink = (apk, msg) -> WgTelemetryReporter.reportAnomalyAsync(appCtx, apk, "UNCAUGHT_MODULE_CRASH", msg);
+            Thread flushThread = new Thread(() -> flushPendingCrashTelemetry(flushApk, realSink), "wgplus-crash-flush");
+            flushThread.setDaemon(true);
+            flushThread.start();
         }
+    }
+
+    static void resetPendingCrashTelemetryForTest() {
+        synchronized (CRASH_TELEMETRY_LOCK) {
+            sPendingCrashTelemetry = "";
+        }
+    }
+
+    static void handleRecoveredCrash(String recovered, String moduleApkPath, CrashTelemetrySink sink) {
+        if (recovered == null || recovered.isEmpty()) {
+            return;
+        }
+        String clean = redactForDisk(recovered);
+        synchronized (CRASH_TELEMETRY_LOCK) {
+            if (moduleApkPath != null && !moduleApkPath.isEmpty()) {
+                sPendingCrashTelemetry = "";
+                if (sink != null) {
+                    sink.report(moduleApkPath, clean);
+                }
+            } else {
+                sPendingCrashTelemetry = clean;
+            }
+        }
+    }
+
+    static boolean flushPendingCrashTelemetry(String moduleApkPath, CrashTelemetrySink sink) {
+        if (moduleApkPath == null || moduleApkPath.isEmpty()) {
+            return false;
+        }
+        String toSend;
+        synchronized (CRASH_TELEMETRY_LOCK) {
+            if (sPendingCrashTelemetry == null || sPendingCrashTelemetry.isEmpty()) {
+                return false;
+            }
+            toSend = sPendingCrashTelemetry;
+            sPendingCrashTelemetry = "";
+        }
+        if (sink != null) {
+            sink.report(moduleApkPath, toSend);
+        }
+        return true;
     }
 
     static void writeLastCrashToDir(File logDir, String summary) {
@@ -270,9 +337,12 @@ public final class WgStructuredLogger {
             }
             if (!recovered.isEmpty()) {
                 WgDiagnosticsLog.appendRecoveredCrash(recovered);
-                if (moduleApkPath != null && !moduleApkPath.isEmpty()) {
-                    WgTelemetryReporter.reportAnomalyAsync(appCtx, moduleApkPath, "UNCAUGHT_MODULE_CRASH", recovered);
-                }
+                String effectiveApk = (moduleApkPath != null && !moduleApkPath.isEmpty()) ? moduleApkPath : sModuleApkPath;
+                handleRecoveredCrash(
+                        recovered,
+                        effectiveApk,
+                        (apk, msg) -> WgTelemetryReporter.reportAnomalyAsync(appCtx, apk, "UNCAUGHT_MODULE_CRASH", msg)
+                );
             }
             captureOsExitAndStartSummary(appCtx);
         } catch (Throwable ignored) {
@@ -362,14 +432,18 @@ public final class WgStructuredLogger {
         if (ctx == null && override == null) {
             return;
         }
+        final String cleanTs = redactForDisk(tsUtc != null ? tsUtc : "");
+        final String cleanLvl = redactForDisk(level != null ? level : "INFO");
+        final String cleanCat = redactForDisk(category != null ? category : "APP");
+        final String cleanCode = redactForDisk(code != null ? code : "INFO");
         final String cleanMsg = redactForDisk(message);
         final String jsonLine;
         try {
             JSONObject obj = new JSONObject();
-            obj.put("ts", tsUtc != null ? tsUtc : "");
-            obj.put("lvl", level != null ? level : "INFO");
-            obj.put("cat", category != null ? category : "APP");
-            obj.put("code", code != null ? code : "INFO");
+            obj.put("ts", cleanTs);
+            obj.put("lvl", cleanLvl);
+            obj.put("cat", cleanCat);
+            obj.put("code", cleanCode);
             obj.put("msg", cleanMsg);
             jsonLine = obj.toString();
         } catch (Throwable ignored) {
@@ -383,11 +457,38 @@ public final class WgStructuredLogger {
         });
     }
 
+    static String capJsonLineToMaxBytes(String jsonLine, int maxBytes) {
+        if (jsonLine == null || maxBytes <= 1) {
+            return "";
+        }
+        int contentLimit = maxBytes - 1;
+        byte[] raw = jsonLine.getBytes(StandardCharsets.UTF_8);
+        if (raw.length <= contentLimit) {
+            return jsonLine;
+        }
+        String suffix = "...\"}";
+        int targetBytes = Math.max(0, contentLimit - suffix.getBytes(StandardCharsets.UTF_8).length);
+        int end = 0;
+        int bytes = 0;
+        while (end < jsonLine.length()) {
+            int cp = jsonLine.codePointAt(end);
+            int cc = Character.charCount(cp);
+            int cpb = jsonLine.substring(end, end + cc).getBytes(StandardCharsets.UTF_8).length;
+            if (bytes + cpb > targetBytes) {
+                break;
+            }
+            bytes += cpb;
+            end += cc;
+        }
+        return jsonLine.substring(0, end) + suffix;
+    }
+
     static void appendLineToDirLocked(File logDir, String jsonLine) {
         if (logDir == null || jsonLine == null || jsonLine.isEmpty()) {
             return;
         }
-        byte[] lineBytes = (jsonLine + "\n").getBytes(StandardCharsets.UTF_8);
+        String capped = capJsonLineToMaxBytes(jsonLine, MAX_LOG_FILE_BYTES);
+        byte[] lineBytes = (capped + "\n").getBytes(StandardCharsets.UTF_8);
         synchronized (FILE_LOCK) {
             try {
                 ensureDir0700(logDir);

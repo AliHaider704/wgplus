@@ -104,15 +104,32 @@ final class WgHubElectionClient {
         }
     }
 
+    private static boolean hasWhitespaceOrControl(String s) {
+        if (s == null) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c <= 0x1F || c == 0x7F || Character.isWhitespace(c)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static String sendDefault(int port, String pass, String command, int timeoutMs) {
+        if (isOnMainLooper()) {
+            return "";
+        }
         if (port < 1 || port > 65535 || command == null) {
             return "ERR ARGS";
         }
         String cmd = command.trim();
-        if (cmd.isEmpty() || hasCrlf(cmd) || hasCrlf(pass)) {
+        String passTrim = pass != null ? pass.trim() : "";
+        if (cmd.isEmpty() || hasCrlf(cmd) || hasCrlf(pass) || hasWhitespaceOrControl(passTrim)) {
             return "ERR ARGS";
         }
-        String passTok = (pass == null || pass.trim().isEmpty()) ? "-" : pass.trim();
+        String passTok = passTrim.isEmpty() ? "-" : passTrim;
         String wireLine = "WGP1 " + passTok + " " + cmd + "\n";
         byte[] wireBytes = wireLine.getBytes(StandardCharsets.UTF_8);
         if (wireBytes.length > MAX_WGP1_WIRE_BYTES) {
@@ -126,9 +143,6 @@ final class WgHubElectionClient {
             } catch (Throwable ignored) {
                 return "";
             }
-        }
-        if (isOnMainLooper()) {
-            return "";
         }
         try (Socket sock = new Socket()) {
             sock.connect(new InetSocketAddress("127.0.0.1", port), clampedTimeout);
@@ -308,7 +322,7 @@ final class WgHubElectionClient {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < corrId.length() && sb.length() < 64; i++) {
             char c = corrId.charAt(i);
-            if (!Character.isWhitespace(c) && c != '\r' && c != '\n') {
+            if (!Character.isWhitespace(c) && c > 0x1F && c != 0x7F) {
                 sb.append(c);
             }
         }

@@ -721,6 +721,10 @@ final class WgSharedHubAndVoip {
         return "";
     }
 
+    static String readSharedTunnelSocksPass(Context ctx, SharedPreferences sp) {
+        return WgSyncAndCreds.readEncryptedPrefSecret(ctx, sp, "socksPass");
+    }
+
     static String startRemoteVoipRelayOverWgp1Addr(Context ctx, String targetHost, int targetPort) {
         String host = targetHost != null ? targetHost.trim() : "";
         if (host.isEmpty() || targetPort < 1 || targetPort > 65535) {
@@ -736,7 +740,7 @@ final class WgSharedHubAndVoip {
             try {
                 SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
                 regPort = sp.getInt("port", -1);
-                regPass = sp.getString("socksPass", "");
+                regPass = readSharedTunnelSocksPass(ctx, sp);
             } catch (Throwable ignored) {
             }
         }
@@ -1398,7 +1402,7 @@ final class WgSharedHubAndVoip {
             }
             WireGuardManager.SocksCredsSnapshot creds = WireGuardManager.sSocksCreds;
             String socksUser = !creds.user.isEmpty() ? creds.user : sp.getString("socksUser", "");
-            String socksPass = !creds.pass.isEmpty() ? creds.pass : sp.getString("socksPass", "");
+            String socksPass = !creds.pass.isEmpty() ? creds.pass : readSharedTunnelSocksPass(ctx, sp);
 
             Bundle out = new Bundle();
             out.putInt("port", port);
@@ -1656,7 +1660,7 @@ final class WgSharedHubAndVoip {
                 b.putInt("port", sp.getInt("port", -1));
                 b.putString("owner", sp.getString("owner", ""));
                 b.putString("socksUser", sp.getString("socksUser", ""));
-                b.putString("socksPass", sp.getString("socksPass", ""));
+                b.putString("socksPass", readSharedTunnelSocksPass(context, sp));
                 b.putLong("lastHsSec", sp.getLong("lastHsSec", 0L));
                 b.putBoolean("hsHealthy", sp.getBoolean("hsHealthy", false));
                 b.putLong("updatedAt", sp.getLong("updatedAt", 0L));

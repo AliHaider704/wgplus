@@ -292,6 +292,17 @@ public final class WgKeystoreCrypto {
         return null;
     }
 
+    interface KeyCreator {
+        SecretKey create() throws Exception;
+    }
+
+    static SecretKey resolveAliasOrCreate(boolean containsAlias, SecretKey existingKey, KeyCreator creator) throws Exception {
+        if (containsAlias) {
+            return existingKey;
+        }
+        return creator != null ? creator.create() : null;
+    }
+
     private static synchronized SecretKey getOrCreateAndroidKeystoreKey() throws Exception {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return null;
@@ -301,27 +312,31 @@ public final class WgKeystoreCrypto {
         }
         KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
         ks.load(null);
-        if (ks.containsAlias(KEY_ALIAS)) {
+        boolean hasAlias = ks.containsAlias(KEY_ALIAS);
+        SecretKey existingKey = null;
+        if (hasAlias) {
             KeyStore.Entry existing = ks.getEntry(KEY_ALIAS, null);
             if (existing instanceof KeyStore.SecretKeyEntry) {
-                SecretKey key = ((KeyStore.SecretKeyEntry) existing).getSecretKey();
-                sCachedKeystoreKey = key;
-                return key;
+                existingKey = ((KeyStore.SecretKeyEntry) existing).getSecretKey();
             }
         }
-        KeyGenerator keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE);
-        KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
-        )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build();
-        keyGen.init(spec);
-        SecretKey generated = keyGen.generateKey();
-        sCachedKeystoreKey = generated;
-        return generated;
+        SecretKey resolved = resolveAliasOrCreate(hasAlias, existingKey, () -> {
+            KeyGenerator keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE);
+            KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
+            )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build();
+            keyGen.init(spec);
+            return keyGen.generateKey();
+        });
+        if (resolved != null) {
+            sCachedKeystoreKey = resolved;
+        }
+        return resolved;
     }
 
     private static void applyOwnerOnlyJavaPerms(File file) {
@@ -355,26 +370,31 @@ public final class WgKeystoreCrypto {
         try {
             boolean usedOsOpen = false;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                FileDescriptor fd = null;
+                boolean wrapped = false;
                 try {
-                    FileDescriptor fd = Os.open(
+                    fd = Os.open(
                             tmp.getAbsolutePath(),
                             OsConstants.O_CREAT | OsConstants.O_EXCL | OsConstants.O_WRONLY,
                             0600
                     );
                     usedOsOpen = true;
-                    try (FileOutputStream fos = new FileOutputStream(fd)) {
-                        fos.write(data);
-                        fos.getFD().sync();
-                    } finally {
-                        try {
-                            Os.close(fd);
-                        } catch (Throwable ignored) {
-                        }
+                    FileOutputStream fos = new FileOutputStream(fd);
+                    wrapped = true;
+                    try (FileOutputStream managedFos = fos) {
+                        managedFos.write(data);
+                        managedFos.getFD().sync();
                     }
                     sChmodHook.chmod0600(tmp);
                     Os.rename(tmp.getAbsolutePath(), target.getAbsolutePath());
                     moved = true;
                 } catch (UnsatisfiedLinkError | NoClassDefFoundError | RuntimeException ignored) {
+                    if (fd != null && !wrapped) {
+                        try {
+                            Os.close(fd);
+                        } catch (Throwable ignored2) {
+                        }
+                    }
                     if (usedOsOpen) {
                         throw ignored;
                     }

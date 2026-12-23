@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -41,19 +42,60 @@ public class WgStructuredLoggerTest {
         String hex64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         String jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
         String raw = "privateKey=SuperPrivKeyVal123 socksPass=LoopbackPass99 "
+                + "api_key=ApiVal11 access_token=AccVal22 refresh_token=RefVal33 "
+                + "daemon_token=DmnVal44 client_secret=CliVal55 "
                 + "Authorization: Bearer tok_super_secret_abc "
+                + "Authorization: Basic dXNlcjpwYXNzMTIz "
+                + "url=https://alice:hunter2@proxy.example.com/path "
                 + "jwt=" + jwt + " email=user.test@example.com "
-                + "key=" + hex64 + " peer=198.51.100.77:51820 local=127.0.0.1:48729";
+                + "key=" + hex64 + " peer=198.51.100.77:51820 bare4=203.0.113.9 "
+                + "bare6=2001:db8::42 local=127.0.0.1:48729 zero=0.0.0.0 lb6=::1 ver=2.1.3";
         String clean = WgStructuredLogger.redactForDisk(raw);
 
         assertFalse("privateKey must be redacted", clean.contains("SuperPrivKeyVal123"));
         assertFalse("socksPass must be redacted", clean.contains("LoopbackPass99"));
+        assertFalse("api_key must be redacted", clean.contains("ApiVal11"));
+        assertFalse("access_token must be redacted", clean.contains("AccVal22"));
+        assertFalse("refresh_token must be redacted", clean.contains("RefVal33"));
+        assertFalse("daemon_token must be redacted", clean.contains("DmnVal44"));
+        assertFalse("client_secret must be redacted", clean.contains("CliVal55"));
         assertFalse("Bearer token must be redacted", clean.contains("tok_super_secret_abc"));
+        assertFalse("Basic auth must be redacted", clean.contains("dXNlcjpwYXNzMTIz"));
+        assertFalse("URL userinfo must be redacted", clean.contains("alice:hunter2"));
         assertFalse("JWT must be redacted", clean.contains("dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"));
         assertFalse("email must be redacted", clean.contains("user.test@example.com"));
         assertFalse("64-hex key must be redacted", clean.contains(hex64));
         assertFalse("non-loopback IP:port must be redacted", clean.contains("198.51.100.77:51820"));
+        assertFalse("bare IPv4 must be redacted", clean.contains("203.0.113.9"));
+        assertFalse("bare IPv6 must be redacted", clean.contains("2001:db8::42"));
         assertTrue("loopback 127.0.0.1:48729 should remain visible", clean.contains("127.0.0.1:48729"));
+        assertTrue("0.0.0.0 should remain visible", clean.contains("0.0.0.0"));
+        assertTrue("::1 should remain visible", clean.contains("::1"));
+        assertTrue("version 2.1.3 must not be redacted", clean.contains("2.1.3"));
+    }
+
+    @Test
+    public void testSingleLineMaxBytesCapAndDeferredCrashTelemetry() throws Exception {
+        tempDir = Files.createTempDirectory("wg_struct_cap_").toFile();
+        String hugeLine = "{\"msg\":\"" + String.join("", Collections.nCopies(600_000, "z")) + "\"}";
+        WgStructuredLogger.appendLineToDirLocked(tempDir, hugeLine);
+        File active = new File(tempDir, WgStructuredLogger.ACTIVE_LOG_FILE);
+        assertTrue("Single oversized line must be capped <= 512KB", active.length() <= WgStructuredLogger.MAX_LOG_FILE_BYTES);
+
+        // Pre-init crash recovery with moduleApkPath == null retains telemetry until real apk path arrives
+        WgStructuredLogger.resetPendingCrashTelemetryForTest();
+        List<String> sent = new ArrayList<>();
+        WgStructuredLogger.CrashTelemetrySink sink = (apk, msg) -> sent.add(apk + "|" + msg);
+
+        WgStructuredLogger.handleRecoveredCrash("[UNCAUGHT/thread-api_key=leak99] boom 203.0.113.5", null, sink);
+        assertTrue("Should defer telemetry while moduleApkPath is null", sent.isEmpty());
+        assertFalse("Should not flush on empty apkPath", WgStructuredLogger.flushPendingCrashTelemetry("", sink));
+        assertTrue("Should flush once real apkPath arrives", WgStructuredLogger.flushPendingCrashTelemetry("/data/app/base.apk", sink));
+        assertEquals(1, sent.size());
+        assertTrue(sent.get(0).startsWith("/data/app/base.apk|"));
+        assertFalse("Thread name secret must be redacted", sent.get(0).contains("leak99"));
+        assertFalse("Bare IP must be redacted", sent.get(0).contains("203.0.113.5"));
+        assertFalse("Must flush exactly once", WgStructuredLogger.flushPendingCrashTelemetry("/data/app/base.apk", sink));
     }
 
     @Test

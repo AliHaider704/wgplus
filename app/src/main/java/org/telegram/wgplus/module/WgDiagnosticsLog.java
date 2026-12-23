@@ -44,7 +44,7 @@ public final class WgDiagnosticsLog {
     private static final List<String> EXCEPTIONS = new ArrayList<>(MAX_EXCEPTIONS);
 
     private static final Pattern KV_SECRET_RE = Pattern.compile(
-            "(?i)(?<![A-Za-z0-9_])(\"?(?:private_?key|preshared_?key|(?:(?:socks|proxy|shared)_?)?(?:pass|password|passphrase|secret|token)|(?:proxy|shared)_?auth|auth)\"?\\s*[:=]\\s*\"?)([^\\s,;\"}\\]]+)"
+            "(?i)(?<![A-Za-z0-9_])(\"?(?:private_?key|preshared_?key|(?:api|access|refresh|daemon|auth|bearer|client)_?(?:key|token|secret)|(?:(?:socks|proxy|shared)_?)?(?:pass|password|passphrase|secret|token)|(?:proxy|shared)_?auth|auth)\"?\\s*[:=]\\s*\"?)([^\\s,;\"}\\]]+)"
     );
     private static final Pattern B64_KEY_RE = Pattern.compile("(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{42,44}=(?![A-Za-z0-9+/=])");
     private static final Pattern HEX_KEY_RE = Pattern.compile("\\b[0-9a-fA-F]{64}\\b");
@@ -56,6 +56,18 @@ public final class WgDiagnosticsLog {
     );
     private static final Pattern IPV6_PORT_RE = Pattern.compile(
             "\\[(?!::1\\])[0-9a-fA-F:]+\\]:\\d{1,5}"
+    );
+    private static final Pattern AUTH_BASIC_RE = Pattern.compile(
+            "(?i)(Basic\\s+)[A-Za-z0-9+/=]{4,}"
+    );
+    private static final Pattern URL_USERINFO_RE = Pattern.compile(
+            "(?i)([a-z][a-z0-9+.-]*://)([^/@\\s:]+:[^/@\\s]+)@"
+    );
+    private static final Pattern BARE_IPV4_RE = Pattern.compile(
+            "(?<![0-9.])(?!127\\.0\\.0\\.1(?![0-9.]))(?!0\\.0\\.0\\.0(?![0-9.]))(?:(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(?![0-9.])"
+    );
+    private static final Pattern BARE_IPV6_RE = Pattern.compile(
+            "(?<![0-9a-fA-F:])(?!::1(?![0-9a-fA-F:]))(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,5}|(?:[0-9a-fA-F]{1,4}:){1,7}:|::[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})(?![0-9a-fA-F:])"
     );
 
     private WgDiagnosticsLog() {
@@ -81,11 +93,23 @@ public final class WgDiagnosticsLog {
         }
         String s = raw.trim();
         s = KV_SECRET_RE.matcher(s).replaceAll("$1[REDACTED]");
+        s = AUTH_BASIC_RE.matcher(s).replaceAll("$1[REDACTED]");
+        s = URL_USERINFO_RE.matcher(s).replaceAll("$1[USERINFO_REDACTED]@");
         s = ENDPOINT_RE.matcher(s).replaceAll("$1[ENDPOINT_REDACTED]");
         s = IP_PORT_RE.matcher(s).replaceAll("[IP_PORT_REDACTED]");
         s = IPV6_PORT_RE.matcher(s).replaceAll("[IP_PORT_REDACTED]");
         s = B64_KEY_RE.matcher(s).replaceAll("[KEY_REDACTED]");
         s = HEX_KEY_RE.matcher(s).replaceAll("[HEX_KEY_REDACTED]");
+        return s;
+    }
+
+    static String redactForDisk(String raw) {
+        String s = sanitizeCore(raw);
+        if (s.isEmpty()) {
+            return "";
+        }
+        s = BARE_IPV4_RE.matcher(s).replaceAll("[IP_REDACTED]");
+        s = BARE_IPV6_RE.matcher(s).replaceAll("[IPV6_REDACTED]");
         return s;
     }
 

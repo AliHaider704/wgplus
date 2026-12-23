@@ -1,6 +1,9 @@
 package org.telegram.wgplus.module;
 
+import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.SharedPreferences;
+import android.os.Bundle;
 
 import org.junit.After;
 import org.junit.Test;
@@ -274,6 +277,73 @@ public class WgMirrorAndDaemonWriteFileTest {
         byte[] rest = new byte[4];
         assertEquals(4, in.read(rest));
         assertEquals("RAW!", new String(rest, StandardCharsets.ISO_8859_1));
+
+        // EOF without newline MUST return null (reject truncated headers)
+        ByteArrayInputStream trunc = new ByteArrayInputStream("tok PING".getBytes(StandardCharsets.UTF_8));
+        assertEquals(null, DaemonProcessHelper.readHeaderLine(trunc, 256));
+    }
+
+    @Test
+    public void testDaemonWriteFileHardeningGuardsPresent() throws Exception {
+        Path src = Paths.get("src", "main", "java", "org", "telegram", "wgplus", "module", "DaemonProcessHelper.java");
+        if (!Files.exists(src)) {
+            src = Paths.get("app", "src", "main", "java", "org", "telegram", "wgplus", "module", "DaemonProcessHelper.java");
+        }
+        String code = new String(Files.readAllBytes(src), StandardCharsets.UTF_8);
+        assertTrue("Must use O_NOFOLLOW in Os.open", code.contains("O_NOFOLLOW"));
+        assertTrue("Must use Os.fchmod", code.contains("Os.fchmod"));
+        assertTrue("Must use Os.fchown", code.contains("Os.fchown"));
+        assertTrue("Must check ancestor symlinks", code.contains("hasSymlinkAncestor"));
+        assertTrue("Must ensure created parent dir ownership", code.contains("ensureParentDirOwned"));
+        assertTrue("Must zero payload bytes", code.contains("Arrays.fill(payload, (byte) 0)"));
+        assertTrue("Shell fallback must use set -C", code.contains("set -C"));
+        assertTrue("Shell fallback must remove tmp on failure", code.contains("rm -f "));
+        assertTrue("Shell fallback must chmod 700 newly created parent", code.contains("chmod 700 "));
+    }
+
+    @Test
+    public void testSharedHubInfoBundleDecryptsSocksPassFromPrefs() throws Exception {
+        tempRoot = Files.createTempDirectory("wg_hub_enc_").toFile();
+        WgKeystoreCrypto.resetForTest(tempRoot);
+        final InMemoryPrefs sharedPrefs = new InMemoryPrefs();
+        SharedPreferences.Editor ed = sharedPrefs.edit();
+        ed.putInt("port", 48729);
+        ed.putString("owner", "org.telegram.wgplus.module");
+        ed.putString("socksUser", "wg");
+        WgSyncAndCreds.putEncryptedPrefSecret(null, ed, "socksPass", "HubLoopbackPass42!");
+        ed.commit();
+
+        assertTrue("Stored shared tunnel socksPass must be encrypted",
+                WgKeystoreCrypto.isEncryptedValue(sharedPrefs.getString("socksPass", "")));
+
+        Context moduleCtx = new ContextWrapper(null) {
+            @Override
+            public String getPackageName() {
+                return "org.telegram.wgplus.module";
+            }
+
+            @Override
+            public SharedPreferences getSharedPreferences(String name, int mode) {
+                return sharedPrefs;
+            }
+
+            @Override
+            public File getNoBackupFilesDir() {
+                return tempRoot;
+            }
+        };
+        // Verify WgSharedHubAndVoip's real helper decrypts encrypted wgplus_shared_tunnel socksPass
+        // (JVM android.jar stub Bundle.getString always returns null, so verify both helper & source wiring).
+        assertEquals("HubLoopbackPass42!", WgSharedHubAndVoip.readSharedTunnelSocksPass(moduleCtx, sharedPrefs));
+        Bundle b = WgSharedHubAndVoip.fetchSharedHubInfoBundle(moduleCtx);
+        assertTrue(b != null);
+        Path hubSrc = Paths.get("src", "main", "java", "org", "telegram", "wgplus", "module", "WgSharedHubAndVoip.java");
+        if (!Files.exists(hubSrc)) {
+            hubSrc = Paths.get("app", "src", "main", "java", "org", "telegram", "wgplus", "module", "WgSharedHubAndVoip.java");
+        }
+        String hubCode = new String(Files.readAllBytes(hubSrc), StandardCharsets.UTF_8);
+        assertFalse("Zero raw sp.getString(\"socksPass\") may remain in WgSharedHubAndVoip",
+                hubCode.contains("sp.getString(\"socksPass\""));
     }
 
     @Test

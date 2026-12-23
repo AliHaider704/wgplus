@@ -139,4 +139,26 @@ public class WgKeystoreCryptoHardeningTest {
         byte[] retainedKeyBytes = Files.readAllBytes(keyFile.toPath());
         assertArrayEquals("Existing valid software key must never be overwritten", firstKeyBytes, retainedKeyBytes);
     }
+
+    @Test
+    public void testResolveAliasOrCreateNeverOverwritesExistingAliasOnNullEntry() throws Exception {
+        AtomicInteger createCalls = new AtomicInteger(0);
+        byte[] raw = new byte[32];
+        new SecureRandom().nextBytes(raw);
+        SecretKey created = new SecretKeySpec(raw, "AES");
+
+        SecretKey resExistingNull = WgKeystoreCrypto.resolveAliasOrCreate(true, null, () -> {
+            createCalls.incrementAndGet();
+            return created;
+        });
+        assertEquals("Must return null rather than overwrite existing alias", null, resExistingNull);
+        assertEquals("Key creator must NEVER run when alias already exists", 0, createCalls.get());
+
+        SecretKey resMissing = WgKeystoreCrypto.resolveAliasOrCreate(false, null, () -> {
+            createCalls.incrementAndGet();
+            return created;
+        });
+        assertEquals(created, resMissing);
+        assertEquals(1, createCalls.get());
+    }
 }

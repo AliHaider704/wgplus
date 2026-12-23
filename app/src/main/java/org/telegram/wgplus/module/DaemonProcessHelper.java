@@ -26,6 +26,7 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -400,7 +401,7 @@ public final class DaemonProcessHelper {
         while (buf.size() < maxBytes) {
             int b = in.read();
             if (b < 0) {
-                return buf.size() == 0 ? null : new String(buf.toByteArray(), StandardCharsets.UTF_8);
+                return null;
             }
             if (b == '\n') {
                 byte[] raw = buf.toByteArray();
@@ -477,6 +478,52 @@ public final class DaemonProcessHelper {
         return false;
     }
 
+    static boolean hasSymlinkAncestor(File target, File stopRoot) {
+        File cur = target;
+        String stopAbs = stopRoot != null ? stopRoot.getAbsolutePath() : null;
+        int steps = 0;
+        while (cur != null && steps < 8) {
+            if (isPathSymlink(cur)) {
+                return true;
+            }
+            if (stopAbs != null && stopAbs.equals(cur.getAbsolutePath())) {
+                break;
+            }
+            cur = cur.getParentFile();
+            steps++;
+            String p = cur != null ? cur.getAbsolutePath() : "";
+            if (stopAbs == null && ("/data/data".equals(p) || "/data/user".equals(p) || "/data".equals(p) || "/".equals(p))) {
+                break;
+            }
+        }
+        return false;
+    }
+
+    private static boolean ensureParentDirOwned(File parent, int uid, int gid, boolean createdParent) {
+        if (parent == null) {
+            return false;
+        }
+        if (sMirrorTestRootDir != null) {
+            return true;
+        }
+        try {
+            boolean needChown = createdParent;
+            if (!needChown) {
+                android.system.StructStat st = android.system.Os.lstat(parent.getAbsolutePath());
+                if (st != null && st.st_uid != uid) {
+                    needChown = true;
+                }
+            }
+            if (needChown) {
+                android.system.Os.chown(parent.getAbsolutePath(), uid, gid);
+                android.system.Os.chmod(parent.getAbsolutePath(), 0700);
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return !createdParent;
+        }
+    }
+
     static String handleWriteFileCommand(String rest, InputStream in, int myUid) {
         if (rest == null || in == null) {
             return "ERR_ARGS";
@@ -513,138 +560,179 @@ public final class DaemonProcessHelper {
         byte[] payload = new byte[byteLen];
         int off = 0;
         try {
-            while (off < byteLen) {
-                int r = in.read(payload, off, byteLen - off);
-                if (r <= 0) {
-                    return "ERR_EOF";
+            try {
+                while (off < byteLen) {
+                    int r = in.read(payload, off, byteLen - off);
+                    if (r <= 0) {
+                        return "ERR_EOF";
+                    }
+                    off += r;
                 }
-                off += r;
+            } catch (Throwable ignored) {
+                return "ERR_EOF";
             }
-        } catch (Throwable ignored) {
-            return "ERR_EOF";
-        }
 
-        File target = new File(targetPath);
-        File parent = target.getParentFile();
-        if (parent == null) {
-            return "ERR_PATH";
-        }
-        if (isPathSymlink(target) || isPathSymlink(parent)) {
-            return "ERR_SYMLINK";
-        }
-        if (!parent.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            parent.mkdirs();
-        }
-        byte[] nonce = new byte[8];
-        sWriteRng.nextBytes(nonce);
-        File tmp = new File(parent, target.getName() + ".tmp." + toHex(nonce));
-        boolean moved = false;
-        try {
-            boolean tryOs = sMirrorTestRootDir == null;
-            if (tryOs) {
-                boolean usedOsOpen = false;
-                try {
-                    FileDescriptor fd = android.system.Os.open(
-                            tmp.getAbsolutePath(),
-                            android.system.OsConstants.O_CREAT
-                                    | android.system.OsConstants.O_EXCL
-                                    | android.system.OsConstants.O_WRONLY,
-                            0600
-                    );
-                    usedOsOpen = true;
-                    try (FileOutputStream fos = new FileOutputStream(fd)) {
-                        fos.write(payload);
-                        fos.getFD().sync();
-                    } finally {
-                        try {
-                            android.system.Os.close(fd);
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                    android.system.Os.chmod(tmp.getAbsolutePath(), 0600);
-                    try {
-                        android.system.Os.chown(tmp.getAbsolutePath(), uid, gid);
-                    } catch (Throwable chownErr) {
-                        if (writeViaStdinShellFallback(targetPath, uid, gid, payload)) {
-                            return "OK";
-                        }
-                        throw chownErr;
-                    }
-                    android.system.Os.rename(tmp.getAbsolutePath(), target.getAbsolutePath());
-                    moved = true;
-                    return "OK";
-                } catch (UnsatisfiedLinkError | NoClassDefFoundError | RuntimeException osErr) {
-                    if (usedOsOpen) {
-                        return "ERR_WRITE";
-                    }
-                }
+            File target = new File(targetPath);
+            File parent = target.getParentFile();
+            if (parent == null) {
+                return "ERR_PATH";
             }
-            if (!tmp.createNewFile()) {
+            if (hasSymlinkAncestor(target, sMirrorTestRootDir)) {
+                return "ERR_SYMLINK";
+            }
+            boolean createdParent = !parent.exists();
+            if (createdParent && !parent.mkdirs() && !parent.isDirectory()) {
                 return "ERR_WRITE";
             }
-            WgKeystoreCrypto.ChmodHook testHook = sWriteFileChmodHookForTest;
-            if (testHook != null) {
-                testHook.chmod0600(tmp);
-            } else {
-                //noinspection ResultOfMethodCallIgnored
-                tmp.setReadable(false, false);
-                //noinspection ResultOfMethodCallIgnored
-                tmp.setReadable(true, true);
-                //noinspection ResultOfMethodCallIgnored
-                tmp.setWritable(false, false);
-                //noinspection ResultOfMethodCallIgnored
-                tmp.setWritable(true, true);
+            if (hasSymlinkAncestor(parent, sMirrorTestRootDir)) {
+                return "ERR_SYMLINK";
             }
-            try (FileOutputStream fos = new FileOutputStream(tmp, false)) {
-                fos.write(payload);
-                fos.getFD().sync();
-            }
+            boolean parentOwnedOk = ensureParentDirOwned(parent, uid, gid, createdParent);
+
+            byte[] nonce = new byte[8];
+            sWriteRng.nextBytes(nonce);
+            File tmp = new File(parent, target.getName() + ".tmp." + toHex(nonce));
+            boolean moved = false;
             try {
-                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                moved = true;
-            } catch (Throwable atomicErr) {
-                try {
-                    Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    moved = true;
-                } catch (Throwable moveErr) {
-                    if (tmp.renameTo(target)) {
+                boolean tryOs = sMirrorTestRootDir == null;
+                if (tryOs) {
+                    if (!parentOwnedOk) {
+                        return writeViaStdinShellFallback(targetPath, uid, gid, payload) ? "OK" : "ERR_WRITE";
+                    }
+                    boolean usedOsOpen = false;
+                    FileDescriptor fd = null;
+                    boolean wrapped = false;
+                    try {
+                        int openFlags = android.system.OsConstants.O_CREAT
+                                | android.system.OsConstants.O_EXCL
+                                | android.system.OsConstants.O_WRONLY
+                                | android.system.OsConstants.O_NOFOLLOW;
+                        fd = android.system.Os.open(tmp.getAbsolutePath(), openFlags, 0600);
+                        usedOsOpen = true;
+                        FileOutputStream fos = new FileOutputStream(fd);
+                        wrapped = true;
+                        try (FileOutputStream managedFos = fos) {
+                            managedFos.write(payload);
+                            managedFos.getFD().sync();
+                            android.system.Os.fchmod(managedFos.getFD(), 0600);
+                            try {
+                                android.system.Os.fchown(managedFos.getFD(), uid, gid);
+                            } catch (Throwable chownErr) {
+                                if (writeViaStdinShellFallback(targetPath, uid, gid, payload)) {
+                                    return "OK";
+                                }
+                                throw chownErr;
+                            }
+                        }
+                        android.system.Os.rename(tmp.getAbsolutePath(), target.getAbsolutePath());
                         moved = true;
-                    } else {
-                        return "ERR_WRITE";
+                        return "OK";
+                    } catch (UnsatisfiedLinkError | NoClassDefFoundError | RuntimeException osErr) {
+                        if (fd != null && !wrapped) {
+                            try {
+                                android.system.Os.close(fd);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        if (usedOsOpen) {
+                            return "ERR_WRITE";
+                        }
                     }
                 }
+                if (!tmp.createNewFile()) {
+                    return "ERR_WRITE";
+                }
+                WgKeystoreCrypto.ChmodHook testHook = sWriteFileChmodHookForTest;
+                if (testHook != null) {
+                    testHook.chmod0600(tmp);
+                } else {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.setReadable(false, false);
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.setReadable(true, true);
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.setWritable(false, false);
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.setWritable(true, true);
+                }
+                try (FileOutputStream fos = new FileOutputStream(tmp, false)) {
+                    fos.write(payload);
+                    fos.getFD().sync();
+                }
+                try {
+                    Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    moved = true;
+                } catch (Throwable atomicErr) {
+                    try {
+                        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                        moved = true;
+                    } catch (Throwable moveErr) {
+                        if (tmp.renameTo(target)) {
+                            moved = true;
+                        } else {
+                            return "ERR_WRITE";
+                        }
+                    }
+                }
+                return "OK";
+            } catch (Throwable ignored) {
+                return "ERR_WRITE";
+            } finally {
+                if (!moved && tmp.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.delete();
+                }
             }
-            return "OK";
-        } catch (Throwable ignored) {
-            return "ERR_WRITE";
         } finally {
-            if (!moved && tmp.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                tmp.delete();
-            }
+            Arrays.fill(payload, (byte) 0);
         }
     }
 
     private static boolean writeViaStdinShellFallback(String targetPath, int uid, int gid, byte[] payload) {
         String quotedTarget = shellQuoteSingle(targetPath);
         File target = new File(targetPath);
-        String quotedParent = target.getParent() != null ? shellQuoteSingle(target.getParent()) : "";
+        File parent = target.getParentFile();
+        File pkgDir = parent != null ? parent.getParentFile() : null;
+        String quotedParent = parent != null ? shellQuoteSingle(parent.getAbsolutePath()) : "";
+        String quotedPkgDir = pkgDir != null ? shellQuoteSingle(pkgDir.getAbsolutePath()) : "";
         byte[] nonce = new byte[8];
         sWriteRng.nextBytes(nonce);
         String quotedTmp = shellQuoteSingle(targetPath + ".tmp." + toHex(nonce));
-        if (quotedTarget.isEmpty() || quotedParent.isEmpty() || quotedTmp.isEmpty()) {
+        if (quotedTarget.isEmpty() || quotedParent.isEmpty() || quotedPkgDir.isEmpty() || quotedTmp.isEmpty()) {
             return false;
         }
-        String script = "umask 077; mkdir -p " + quotedParent
-                + " && cat > " + quotedTmp
+        String script = "umask 077; set -C; "
+                + "[ ! -L " + quotedPkgDir + " ] && [ ! -L " + quotedParent + " ] && [ ! -L " + quotedTarget + " ] || exit 1; "
+                + "if [ ! -d " + quotedParent + " ]; then mkdir -p " + quotedParent
+                + " && chown " + uid + ":" + gid + " " + quotedParent
+                + " && chmod 700 " + quotedParent + " || exit 1; fi; "
+                + "cat > " + quotedTmp
                 + " && chmod 600 " + quotedTmp
                 + " && chown " + uid + ":" + gid + " " + quotedTmp
-                + " && mv -f " + quotedTmp + " " + quotedTarget;
+                + " && mv -f " + quotedTmp + " " + quotedTarget
+                + " || { rm -f " + quotedTmp + "; exit 1; }";
+        java.lang.Process p = null;
         try {
             ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", script);
             pb.redirectErrorStream(true);
-            java.lang.Process p = pb.start();
+            p = pb.start();
+            final InputStream pis = p.getInputStream();
+            Thread drainer = new Thread(() -> {
+                byte[] buf = new byte[512];
+                int total = 0;
+                try {
+                    while (total < 4096) {
+                        int n = pis.read(buf);
+                        if (n <= 0) {
+                            break;
+                        }
+                        total += n;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }, "wgplus-wf-drain");
+            drainer.setDaemon(true);
+            drainer.start();
             try (OutputStream os = p.getOutputStream()) {
                 os.write(payload);
                 os.flush();
@@ -654,9 +742,19 @@ public final class DaemonProcessHelper {
                 p.destroyForcibly();
                 return false;
             }
+            drainer.join(250);
             return p.exitValue() == 0;
         } catch (Throwable ignored) {
             return false;
+        } finally {
+            if (p != null) {
+                try {
+                    if (p.isAlive()) {
+                        p.destroyForcibly();
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 
