@@ -594,9 +594,12 @@ func TestVoipEndpointRelayUsesLocalClientGuardLabel(t *testing.T) {
 	StopAllVoipRelays()
 	defer StopAllVoipRelays()
 
-	var gotLabel string
+	labelCh := make(chan string, 1)
 	SetUdpPeerGuard(func(_ *net.UDPAddr, expectedLabel string) bool {
-		gotLabel = expectedLabel
+		select {
+		case labelCh <- expectedLabel:
+		default:
+		}
 		return true
 	})
 	defer SetUdpPeerGuard(nil)
@@ -621,9 +624,11 @@ func TestVoipEndpointRelayUsesLocalClientGuardLabel(t *testing.T) {
 	defer cli.Close()
 	_, _ = cli.Write([]byte("guard-check"))
 
-	deadline := time.Now().Add(1 * time.Second)
-	for gotLabel == "" && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	var gotLabel string
+	select {
+	case gotLabel = <-labelCh:
+	case <-time.After(1 * time.Second):
+		t.Fatal("timed out waiting for VoIP relay UDP peer guard callback")
 	}
 	if gotLabel != "local-client" {
 		t.Fatalf("expected VoIP relay UDP peer guard label \"local-client\", got %q", gotLabel)
