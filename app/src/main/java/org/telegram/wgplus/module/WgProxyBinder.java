@@ -277,7 +277,7 @@ final class WgProxyBinder {
         }
         if (context != null) {
             try {
-                String saved = WireGuardManager.getPrefs(context).getString(WireGuardManager.KEY_PERSISTED_SOCKS_PASS, "");
+                String saved = WgSyncAndCreds.readEncryptedPrefSecret(context, WireGuardManager.getPrefs(context), WireGuardManager.KEY_PERSISTED_SOCKS_PASS);
                 if (saved != null) {
                     return saved;
                 }

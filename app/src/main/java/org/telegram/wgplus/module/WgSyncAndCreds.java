@@ -11,6 +11,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -35,12 +36,15 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import javax.crypto.Cipher;
 import javax.crypto.Mac;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import de.robv.android.xposed.XposedBridge;
@@ -54,6 +58,12 @@ import wgbridge.Wgbridge;
 final class WgSyncAndCreds {
 
     static final String KEY_SHARED_SYNC_HASH = "wg_shared_sync_hash";
+    static final String MIRROR_ENC_PREFIX = "enc:m1:";
+    static final String KEY_MIRROR_MASTER_KEY_ENC = "wg_mirror_master_key_enc";
+    static final String MIRROR_KEY_FILENAME = "wg_plus_mirror_v1.key";
+    static final String MIRROR_DATA_FILENAME = "wg_plus_sync_mirror.json";
+    private static final int MIRROR_GCM_TAG_BITS = 128;
+    private static final SecureRandom MIRROR_RNG = new SecureRandom();
     private static volatile long sLastSyncPullElapsedMs = 0L;
     private static volatile long sLastSyncPushElapsedMs = 0L;
     private static volatile String sLastSyncPullSource = "none";
@@ -262,10 +272,10 @@ final class WgSyncAndCreds {
             Context eff = context != null ? context : WireGuardManager.sSocksPrefsCtx;
             if (eff != null && changed) {
                 try {
-                    WireGuardManager.getPrefs(eff).edit()
-                            .putString(WireGuardManager.KEY_PERSISTED_SOCKS_USER, "wg")
-                            .putString(WireGuardManager.KEY_PERSISTED_SOCKS_PASS, detPass)
-                            .commit();
+                    SharedPreferences.Editor ed = WireGuardManager.getPrefs(eff).edit()
+                            .putString(WireGuardManager.KEY_PERSISTED_SOCKS_USER, "wg");
+                    putEncryptedPrefSecret(eff, ed, WireGuardManager.KEY_PERSISTED_SOCKS_PASS, detPass);
+                    ed.commit();
                 } catch (Throwable ignored) {
                 }
             }
@@ -295,7 +305,7 @@ final class WgSyncAndCreds {
         if (eff != null) {
             try {
                 SharedPreferences sp = WireGuardManager.getPrefs(eff);
-                String raw = sp.getString(WireGuardManager.KEY_RECENT_SOCKS_PASSES_CSV, "");
+                String raw = readEncryptedPrefSecret(eff, sp, WireGuardManager.KEY_RECENT_SOCKS_PASSES_CSV);
                 ArrayList<String> ring = new ArrayList<>();
                 ring.add(trimmed);
                 if (raw != null && !raw.isEmpty()) {
@@ -311,7 +321,9 @@ final class WgSyncAndCreds {
                     if (i > 0) sb.append(',');
                     sb.append(ring.get(i));
                 }
-                sp.edit().putString(WireGuardManager.KEY_RECENT_SOCKS_PASSES_CSV, sb.toString()).apply();
+                SharedPreferences.Editor ed = sp.edit();
+                putEncryptedPrefSecret(eff, ed, WireGuardManager.KEY_RECENT_SOCKS_PASSES_CSV, sb.toString());
+                ed.apply();
             } catch (Throwable ignored) {
             }
         }
@@ -337,11 +349,11 @@ final class WgSyncAndCreds {
             }
             if (eff != null) {
                 SharedPreferences sp = WireGuardManager.getPrefs(eff);
-                String saved = sp.getString(WireGuardManager.KEY_PERSISTED_SOCKS_PASS, "");
+                String saved = readEncryptedPrefSecret(eff, sp, WireGuardManager.KEY_PERSISTED_SOCKS_PASS);
                 if (saved != null && !saved.trim().isEmpty()) {
                     passes.add(saved.trim());
                 }
-                String recentCsv = sp.getString(WireGuardManager.KEY_RECENT_SOCKS_PASSES_CSV, "");
+                String recentCsv = readEncryptedPrefSecret(eff, sp, WireGuardManager.KEY_RECENT_SOCKS_PASSES_CSV);
                 if (recentCsv != null && !recentCsv.trim().isEmpty()) {
                     for (String part : recentCsv.split(",")) {
                         String t = part.trim();
@@ -408,10 +420,10 @@ final class WgSyncAndCreds {
                     boolean changed = !"wg".equals(cur.user) || !detPass.equals(cur.pass);
                     WireGuardManager.updateLocalSocksCreds("wg", detPass);
                     if (changed) {
-                        WireGuardManager.getPrefs(eff).edit()
-                                .putString(WireGuardManager.KEY_PERSISTED_SOCKS_USER, "wg")
-                                .putString(WireGuardManager.KEY_PERSISTED_SOCKS_PASS, detPass)
-                                .commit();
+                        SharedPreferences.Editor ed = WireGuardManager.getPrefs(eff).edit()
+                                .putString(WireGuardManager.KEY_PERSISTED_SOCKS_USER, "wg");
+                        putEncryptedPrefSecret(eff, ed, WireGuardManager.KEY_PERSISTED_SOCKS_PASS, detPass);
+                        ed.commit();
                     }
                     syncAllowedProfilePasswordsToNative(eff);
                     return;
@@ -426,7 +438,7 @@ final class WgSyncAndCreds {
             try {
                 SharedPreferences sp = WireGuardManager.getPrefs(eff);
                 String u = sp.getString(WireGuardManager.KEY_PERSISTED_SOCKS_USER, "");
-                String p = sp.getString(WireGuardManager.KEY_PERSISTED_SOCKS_PASS, "");
+                String p = readEncryptedPrefSecret(eff, sp, WireGuardManager.KEY_PERSISTED_SOCKS_PASS);
                 if (u != null && !u.isEmpty() && p != null && !p.isEmpty()) {
                     WireGuardManager.updateLocalSocksCreds(u, p);
                     syncAllowedProfilePasswordsToNative(eff);
@@ -446,10 +458,10 @@ final class WgSyncAndCreds {
             }
             WireGuardManager.updateLocalSocksCreds("wg", randPass);
             try {
-                WireGuardManager.getPrefs(eff).edit()
-                        .putString(WireGuardManager.KEY_PERSISTED_SOCKS_USER, "wg")
-                        .putString(WireGuardManager.KEY_PERSISTED_SOCKS_PASS, randPass)
-                        .commit();
+                SharedPreferences.Editor ed = WireGuardManager.getPrefs(eff).edit()
+                        .putString(WireGuardManager.KEY_PERSISTED_SOCKS_USER, "wg");
+                putEncryptedPrefSecret(eff, ed, WireGuardManager.KEY_PERSISTED_SOCKS_PASS, randPass);
+                ed.commit();
             } catch (Throwable ignored) {
             }
             syncAllowedProfilePasswordsToNative(eff);
@@ -1016,7 +1028,7 @@ final class WgSyncAndCreds {
                                 WireGuardManager.updateSharedHubClient(curHub.port, syncUser, syncPass, curHub.lastHsSec, curHub.hsHealthy);
                             }
                             ed.putString(WireGuardManager.KEY_PERSISTED_SOCKS_USER, syncUser);
-                            ed.putString(WireGuardManager.KEY_PERSISTED_SOCKS_PASS, syncPass);
+                            putEncryptedPrefSecret(context, ed, WireGuardManager.KEY_PERSISTED_SOCKS_PASS, syncPass);
                             recordAllowedSocksPass(context, syncPass);
                             try {
                                 if (NativeBridgeLoader.isLoaded() && Wgbridge.isRunning()) {
@@ -1230,11 +1242,138 @@ final class WgSyncAndCreds {
         mirrorSyncBundleToClientsAsync(appCtx, fullJson);
     }
 
+    static String readEncryptedPrefSecret(Context context, SharedPreferences sp, String key) {
+        if (sp == null || key == null) {
+            return "";
+        }
+        if (context != null) {
+            WgKeystoreCrypto.init(context);
+        }
+        String stored = sp.getString(key, "");
+        if (stored == null || stored.isEmpty()) {
+            return "";
+        }
+        String dec = WgKeystoreCrypto.decrypt(stored);
+        return dec != null ? dec : "";
+    }
+
+    static void putEncryptedPrefSecret(Context context, SharedPreferences.Editor ed, String key, String plain) {
+        if (ed == null || key == null) {
+            return;
+        }
+        if (context != null) {
+            WgKeystoreCrypto.init(context);
+        }
+        ed.putString(key, plain == null || plain.isEmpty() ? "" : WgKeystoreCrypto.encrypt(plain));
+    }
+
+    private static String b64EncodeMirror(byte[] data) {
+        try {
+            String enc = Base64.encodeToString(data, Base64.NO_WRAP);
+            if (enc != null) {
+                return enc;
+            }
+        } catch (Throwable ignored) {
+        }
+        return java.util.Base64.getEncoder().encodeToString(data);
+    }
+
+    private static byte[] b64DecodeMirror(String raw) {
+        try {
+            byte[] dec = Base64.decode(raw, Base64.NO_WRAP);
+            if (dec != null) {
+                return dec;
+            }
+        } catch (Throwable ignored) {
+        }
+        return java.util.Base64.getDecoder().decode(raw);
+    }
+
+    static byte[] deriveClientMirrorKey(byte[] masterKey32, String targetPkg) throws Exception {
+        if (masterKey32 == null || masterKey32.length != 32 || targetPkg == null || targetPkg.isEmpty()) {
+            throw new IllegalArgumentException("valid 32-byte master key and targetPkg required");
+        }
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        sha.update(("wgplus-mirror-kdf-v1|" + targetPkg + "|").getBytes(StandardCharsets.UTF_8));
+        sha.update(masterKey32);
+        return sha.digest();
+    }
+
+    static String encryptMirrorEnvelope(String plainJson, String targetPkg, byte[] clientKey32) throws Exception {
+        if (plainJson == null || plainJson.isEmpty() || targetPkg == null || targetPkg.isEmpty()
+                || clientKey32 == null || clientKey32.length != 32) {
+            throw new IllegalArgumentException("invalid mirror encryption arguments");
+        }
+        byte[] iv = new byte[12];
+        MIRROR_RNG.nextBytes(iv);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(clientKey32, "AES"), new GCMParameterSpec(MIRROR_GCM_TAG_BITS, iv));
+        cipher.updateAAD(("wgplus-mirror-v1|" + targetPkg).getBytes(StandardCharsets.UTF_8));
+        byte[] ct = cipher.doFinal(plainJson.getBytes(StandardCharsets.UTF_8));
+        return MIRROR_ENC_PREFIX + b64EncodeMirror(iv) + ":" + b64EncodeMirror(ct);
+    }
+
+    static String decryptMirrorEnvelope(String rawContent, String targetPkg, byte[] clientKey32) {
+        if (rawContent == null || rawContent.isEmpty()) {
+            return "";
+        }
+        if (rawContent.startsWith("{")) {
+            return rawContent;
+        }
+        if (!rawContent.startsWith(MIRROR_ENC_PREFIX) || targetPkg == null || targetPkg.isEmpty()
+                || clientKey32 == null || clientKey32.length != 32) {
+            return "";
+        }
+        try {
+            String body = rawContent.substring(MIRROR_ENC_PREFIX.length());
+            int sep = body.indexOf(':');
+            if (sep <= 0 || sep >= body.length() - 1) {
+                return "";
+            }
+            byte[] iv = b64DecodeMirror(body.substring(0, sep));
+            byte[] ct = b64DecodeMirror(body.substring(sep + 1));
+            if (iv.length != 12 || ct.length < 16) {
+                return "";
+            }
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(clientKey32, "AES"), new GCMParameterSpec(MIRROR_GCM_TAG_BITS, iv));
+            cipher.updateAAD(("wgplus-mirror-v1|" + targetPkg).getBytes(StandardCharsets.UTF_8));
+            byte[] plain = cipher.doFinal(ct);
+            return new String(plain, StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static byte[] getOrCreateMasterMirrorKey(Context appCtx) {
+        WgKeystoreCrypto.init(appCtx);
+        SharedPreferences sp = WireGuardManager.getPrefs(appCtx);
+        String enc = sp.getString(KEY_MIRROR_MASTER_KEY_ENC, "");
+        if (enc != null && !enc.isEmpty()) {
+            try {
+                String b64 = WgKeystoreCrypto.decrypt(enc);
+                if (b64 != null && !b64.isEmpty()) {
+                    byte[] decoded = b64DecodeMirror(b64);
+                    if (decoded.length == 32) {
+                        return decoded;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        byte[] fresh = new byte[32];
+        MIRROR_RNG.nextBytes(fresh);
+        String b64 = b64EncodeMirror(fresh);
+        sp.edit().putString(KEY_MIRROR_MASTER_KEY_ENC, WgKeystoreCrypto.encrypt(b64)).apply();
+        return fresh;
+    }
+
     private static void mirrorSyncBundleToClientsAsync(final Context appCtx, final String json) {
         if (appCtx == null || json == null || json.isEmpty() || !"org.telegram.wgplus.module".equals(appCtx.getPackageName())) {
             return;
         }
         WireGuardManager.SYNC_EXEC.execute(() -> {
+            byte[] masterKey = null;
             try {
                 if (!PrivilegeBridge.isStandaloneDaemonAlive(appCtx)) {
                     if (PrivilegeBridge.isRootAvailablePassive(appCtx) || PrivilegeBridge.hasRootBinaryOnDisk()) {
@@ -1259,12 +1398,8 @@ final class WgSyncAndCreds {
                 if (targets == null || targets.isEmpty()) {
                     return;
                 }
+                masterKey = getOrCreateMasterMirrorKey(appCtx);
                 PackageManager pm = appCtx.getPackageManager();
-                String b64 = Base64.encodeToString(
-                        json.getBytes(StandardCharsets.UTF_8),
-                        Base64.NO_WRAP
-                );
-                StringBuilder cmd = new StringBuilder();
                 for (String pkg : targets) {
                     if (pkg == null || !pkg.matches("[a-zA-Z0-9._]+") || "org.telegram.wgplus.module".equals(pkg)) {
                         continue;
@@ -1284,20 +1419,37 @@ final class WgSyncAndCreds {
                     } catch (Throwable ignored) {
                         continue;
                     }
-                    String dir = dataDir + "/files";
-                    String path = dir + "/wg_plus_sync_mirror.json";
-                    String tmpPath = dir + "/wg_plus_sync_mirror.json.tmp";
-                    cmd.append("mkdir -p '").append(dir)
-                            .append("' && printf '%s' '").append(b64).append("' | base64 -d > '").append(tmpPath)
-                            .append("' && chmod 600 '").append(tmpPath)
-                            .append("' && chown ").append(uid).append(':').append(uid).append(" '").append(tmpPath)
-                            .append("' && mv -f '").append(tmpPath).append("' '").append(path).append("'; ");
-                }
-                if (cmd.length() > 0) {
-                    PrivilegeBridge.runDaemonOnlyCommand(appCtx, cmd.toString(), 4000);
+                    byte[] clientKey = null;
+                    try {
+                        clientKey = deriveClientMirrorKey(masterKey, pkg);
+                        String keyPath = dataDir + "/no_backup/" + MIRROR_KEY_FILENAME;
+                        boolean keyOk = PrivilegeBridge.writeFileViaDaemon(appCtx, keyPath, uid, uid, 0600, clientKey, 4000);
+                        if (!keyOk) {
+                            continue;
+                        }
+                        String envelope = encryptMirrorEnvelope(json, pkg, clientKey);
+                        String dataPath = dataDir + "/files/" + MIRROR_DATA_FILENAME;
+                        PrivilegeBridge.writeFileViaDaemon(
+                                appCtx,
+                                dataPath,
+                                uid,
+                                uid,
+                                0600,
+                                envelope.getBytes(StandardCharsets.UTF_8),
+                                4000
+                        );
+                    } finally {
+                        if (clientKey != null) {
+                            Arrays.fill(clientKey, (byte) 0);
+                        }
+                    }
                 }
             } catch (Throwable t) {
                 WgDiagnosticsLog.handleCriticalCatch("SYNC", "MIRROR_CLIENTS_ERR", t);
+            } finally {
+                if (masterKey != null) {
+                    Arrays.fill(masterKey, (byte) 0);
+                }
             }
         });
     }
@@ -1309,7 +1461,7 @@ final class WgSyncAndCreds {
             return "";
         }
         try {
-            File file = new File(appCtx.getFilesDir(), "wg_plus_sync_mirror.json");
+            File file = new File(appCtx.getFilesDir(), MIRROR_DATA_FILENAME);
             if (!file.isFile() || file.length() <= 0 || file.length() > 1_048_576L) {
                 return "";
             }
@@ -1321,7 +1473,37 @@ final class WgSyncAndCreds {
                     out.write(buf, 0, n);
                 }
             }
-            return out.toString(StandardCharsets.UTF_8.name());
+            String raw = out.toString(StandardCharsets.UTF_8.name());
+            if (raw.startsWith(MIRROR_ENC_PREFIX)) {
+                File noBackup = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
+                        ? appCtx.getNoBackupFilesDir()
+                        : new File(appCtx.getFilesDir().getParentFile(), "no_backup");
+                File keyFile = noBackup != null ? new File(noBackup, MIRROR_KEY_FILENAME) : null;
+                if (keyFile == null || !keyFile.isFile() || keyFile.length() != 32L) {
+                    return "";
+                }
+                byte[] keyBytes = new byte[32];
+                try (FileInputStream kin = new FileInputStream(keyFile)) {
+                    int off = 0;
+                    while (off < 32) {
+                        int r = kin.read(keyBytes, off, 32 - off);
+                        if (r <= 0) {
+                            break;
+                        }
+                        off += r;
+                    }
+                    if (off != 32) {
+                        return "";
+                    }
+                    return decryptMirrorEnvelope(raw, appCtx.getPackageName(), keyBytes);
+                } finally {
+                    Arrays.fill(keyBytes, (byte) 0);
+                }
+            }
+            if (raw.startsWith("{")) {
+                return raw;
+            }
+            return "";
         } catch (Throwable t) {
             WgDiagnosticsLog.record("SYNC", "MIRROR_READ_WARN", t.getClass().getSimpleName());
             return "";

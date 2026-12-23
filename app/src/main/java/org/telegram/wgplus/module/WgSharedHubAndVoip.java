@@ -478,7 +478,7 @@ final class WgSharedHubAndVoip {
                 port = sp.getInt("port", -1);
                 owner = sp.getString("owner", "");
                 sharedUser = sp.getString("socksUser", "");
-                sharedPass = sp.getString("socksPass", "");
+                sharedPass = WgSyncAndCreds.readEncryptedPrefSecret(context, sp, "socksPass");
                 updatedAt = sp.getLong("updatedAt", 0L);
                 lastHsSec = sp.getLong("lastHsSec", 0L);
                 hsHealthy = sp.getBoolean("hsHealthy", false);
@@ -940,7 +940,7 @@ final class WgSharedHubAndVoip {
             try {
                 SharedPreferences sp = WireGuardManager.getPrefs(context);
                 user = sp.getString(WireGuardManager.KEY_PERSISTED_SOCKS_USER, user);
-                pass = sp.getString(WireGuardManager.KEY_PERSISTED_SOCKS_PASS, "");
+                pass = WgSyncAndCreds.readEncryptedPrefSecret(context, sp, WireGuardManager.KEY_PERSISTED_SOCKS_PASS);
             } catch (Throwable ignored) {
             }
         }

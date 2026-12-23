@@ -250,7 +250,9 @@ public class WgConfigAndRedactionEdgeTest {
             for (int i = 0; i < 16; i++) {
                 WgSyncAndCreds.recordAllowedSocksPass(ctx, "tok-" + i);
             }
-            String csv = sp.getString(WireGuardManager.KEY_RECENT_SOCKS_PASSES_CSV, "");
+            String rawCsv = sp.getString(WireGuardManager.KEY_RECENT_SOCKS_PASSES_CSV, "");
+            assertTrue("Recent SOCKS pass history must be encrypted at rest", WgKeystoreCrypto.isEncryptedValue(rawCsv));
+            String csv = WgSyncAndCreds.readEncryptedPrefSecret(ctx, sp, WireGuardManager.KEY_RECENT_SOCKS_PASSES_CSV);
             String[] items = csv.split(",");
             assertEquals(12, items.length);
             assertEquals("tok-15", items[0]);

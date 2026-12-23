@@ -6,13 +6,13 @@ import android.os.Parcel;
 import android.os.Process;
 import android.util.Base64;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.lang.reflect.Field;
@@ -21,6 +21,8 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -35,6 +37,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Dual-mode platform helper executed via {@code /system/bin/app_process} under {@code uid=2000}
@@ -82,6 +86,14 @@ public final class DaemonProcessHelper {
     private static final Binder sDaemonToken = new Binder();
     private static volatile boolean sRunning = true;
     private static final ConcurrentHashMap<String, Integer> sLastPids = new ConcurrentHashMap<>();
+    private static final SecureRandom sWriteRng = new SecureRandom();
+    static final int MAX_HEADER_LINE_BYTES = 262144;
+    static final int MAX_WRITE_FILE_BYTES = 1_048_576;
+    private static final Pattern MIRROR_TARGET_PATTERN = Pattern.compile(
+            "^/data/(?:data|user/[0-9]+)/([a-zA-Z0-9._]+)/(?:files/wg_plus_sync_mirror\\.json|no_backup/wg_plus_mirror_v1\\.key)$"
+    );
+    static volatile File sMirrorTestRootDir = null;
+    static volatile WgKeystoreCrypto.ChmodHook sWriteFileChmodHookForTest = null;
 
     private DaemonProcessHelper() {
     }
@@ -165,6 +177,10 @@ public final class DaemonProcessHelper {
     }
 
     private static void runDaemon(String modulePkg, List<String> initialTargets) {
+        try {
+            android.system.Os.umask(0077);
+        } catch (Throwable ignored) {
+        }
         setNiceName("wgplus_daemon");
         int myPid = Process.myPid();
         int myUid = Process.myUid();
@@ -245,10 +261,10 @@ public final class DaemonProcessHelper {
     ) {
         try (Socket sock = client) {
             sock.setSoTimeout(8000);
-            BufferedReader reader = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
+            InputStream rawIn = sock.getInputStream();
             PrintWriter writer = new PrintWriter(new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8), true);
 
-            String line = reader.readLine();
+            String line = readHeaderLine(rawIn, MAX_HEADER_LINE_BYTES);
             if (line == null) {
                 return;
             }
@@ -357,6 +373,10 @@ public final class DaemonProcessHelper {
                 writer.println(ok ? "OK" : "ERR_IMP");
                 return;
             }
+            if (rest.startsWith("WRITE_FILE ")) {
+                writer.println(handleWriteFileCommand(rest.substring("WRITE_FILE ".length()), rawIn, myUid));
+                return;
+            }
             if (rest.startsWith("SH_B64 ")) {
                 String b64 = rest.substring(7).trim();
                 byte[] decoded = Base64.decode(b64, Base64.NO_WRAP);
@@ -369,6 +389,274 @@ public final class DaemonProcessHelper {
             writer.println("ERR_UNKNOWN_CMD");
         } catch (Throwable t) {
             // Connection closed cleanly
+        }
+    }
+
+    static String readHeaderLine(InputStream in, int maxBytes) throws Exception {
+        if (in == null || maxBytes <= 0) {
+            return null;
+        }
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(128);
+        while (buf.size() < maxBytes) {
+            int b = in.read();
+            if (b < 0) {
+                return buf.size() == 0 ? null : new String(buf.toByteArray(), StandardCharsets.UTF_8);
+            }
+            if (b == '\n') {
+                byte[] raw = buf.toByteArray();
+                int len = raw.length;
+                if (len > 0 && raw[len - 1] == '\r') {
+                    len--;
+                }
+                return new String(raw, 0, len, StandardCharsets.UTF_8);
+            }
+            buf.write(b);
+        }
+        return null;
+    }
+
+    static boolean isAllowedMirrorTargetPath(String targetPath) {
+        if (targetPath == null || targetPath.isEmpty()
+                || targetPath.indexOf('\0') >= 0
+                || targetPath.indexOf('\r') >= 0
+                || targetPath.indexOf('\n') >= 0
+                || targetPath.contains("..")) {
+            return false;
+        }
+        File testRoot = sMirrorTestRootDir;
+        if (testRoot != null) {
+            try {
+                String rootPrefix = testRoot.getAbsolutePath().replace('\\', '/');
+                String normTarget = targetPath.replace('\\', '/');
+                if (!rootPrefix.endsWith("/")) {
+                    rootPrefix = rootPrefix + "/";
+                }
+                if (normTarget.startsWith(rootPrefix)) {
+                    String rel = normTarget.substring(rootPrefix.length());
+                    int slash = rel.indexOf('/');
+                    if (slash <= 0 || slash >= rel.length() - 1) {
+                        return false;
+                    }
+                    String pkg = rel.substring(0, slash);
+                    String tail = rel.substring(slash + 1);
+                    if (!isSafeToken(pkg) || "org.telegram.wgplus.module".equals(pkg)) {
+                        return false;
+                    }
+                    return "files/wg_plus_sync_mirror.json".equals(tail)
+                            || "no_backup/wg_plus_mirror_v1.key".equals(tail);
+                }
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        Matcher m = MIRROR_TARGET_PATTERN.matcher(targetPath);
+        if (!m.matches()) {
+            return false;
+        }
+        String pkg = m.group(1);
+        return isSafeToken(pkg) && !"org.telegram.wgplus.module".equals(pkg);
+    }
+
+    private static boolean isPathSymlink(File f) {
+        if (f == null) {
+            return false;
+        }
+        try {
+            if (Files.isSymbolicLink(f.toPath())) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            android.system.StructStat st = android.system.Os.lstat(f.getAbsolutePath());
+            if (st != null && android.system.OsConstants.S_ISLNK(st.st_mode)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    static String handleWriteFileCommand(String rest, InputStream in, int myUid) {
+        if (rest == null || in == null) {
+            return "ERR_ARGS";
+        }
+        String[] parts = rest.trim().split("\\s+", 5);
+        if (parts.length != 5) {
+            return "ERR_ARGS";
+        }
+        int uid;
+        int gid;
+        int octalMode;
+        int byteLen;
+        try {
+            uid = Integer.parseInt(parts[0]);
+            gid = Integer.parseInt(parts[1]);
+            octalMode = Integer.parseInt(parts[2], 8);
+            byteLen = Integer.parseInt(parts[3]);
+        } catch (NumberFormatException ignored) {
+            return "ERR_ARGS";
+        }
+        if (uid < 0 || gid < 0) {
+            return "ERR_ARGS";
+        }
+        if ((octalMode & 0077) != 0 || octalMode != 0600) {
+            return "ERR_MODE";
+        }
+        if (byteLen < 1 || byteLen > MAX_WRITE_FILE_BYTES) {
+            return "ERR_SIZE";
+        }
+        String targetPath = parts[4];
+        if (!isAllowedMirrorTargetPath(targetPath)) {
+            return "ERR_PATH";
+        }
+        byte[] payload = new byte[byteLen];
+        int off = 0;
+        try {
+            while (off < byteLen) {
+                int r = in.read(payload, off, byteLen - off);
+                if (r <= 0) {
+                    return "ERR_EOF";
+                }
+                off += r;
+            }
+        } catch (Throwable ignored) {
+            return "ERR_EOF";
+        }
+
+        File target = new File(targetPath);
+        File parent = target.getParentFile();
+        if (parent == null) {
+            return "ERR_PATH";
+        }
+        if (isPathSymlink(target) || isPathSymlink(parent)) {
+            return "ERR_SYMLINK";
+        }
+        if (!parent.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            parent.mkdirs();
+        }
+        byte[] nonce = new byte[8];
+        sWriteRng.nextBytes(nonce);
+        File tmp = new File(parent, target.getName() + ".tmp." + toHex(nonce));
+        boolean moved = false;
+        try {
+            boolean tryOs = sMirrorTestRootDir == null;
+            if (tryOs) {
+                boolean usedOsOpen = false;
+                try {
+                    FileDescriptor fd = android.system.Os.open(
+                            tmp.getAbsolutePath(),
+                            android.system.OsConstants.O_CREAT
+                                    | android.system.OsConstants.O_EXCL
+                                    | android.system.OsConstants.O_WRONLY,
+                            0600
+                    );
+                    usedOsOpen = true;
+                    try (FileOutputStream fos = new FileOutputStream(fd)) {
+                        fos.write(payload);
+                        fos.getFD().sync();
+                    } finally {
+                        try {
+                            android.system.Os.close(fd);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    android.system.Os.chmod(tmp.getAbsolutePath(), 0600);
+                    try {
+                        android.system.Os.chown(tmp.getAbsolutePath(), uid, gid);
+                    } catch (Throwable chownErr) {
+                        if (writeViaStdinShellFallback(targetPath, uid, gid, payload)) {
+                            return "OK";
+                        }
+                        throw chownErr;
+                    }
+                    android.system.Os.rename(tmp.getAbsolutePath(), target.getAbsolutePath());
+                    moved = true;
+                    return "OK";
+                } catch (UnsatisfiedLinkError | NoClassDefFoundError | RuntimeException osErr) {
+                    if (usedOsOpen) {
+                        return "ERR_WRITE";
+                    }
+                }
+            }
+            if (!tmp.createNewFile()) {
+                return "ERR_WRITE";
+            }
+            WgKeystoreCrypto.ChmodHook testHook = sWriteFileChmodHookForTest;
+            if (testHook != null) {
+                testHook.chmod0600(tmp);
+            } else {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.setReadable(false, false);
+                //noinspection ResultOfMethodCallIgnored
+                tmp.setReadable(true, true);
+                //noinspection ResultOfMethodCallIgnored
+                tmp.setWritable(false, false);
+                //noinspection ResultOfMethodCallIgnored
+                tmp.setWritable(true, true);
+            }
+            try (FileOutputStream fos = new FileOutputStream(tmp, false)) {
+                fos.write(payload);
+                fos.getFD().sync();
+            }
+            try {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                moved = true;
+            } catch (Throwable atomicErr) {
+                try {
+                    Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    moved = true;
+                } catch (Throwable moveErr) {
+                    if (tmp.renameTo(target)) {
+                        moved = true;
+                    } else {
+                        return "ERR_WRITE";
+                    }
+                }
+            }
+            return "OK";
+        } catch (Throwable ignored) {
+            return "ERR_WRITE";
+        } finally {
+            if (!moved && tmp.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        }
+    }
+
+    private static boolean writeViaStdinShellFallback(String targetPath, int uid, int gid, byte[] payload) {
+        String quotedTarget = shellQuoteSingle(targetPath);
+        File target = new File(targetPath);
+        String quotedParent = target.getParent() != null ? shellQuoteSingle(target.getParent()) : "";
+        byte[] nonce = new byte[8];
+        sWriteRng.nextBytes(nonce);
+        String quotedTmp = shellQuoteSingle(targetPath + ".tmp." + toHex(nonce));
+        if (quotedTarget.isEmpty() || quotedParent.isEmpty() || quotedTmp.isEmpty()) {
+            return false;
+        }
+        String script = "umask 077; mkdir -p " + quotedParent
+                + " && cat > " + quotedTmp
+                + " && chmod 600 " + quotedTmp
+                + " && chown " + uid + ":" + gid + " " + quotedTmp
+                + " && mv -f " + quotedTmp + " " + quotedTarget;
+        try {
+            ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", script);
+            pb.redirectErrorStream(true);
+            java.lang.Process p = pb.start();
+            try (OutputStream os = p.getOutputStream()) {
+                os.write(payload);
+                os.flush();
+            }
+            boolean done = p.waitFor(5000, TimeUnit.MILLISECONDS);
+            if (!done) {
+                p.destroyForcibly();
+                return false;
+            }
+            return p.exitValue() == 0;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 

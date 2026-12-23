@@ -712,20 +712,20 @@ public class KeepaliveStatusProvider extends ContentProvider {
                     || !owner.equals(sp.getString("owner", ""))
                     || !profileId.equals(sp.getString("profileId", ""))
                     || !socksUser.equals(sp.getString("socksUser", ""))
-                    || !socksPass.equals(sp.getString("socksPass", ""))
+                    || !socksPass.equals(WgSyncAndCreds.readEncryptedPrefSecret(ctx, sp, "socksPass"))
                     || sp.getBoolean("hsHealthy", false) != hsHealthy;
-            sp.edit()
+            SharedPreferences.Editor sharedEd = sp.edit()
                     .putInt("port", port)
                     .putString("sig", sig)
                     .putString("owner", owner)
                     .putString("profileId", profileId)
                     .putString("profileName", profileName)
                     .putString("socksUser", socksUser)
-                    .putString("socksPass", socksPass)
                     .putLong("lastHsSec", lastHsSec)
                     .putBoolean("hsHealthy", hsHealthy)
-                    .putLong("updatedAt", System.currentTimeMillis())
-                    .apply();
+                    .putLong("updatedAt", System.currentTimeMillis());
+            WgSyncAndCreds.putEncryptedPrefSecret(ctx, sharedEd, "socksPass", socksPass);
+            sharedEd.apply();
             if (endpointOrCredsChanged) {
                 notifySyncChanged(ctx);
             }
@@ -755,7 +755,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
             out.putString("profileId", sp.getString("profileId", ""));
             out.putString("profileName", sp.getString("profileName", ""));
             out.putString("socksUser", sp.getString("socksUser", ""));
-            out.putString("socksPass", sp.getString("socksPass", ""));
+            out.putString("socksPass", WgSyncAndCreds.readEncryptedPrefSecret(ctx, sp, "socksPass"));
             out.putLong("lastHsSec", sp.getLong("lastHsSec", 0L));
             out.putBoolean("hsHealthy", sp.getBoolean("hsHealthy", false));
             out.putLong("updatedAt", sp.getLong("updatedAt", 0L));
@@ -1044,7 +1044,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
                 android.content.SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
                 effectiveHsSec = sp.getLong("lastHsSec", 0L);
                 effectiveHsHealthy = effectiveHsSec > 0L && sp.getBoolean("hsHealthy", false);
-                String spPass = sp.getString("socksPass", "");
+                String spPass = WgSyncAndCreds.readEncryptedPrefSecret(ctx, sp, "socksPass");
                 String probePass = !spPass.isEmpty() ? spPass : WireGuardManager.getActiveSocksPass(ctx);
                 long[] live = WireGuardManager.queryLiveStatusOverWgp1(port, probePass);
                 if (live != null && live.length >= 3) {
@@ -1086,7 +1086,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
             if (port <= 0 && sp != null) {
                 port = sp.getInt("port", 0);
             }
-            String spPass = sp != null ? sp.getString("socksPass", "") : "";
+            String spPass = sp != null ? WgSyncAndCreds.readEncryptedPrefSecret(ctx, sp, "socksPass") : "";
             String probePass = !spPass.isEmpty() ? spPass : WireGuardManager.getActiveSocksPass(ctx);
             String probeUser = WireGuardManager.getActiveSocksUser(ctx);
 

@@ -318,6 +318,57 @@ public final class PrivilegeBridge {
      * Executes a privileged command strictly via the persistent loopback {@code wgplus_daemon}
      * without ever spawning a new {@code su} child process or triggering Magisk/KernelSU toasts.
      */
+    public static boolean writeFileViaDaemon(
+            Context context,
+            String targetPath,
+            int uid,
+            int gid,
+            int octalMode,
+            byte[] payload,
+            int timeoutMs
+    ) {
+        if (context == null || targetPath == null || targetPath.isEmpty()
+                || payload == null || payload.length < 1 || payload.length > DaemonProcessHelper.MAX_WRITE_FILE_BYTES
+                || uid < 0 || gid < 0
+                || (octalMode & 0077) != 0 || octalMode != 0600
+                || targetPath.indexOf('\r') >= 0 || targetPath.indexOf('\n') >= 0
+                || targetPath.indexOf('\0') >= 0 || targetPath.indexOf(' ') >= 0
+                || targetPath.indexOf('\t') >= 0) {
+            return false;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return false;
+        }
+        SharedPreferences p = cachePrefs(context);
+        int port = p.getInt(KEY_DAEMON_PORT, -1);
+        String token = p.getString(KEY_DAEMON_TOKEN, null);
+        if (port <= 0 || token == null || token.isEmpty()) {
+            return false;
+        }
+        String header = token + " WRITE_FILE " + uid + " " + gid + " "
+                + Integer.toOctalString(octalMode) + " " + payload.length + " " + targetPath + "\n";
+        try (Socket sock = new Socket()) {
+            sock.connect(new InetSocketAddress("127.0.0.1", port), Math.min(500, Math.max(400, timeoutMs)));
+            sock.setSoTimeout(Math.max(400, timeoutMs));
+            java.io.OutputStream out = sock.getOutputStream();
+            out.write(header.getBytes(StandardCharsets.UTF_8));
+            out.write(payload);
+            out.flush();
+            BufferedReader r = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
+            String line = r.readLine();
+            if (line != null && line.startsWith("OK")) {
+                long now = System.currentTimeMillis();
+                p.edit().putLong(KEY_DAEMON_SEEN_MS, now).apply();
+                sLastDaemonAlive = true;
+                sLastDaemonPingMs = now;
+                return true;
+            }
+            return false;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static ShellResult runDaemonOnlyCommand(Context context, String command, int timeoutMs) {
         if (context == null || command == null || command.isEmpty()) {
             return null;
