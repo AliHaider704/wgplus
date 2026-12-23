@@ -1,6 +1,6 @@
 module wgbridge
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/Diniboy1123/connect-ip-go v0.0.0-20261213152932-780f1c005fe0

@@ -1029,6 +1029,23 @@ func (s *winVoipTunSession) runReadLoop() {
 			}
 			dstAddr := &net.UDPAddr{IP: net.IP(dstIP6[:]), Port: int(dstPort)}
 			if nw, wErr := entry.pConn.WriteTo(payload, dstAddr); wErr != nil {
+				key := voipTunNatKey{clientIP: srcIP6, srcPort: srcPort, isV6: true}
+				s.natMu.Lock()
+				if cur, ok := s.nat[key]; ok && cur == entry {
+					cur.close()
+					delete(s.nat, key)
+				}
+				s.natMu.Unlock()
+				_, liveDialer, _ = s.getLiveDialer()
+				if fnet, isFn := liveDialer.(*fastNet); isFn && fnet.SupportsIPv6() {
+					if fresh, fErr := s.getOrCreateNatEntry(srcIP6, dstIP6, true, srcPort, dstPort, liveDialer, nowNano); fErr == nil {
+						if nw2, wErr2 := fresh.pConn.WriteTo(payload, dstAddr); wErr2 == nil {
+							udpPacketsTx.Add(1)
+							recordClientTx(s.statEnt, nw2)
+							continue
+						}
+					}
+				}
 				udpSendErrors.Add(1)
 			} else {
 				udpPacketsTx.Add(1)

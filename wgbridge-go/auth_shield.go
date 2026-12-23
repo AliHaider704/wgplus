@@ -36,8 +36,7 @@ type authStrikeEntry struct {
 var (
 	authShieldMu       sync.Mutex
 	authStrikesByPeer  = make(map[string]authStrikeEntry)
-	authGlobalWinStart int64
-	authGlobalWinFails int
+	authGlobalFailTimes []int64
 	authTarpitSem      = make(chan struct{}, authTarpitMaxSlots)
 	socksAuthTarpitted atomic.Uint64
 	authStormUntilNano atomic.Int64
@@ -81,8 +80,7 @@ func isAuthStormActive() bool {
 func resetAuthShield() {
 	authShieldMu.Lock()
 	clear(authStrikesByPeer)
-	authGlobalWinStart = 0
-	authGlobalWinFails = 0
+	authGlobalFailTimes = nil
 	authShieldMu.Unlock()
 	authStormUntilNano.Store(0)
 	socksAuthTarpitted.Store(0)
@@ -108,11 +106,16 @@ func recordAuthSuccessScoped(addr net.Addr, scope string) {
 			anyActiveStorm = true
 		}
 	}
-	if authGlobalWinStart > 0 && nowNano-authGlobalWinStart > int64(authGlobalFloodWin) {
-		authGlobalWinStart = 0
-		authGlobalWinFails = 0
+	cutoff := nowNano - int64(authGlobalFloodWin)
+	keep := 0
+	for _, ts := range authGlobalFailTimes {
+		if ts >= cutoff {
+			authGlobalFailTimes[keep] = ts
+			keep++
+		}
 	}
-	if authGlobalWinFails >= authGlobalFloodThresh {
+	authGlobalFailTimes = authGlobalFailTimes[:keep]
+	if len(authGlobalFailTimes) >= authGlobalFloodThresh {
 		anyActiveStorm = true
 	}
 	if !anyActiveStorm {
@@ -137,28 +140,51 @@ func recordAuthStrikeAndDelayScoped(addr net.Addr, scope string) time.Duration {
 	}
 	ent.fails++
 	ent.lastFailNano = nowNano
-	if len(authStrikesByPeer) > 64 {
+	if _, exists := authStrikesByPeer[key]; !exists && len(authStrikesByPeer) >= 64 {
 		for k, v := range authStrikesByPeer {
 			if v.lastFailNano < decayCutoff {
 				delete(authStrikesByPeer, k)
 			}
 		}
-		if len(authStrikesByPeer) > 64 {
-			clear(authStrikesByPeer)
+		for len(authStrikesByPeer) >= 64 {
+			var oldestKey string
+			var oldestTs int64
+			first := true
+			for k, v := range authStrikesByPeer {
+				if first || v.lastFailNano < oldestTs {
+					oldestKey = k
+					oldestTs = v.lastFailNano
+					first = false
+				}
+			}
+			if first {
+				break
+			}
+			delete(authStrikesByPeer, oldestKey)
 		}
 	}
 	authStrikesByPeer[key] = ent
 	fails := ent.fails
 
-	// Track aggregate sliding-window failures across rotating scopes to stop brute-force floods.
-	if authGlobalWinStart == 0 || nowNano-authGlobalWinStart > int64(authGlobalFloodWin) {
-		authGlobalWinStart = nowNano
-		authGlobalWinFails = 1
-	} else {
-		authGlobalWinFails++
+	// Track aggregate sliding-window failures across rotating scopes (bounded to 64 timestamps).
+	cutoff := nowNano - int64(authGlobalFloodWin)
+	keep := 0
+	for _, ts := range authGlobalFailTimes {
+		if ts >= cutoff {
+			authGlobalFailTimes[keep] = ts
+			keep++
+		}
 	}
-	globalFlood := authGlobalWinFails >= authGlobalFloodThresh
-	globalOverflow := authGlobalWinFails - authGlobalFloodThresh
+	authGlobalFailTimes = authGlobalFailTimes[:keep]
+	if len(authGlobalFailTimes) >= 64 {
+		copy(authGlobalFailTimes, authGlobalFailTimes[1:])
+		authGlobalFailTimes[len(authGlobalFailTimes)-1] = nowNano
+	} else {
+		authGlobalFailTimes = append(authGlobalFailTimes, nowNano)
+	}
+	globalCount := len(authGlobalFailTimes)
+	globalFlood := globalCount >= authGlobalFloodThresh
+	globalOverflow := globalCount - authGlobalFloodThresh
 	authShieldMu.Unlock()
 
 	effectiveOver := fails - authPenaltyFreeGrace - 1

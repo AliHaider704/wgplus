@@ -44,6 +44,8 @@ type compactDiagEntry struct {
 	Category  string `json:"cat"`
 	Code      string `json:"code"`
 	Message   string `json:"msg"`
+	CorrID    string `json:"corrId,omitempty"`
+	OpEpoch   int64  `json:"opEpoch,omitempty"`
 }
 
 type endpointScoreEntry struct {
@@ -98,7 +100,7 @@ func compactDiagEntries(entries []diagEntry, maxOut int) []compactDiagEntry {
 			cnt = 1
 		}
 		lastTs := e.LastTs
-		if n := len(out); n > 0 && out[n-1].Category == e.Category && out[n-1].Code == e.Code && out[n-1].Message == e.Message {
+		if n := len(out); n > 0 && out[n-1].Category == e.Category && out[n-1].Code == e.Code && out[n-1].Message == e.Message && out[n-1].CorrID == e.CorrID && out[n-1].OpEpoch == e.OpEpoch {
 			if out[n-1].Count == 0 {
 				out[n-1].Count = 1
 			}
@@ -112,7 +114,7 @@ func compactDiagEntries(entries []diagEntry, maxOut int) []compactDiagEntry {
 		}
 		msg := e.Message
 		if e.Category == "PANIC" {
-			msg = truncateUTF8(RedactDiagnosticText(strings.TrimSpace(msg)), 1200)
+			msg = truncateUTF8(RedactDiagnosticText(strings.TrimSpace(msg)), safeGoMaxDumpChars)
 		} else {
 			msg = sanitizeDiagMessage(msg)
 		}
@@ -123,6 +125,8 @@ func compactDiagEntries(entries []diagEntry, maxOut int) []compactDiagEntry {
 			Category:  e.Category,
 			Code:      e.Code,
 			Message:   msg,
+			CorrID:    e.CorrID,
+			OpEpoch:   e.OpEpoch,
 		})
 	}
 	if maxOut > 0 && len(out) > maxOut {

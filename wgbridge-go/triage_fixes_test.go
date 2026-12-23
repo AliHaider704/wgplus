@@ -279,6 +279,10 @@ func TestAutoModeCloudflareFallbackNeverPassesRawHostnameToUapi(t *testing.T) {
 	if bad, err := resolveFallbackWireGuardEndpoint(ctx, "custom.invalid:51820", nil, false, true); err == nil {
 		t.Fatalf("expected error for unresolved non-Cloudflare hostname, got %q", bad)
 	}
+	// Even when isCfSmart=true (e.g., custom AWG host with Transport set), non-CF hosts must NOT fall back to Cloudflare WARP IP.
+	if bad, err := resolveFallbackWireGuardEndpoint(ctx, "custom.awg.invalid:51820", []string{"162.159.193.5:500"}, true, true); err == nil {
+		t.Fatalf("expected error for unresolved non-Cloudflare host even with isCfSmart=true, got %q", bad)
+	}
 }
 
 func TestBoundedDnsCachesEvictAndCapEntries(t *testing.T) {

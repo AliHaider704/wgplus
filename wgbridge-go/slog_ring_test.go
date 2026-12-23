@@ -106,3 +106,69 @@ func TestSafeGoRecoversPanicAndRedactsTopGoroutines(t *testing.T) {
 		t.Fatalf("expected top-10 goroutine summary in PANIC entry: %s", raw)
 	}
 }
+
+func TestSafeGoTopGSurvivesLongPanicStackAndNoTrailingSep(t *testing.T) {
+	ClearDiagnostics()
+	defer ClearDiagnostics()
+
+	// Verify summarizeTopGoroutines never emits a trailing " ;; " separator.
+	longStacks := strings.Repeat("goroutine 1 [running]:\nmain.fn()\n\t/path/to/very/long/file.go:123\n\n", 30)
+	summary := summarizeTopGoroutines(longStacks, 10)
+	if len(summary) > safeGoTopGMaxBytes {
+		t.Fatalf("expected topG summary <= %d bytes, got %d", safeGoTopGMaxBytes, len(summary))
+	}
+	if strings.HasSuffix(summary, " ;; ") || strings.HasSuffix(summary, ";;") {
+		t.Fatalf("summarizeTopGoroutines emitted trailing separator: %q", summary)
+	}
+
+	// Verify compactDiagEntry preserves CorrID and OpEpoch and refuses to fold different correlations.
+	SetCorrelationContext("corr-a", 1)
+	RecordDiag("INFO", "STEP", "same message")
+	SetCorrelationContext("corr-b", 2)
+	RecordDiag("INFO", "STEP", "same message")
+	SetCorrelationContext("", 0)
+
+	diagMu.Lock()
+	compacted := compactDiagEntries(diagEntries, 16)
+	diagMu.Unlock()
+	if len(compacted) != 2 {
+		t.Fatalf("expected 2 un-folded entries for distinct corrId/opEpoch, got %d: %+v", len(compacted), compacted)
+	}
+	if compacted[0].CorrID != "corr-a" || compacted[0].OpEpoch != 1 || compacted[1].CorrID != "corr-b" || compacted[1].OpEpoch != 2 {
+		t.Fatalf("compactDiagEntry dropped corrId/opEpoch: %+v", compacted)
+	}
+
+	// Deep recursion guarantees a long self-stack; topG= must still survive inside 1600B PANIC cap.
+	done := make(chan struct{})
+	var recurse func(n int)
+	recurse = func(n int) {
+		if n <= 0 {
+			panic("deep-panic-" + strings.Repeat("X", 200))
+		}
+		recurse(n - 1)
+	}
+	SafeGo("deep_boom", func() {
+		defer close(done)
+		recurse(20)
+	})
+	<-done
+	deadline := time.Now().Add(2 * time.Second)
+	for getRecoveredPanicCount() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	diagMu.Lock()
+	compErr := compactDiagEntries(diagErrorEntries, 16)
+	diagMu.Unlock()
+	foundTopG := false
+	for _, e := range compErr {
+		if e.Category == "PANIC" && e.Code == "deep_boom" && strings.Contains(e.Message, "topG=") {
+			foundTopG = true
+			if len(e.Message) > safeGoMaxDumpChars+3 { // +3 for optional "..." suffix from truncateUTF8
+				t.Fatalf("PANIC entry exceeded cap: len=%d", len(e.Message))
+			}
+		}
+	}
+	if !foundTopG {
+		t.Fatalf("expected topG= to survive long panic stack in compacted error ring: %+v", compErr)
+	}
+}

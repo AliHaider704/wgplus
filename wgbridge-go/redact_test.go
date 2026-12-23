@@ -49,3 +49,48 @@ func TestRedactDiagnosticTextScrubsSecretsAndPublicIPsWhileKeepingLoopbackAndCou
 		t.Fatalf("sanitizeDiagMessage diverged from RedactDiagnosticText:\ngot:  %q\nwant: %q", got, out)
 	}
 }
+
+func TestRedactDiagnosticTextClosesExtendedGaps(t *testing.T) {
+	in := strings.Join([]string{
+		`{"token": "json secret token 123", "api_key": "sk-live-abc123"}`,
+		`password="pass with spaces"`,
+		`Authorization: Basic dXNlcjpzZWNyZXQ=`,
+		`Cookie: session=abc987xyz`,
+		`bare=162.159.192.1`,
+		`adj=1.1.1.1,8.8.8.8`,
+		`v4mapped=::ffff:162.159.192.1`,
+		`v4mapped_loop=::ffff:127.0.0.1`,
+		`loop=127.0.0.1`,
+		`unspec=0.0.0.0`,
+		`go=1.27.5`,
+		`ver=v1.2.3.4`,
+	}, " ")
+
+	out := RedactDiagnosticText(in)
+
+	for _, leaked := range []string{
+		"json secret token 123",
+		"sk-live-abc123",
+		"pass with spaces",
+		"dXNlcjpzZWNyZXQ=",
+		"abc987xyz",
+		"162.159.192.1",
+		"1.1.1.1",
+		"8.8.8.8",
+	} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("expected %q redacted from %q", leaked, out)
+		}
+	}
+
+	for _, keep := range []string{
+		"127.0.0.1",
+		"0.0.0.0",
+		"1.27.5",
+		"v1.2.3.4",
+	} {
+		if !strings.Contains(out, keep) {
+			t.Fatalf("expected %q preserved in %q", keep, out)
+		}
+	}
+}

@@ -67,6 +67,9 @@ func ArmHubLease(ownerID string, leaderEpoch int64, ttlMs int64) bool {
 	if leaderEpoch < cur {
 		return false
 	}
+	if leaderEpoch == cur && hubLeaseArmed.Load() && hubLeaseDeadlineBootNs.Load() <= 0 {
+		return false
+	}
 	hubLeaseEpoch.Store(leaderEpoch)
 	hubLeaseOwnerID = sanitizeOwnerID(ownerID)
 	hubLeaseDeadlineBootNs.Store(bootTimeNano() + ttlMs*nsPerMs)
@@ -81,7 +84,7 @@ func RenewHubLease(leaderEpoch int64, ttlMs int64) bool {
 	}
 	hubLeaseMu.Lock()
 	defer hubLeaseMu.Unlock()
-	if !hubLeaseArmed.Load() || hubLeaseEpoch.Load() != leaderEpoch {
+	if !hubLeaseArmed.Load() || hubLeaseEpoch.Load() != leaderEpoch || hubLeaseDeadlineBootNs.Load() <= 0 {
 		return false
 	}
 	hubLeaseDeadlineBootNs.Store(bootTimeNano() + ttlMs*nsPerMs)
@@ -91,10 +94,20 @@ func RenewHubLease(leaderEpoch int64, ttlMs int64) bool {
 // RevokeHubLease immediately closes the send-gate for the current or higher leaderEpoch
 // without lowering the epoch fence, guaranteeing stale leaders drop outbound packets instantly.
 func RevokeHubLease(leaderEpoch int64) bool {
+	return revokeHubLeaseAndRun(leaderEpoch, nil)
+}
+
+// revokeHubLeaseAndRun atomically fences the epoch and runs teardown under hubLeaseMu so a
+// concurrent ArmHubLease(epoch+1) cannot be killed by a stale yield's teardown window.
+// Callbacks must never acquire hubLeaseMu or call GetHubLeaseStateJSON.
+func revokeHubLeaseAndRun(leaderEpoch int64, teardown func()) bool {
+	if leaderEpoch <= 0 {
+		return false
+	}
 	hubLeaseMu.Lock()
 	defer hubLeaseMu.Unlock()
 	cur := hubLeaseEpoch.Load()
-	if leaderEpoch > 0 && leaderEpoch < cur {
+	if leaderEpoch < cur {
 		return false
 	}
 	hubLeaseDeadlineBootNs.Store(0)
@@ -102,6 +115,9 @@ func RevokeHubLease(leaderEpoch int64) bool {
 		hubLeaseEpoch.Store(leaderEpoch)
 	}
 	hubLeaseArmed.Store(true)
+	if teardown != nil {
+		teardown()
+	}
 	return true
 }
 
@@ -134,9 +150,12 @@ func GetHubLeaseEpoch() int64 {
 }
 
 func getHubLeaseDiagSummary() map[string]any {
+	hubLeaseMu.RLock()
 	armed := hubLeaseArmed.Load()
 	epoch := hubLeaseEpoch.Load()
 	deadline := hubLeaseDeadlineBootNs.Load()
+	owner := hubLeaseOwnerID
+	hubLeaseMu.RUnlock()
 	nowNs := bootTimeNano()
 	var remainingMs int64
 	expired := false
@@ -152,9 +171,6 @@ func getHubLeaseDiagSummary() map[string]any {
 			remainingMs = rem
 		}
 	}
-	hubLeaseMu.RLock()
-	owner := hubLeaseOwnerID
-	hubLeaseMu.RUnlock()
 	return map[string]any{
 		"armed":       armed,
 		"ownerId":     owner,

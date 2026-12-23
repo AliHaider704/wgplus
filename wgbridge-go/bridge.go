@@ -1513,7 +1513,7 @@ func resolveFallbackWireGuardEndpoint(ctx context.Context, rawEp string, rankedE
 			}
 		}
 	}
-	if isCfSmart {
+	if isCfSmart && (ep == "" || isCloudflareWarpEndpoint(ep, "")) {
 		for _, cand := range rankedEps {
 			if _, canon, err := parseValidatedEndpointAddrPort(cand); err == nil {
 				return canon, nil

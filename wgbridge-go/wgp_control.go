@@ -77,7 +77,7 @@ func SendLocalWgp1Command(muxPort int, socksPass string, command string, timeout
 
 func sendLocalWgp1CommandLimit(muxPort int, socksPass string, command string, timeoutMs int, maxBytes int) string {
 	cmd := strings.TrimSpace(command)
-	if muxPort < 1 || muxPort > 65535 || cmd == "" {
+	if muxPort < 1 || muxPort > 65535 || cmd == "" || strings.ContainsAny(cmd, "\r\n") {
 		return ""
 	}
 	if maxBytes < 512 {
@@ -90,6 +90,9 @@ func sendLocalWgp1CommandLimit(muxPort int, socksPass string, command string, ti
 	}
 	timeout := time.Duration(timeoutMs) * time.Millisecond
 	passTok := strings.TrimSpace(socksPass)
+	if strings.ContainsAny(passTok, "\r\n") {
+		return ""
+	}
 	if passTok == "" {
 		passTok = "-"
 	}
@@ -144,7 +147,7 @@ func RequestRemoteDiagnosticsBundleJSON(muxPort int, socksPass string) string {
 // port-preserving loopback relay ("ip:port") for targetHost:targetPort.
 func RequestRemoteVoipRelayAddr(muxPort int, socksPass string, targetHost string, targetPort int) string {
 	host := strings.TrimSpace(targetHost)
-	if muxPort < 1 || muxPort > 65535 || host == "" || targetPort < 1 || targetPort > 65535 {
+	if muxPort < 1 || muxPort > 65535 || host == "" || strings.ContainsAny(host, "\r\n") || targetPort < 1 || targetPort > 65535 {
 		return ""
 	}
 	resp := SendLocalWgp1Command(muxPort, socksPass, fmt.Sprintf("VOIP_RELAY_ADDR %s %d", host, targetPort), 650)
@@ -198,7 +201,7 @@ func RequestRemoteYieldStatus(muxPort int, socksPass string) string {
 
 // RequestRemoteTunnelYieldEpoch requests an epoch-fenced yield over WGP1 v2.
 func RequestRemoteTunnelYieldEpoch(muxPort int, socksPass string, epoch int64) bool {
-	if muxPort < 1 || muxPort > 65535 || epoch < 0 {
+	if muxPort < 1 || muxPort > 65535 || epoch <= 0 {
 		return false
 	}
 	resp := SendLocalWgp1Command(muxPort, socksPass, fmt.Sprintf("YIELD_EPOCH %d", epoch), 800)
@@ -227,10 +230,12 @@ func handleWgpControlConn(client net.Conn, firstByte byte) {
 	buf := make([]byte, 512)
 	buf[0] = firstByte
 	n := 1
+	gotNewline := false
 	for n < len(buf) {
 		rn, err := client.Read(buf[n : n+1])
 		if rn > 0 {
 			if buf[n] == '\n' {
+				gotNewline = true
 				break
 			}
 			n++
@@ -238,6 +243,10 @@ func handleWgpControlConn(client net.Conn, firstByte byte) {
 		if err != nil {
 			break
 		}
+	}
+	if !gotNewline && n >= len(buf) {
+		_, _ = client.Write([]byte("ERR LINE_TOO_LONG\n"))
+		return
 	}
 	line := strings.TrimSpace(string(buf[:n]))
 	fields := strings.Fields(line)
@@ -320,22 +329,19 @@ func handleWgpControlConn(client net.Conn, firstByte byte) {
 			return
 		}
 		epoch, eErr := strconv.ParseInt(fields[3], 10, 64)
-		if eErr != nil || epoch < 0 {
+		if eErr != nil || epoch <= 0 {
 			_, _ = client.Write([]byte("ERR ARGS\n"))
 			return
 		}
-		if epoch > 0 && epoch < GetHubLeaseEpoch() {
+		if !revokeHubLeaseAndRun(epoch, func() {
+			SetKillSwitchArmed(false)
+			StopKillSwitchGuard()
+			StopTunnel()
+			yieldedExternal.Store(true)
+		}) {
 			_, _ = client.Write([]byte("ERR STALE_EPOCH\n"))
 			return
 		}
-		if !RevokeHubLease(epoch) {
-			_, _ = client.Write([]byte("ERR STALE_EPOCH\n"))
-			return
-		}
-		SetKillSwitchArmed(false)
-		StopKillSwitchGuard()
-		StopTunnel()
-		yieldedExternal.Store(true)
 		RecordDiag("TUNNEL", "YIELDED", fmt.Sprintf("released local mux on authenticated YIELD_EPOCH epoch=%d", epoch))
 		_, _ = fmt.Fprintf(client, "OK YIELDED %d\n", epoch)
 	case "SET_CORR":

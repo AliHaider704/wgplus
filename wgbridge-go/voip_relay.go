@@ -630,7 +630,7 @@ func (r *voipRelay) runUdpLoop() {
 		if hasDec && dec.allowed && nowNano < dec.expiresNano {
 			allowed = true
 		} else {
-			allowed = invokeUdpPeerGuard(srcAddr, voipRelayClientID)
+			allowed = invokeUdpPeerGuard(srcAddr, "local-client")
 			if allowed {
 				if len(guardCache) > 256 {
 					clear(guardCache)

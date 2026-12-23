@@ -88,3 +88,51 @@ func TestHubLeaseEpochFencingAndSendGate(t *testing.T) {
 		t.Fatal("expected disarmed lease to re-open send-gate")
 	}
 }
+
+func TestHubLeaseRejectsZeroEpochAndRevokedResurrection(t *testing.T) {
+	DisarmHubLease()
+	defer DisarmHubLease()
+
+	baseEpoch := GetHubLeaseEpoch() + 10
+	if !ArmHubLease("org.telegram.plus", baseEpoch, 5000) {
+		t.Fatal("expected ArmHubLease to succeed")
+	}
+
+	// epoch <= 0 must be rejected by RevokeHubLease.
+	if RevokeHubLease(0) {
+		t.Fatal("RevokeHubLease(0) must fail")
+	}
+	if RevokeHubLease(-5) {
+		t.Fatal("RevokeHubLease(-5) must fail")
+	}
+	if !IsHubLeaseSendAllowed() {
+		t.Fatal("rejected RevokeHubLease(0/-5) must not close send-gate")
+	}
+
+	// Revoke current epoch cleanly.
+	if !RevokeHubLease(baseEpoch) {
+		t.Fatal("expected RevokeHubLease(baseEpoch) to succeed")
+	}
+	if IsHubLeaseSendAllowed() {
+		t.Fatal("expected send-gate closed after RevokeHubLease")
+	}
+
+	// Revoked lease must NOT be resurrected via RenewHubLease or same-epoch ArmHubLease.
+	if RenewHubLease(baseEpoch, 5000) {
+		t.Fatal("RenewHubLease must reject a revoked lease")
+	}
+	if ArmHubLease("org.telegram.resurrect", baseEpoch, 5000) {
+		t.Fatal("ArmHubLease must reject leaderEpoch <= cur when current epoch is revoked")
+	}
+	if IsHubLeaseSendAllowed() {
+		t.Fatal("send-gate must remain closed after rejected resurrection attempts")
+	}
+
+	// Strictly advancing the epoch may re-arm cleanly.
+	if !ArmHubLease("org.telegram.next", baseEpoch+1, 5000) {
+		t.Fatal("ArmHubLease with strictly higher epoch must succeed after revocation")
+	}
+	if !IsHubLeaseSendAllowed() {
+		t.Fatal("expected send-gate open after strictly advancing epoch")
+	}
+}

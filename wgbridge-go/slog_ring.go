@@ -15,6 +15,8 @@ const (
 	diagStormTailScan   = 16
 	safeGoMaxGoroutines = 10
 	safeGoMaxStackBytes = 64 * 1024
+	safeGoSelfMaxBytes  = 450
+	safeGoTopGMaxBytes  = 1150
 	safeGoMaxDumpChars  = 1600
 )
 
@@ -126,8 +128,8 @@ func appendDiagEntryLocked(buf *[]diagEntry, maxEntries int, entry diagEntry, no
 	return false
 }
 
-// summarizeTopGoroutines extracts at most maxCount goroutine stack snippets from runtime.Stack(all=true),
-// redacts sensitive values, and bounds the total output string length.
+// summarizeTopGoroutines extracts at most maxCount goroutine stack snippets from runtime.Stack(all=true)
+// and bounds the total output string length without trailing separators.
 func summarizeTopGoroutines(allStacks string, maxCount int) string {
 	if maxCount <= 0 {
 		maxCount = safeGoMaxGoroutines
@@ -148,11 +150,18 @@ func summarizeTopGoroutines(allStacks string, maxCount int) string {
 			lines = lines[:3]
 		}
 		snippet := strings.Join(lines, " | ")
+		sepLen := 0
 		if b.Len() > 0 {
-			b.WriteString(" ;; ")
+			sepLen = 4 // len(" ;; ")
 		}
-		if b.Len()+len(snippet) > safeGoMaxDumpChars {
+		if b.Len()+sepLen+len(snippet) > safeGoTopGMaxBytes {
+			if written == 0 {
+				b.WriteString(truncateUTF8(snippet, safeGoTopGMaxBytes-3))
+			}
 			break
+		}
+		if sepLen > 0 {
+			b.WriteString(" ;; ")
 		}
 		b.WriteString(snippet)
 		written++
@@ -160,7 +169,7 @@ func summarizeTopGoroutines(allStacks string, maxCount int) string {
 			break
 		}
 	}
-	return RedactDiagnosticText(b.String())
+	return b.String()
 }
 
 // SafeGo launches fn in a goroutine guarded by panic recovery. On panic, it captures and redacts
@@ -185,9 +194,11 @@ func SafeGo(name string, fn func()) {
 				if len(selfLines) > 6 {
 					selfLines = selfLines[:6]
 				}
+				selfPart := truncateUTF8(strings.Join(selfLines, " | "), safeGoSelfMaxBytes-3)
 				top10 := summarizeTopGoroutines(string(allBuf[:an]), safeGoMaxGoroutines)
-				msg := RedactDiagnosticText(fmt.Sprintf("panic=%v stack=%s topG=%s", r, strings.Join(selfLines, " | "), top10))
-				recordDiagInternal("PANIC", label, truncateUTF8(msg, 1200))
+				prefix := fmt.Sprintf("panic=%v stack=%s topG=", r, selfPart)
+				msg := RedactDiagnosticText(prefix + top10)
+				recordDiagInternal("PANIC", label, truncateUTF8(msg, safeGoMaxDumpChars))
 				recoveredPanicCount.Add(1)
 			}
 		}()

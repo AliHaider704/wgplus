@@ -589,3 +589,43 @@ func TestVoipRelayStunTurnTcpToUdpBridge(t *testing.T) {
 		t.Fatalf("expected 4-byte padded 12B ChannelData over TCP, got %x", chanTcpResp)
 	}
 }
+
+func TestVoipEndpointRelayUsesLocalClientGuardLabel(t *testing.T) {
+	StopAllVoipRelays()
+	defer StopAllVoipRelays()
+
+	var gotLabel string
+	SetUdpPeerGuard(func(_ *net.UDPAddr, expectedLabel string) bool {
+		gotLabel = expectedLabel
+		return true
+	})
+	defer SetUdpPeerGuard(nil)
+
+	udpSrv, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP: %v", err)
+	}
+	defer udpSrv.Close()
+	targetPort := udpSrv.LocalAddr().(*net.UDPAddr).Port
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	localPort := startVoipEndpointRelayWithDialer(ctx, localNetDialer{}, "127.0.0.1", targetPort)
+	if localPort <= 0 {
+		t.Fatalf("expected valid local relay port, got %d", localPort)
+	}
+	cli, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: localPort})
+	if err != nil {
+		t.Fatalf("DialUDP: %v", err)
+	}
+	defer cli.Close()
+	_, _ = cli.Write([]byte("guard-check"))
+
+	deadline := time.Now().Add(1 * time.Second)
+	for gotLabel == "" && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if gotLabel != "local-client" {
+		t.Fatalf("expected VoIP relay UDP peer guard label \"local-client\", got %q", gotLabel)
+	}
+}

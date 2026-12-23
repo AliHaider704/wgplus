@@ -119,3 +119,93 @@ func TestStartKillSwitchGuardEphemeralAvoids48729(t *testing.T) {
 		t.Fatalf("expected GetKillSwitchPort()==%d, got %d", port, GetKillSwitchPort())
 	}
 }
+
+func TestWgp1YieldEpochRejectsZeroAndSerializesClaim(t *testing.T) {
+	StopTunnel()
+	StopKillSwitchGuard()
+	DisarmHubLease()
+	SetSocksAuth("wg", "wgp2-secret")
+	defer func() {
+		StopTunnel()
+		StopKillSwitchGuard()
+		DisarmHubLease()
+		SetSocksAuth("", "")
+	}()
+
+	epoch := GetHubLeaseEpoch() + 10
+	if resp := runWgp1TestCmd(fmt.Sprintf("WGP1 wgp2-secret LEASE_CLAIM %d 5000 org.telegram.plus\n", epoch)); !strings.HasPrefix(resp, "OK ") {
+		t.Fatalf("expected LEASE_CLAIM OK, got %q", resp)
+	}
+
+	// epoch=0 bypass must be rejected on both server and client helper.
+	if resp := runWgp1TestCmd("WGP1 wgp2-secret YIELD_EPOCH 0\n"); resp != "ERR ARGS" {
+		t.Fatalf("expected ERR ARGS for YIELD_EPOCH 0, got %q", resp)
+	}
+	if RequestRemoteTunnelYieldEpoch(48729, "wgp2-secret", 0) {
+		t.Fatal("RequestRemoteTunnelYieldEpoch with epoch=0 must return false")
+	}
+	if !IsHubLeaseSendAllowed() {
+		t.Fatal("rejected YIELD_EPOCH 0 must not close send-gate")
+	}
+
+	// Stress the TOCTOU window between YIELD_EPOCH(e) and concurrent LEASE_CLAIM(e+1):
+	// if LEASE_CLAIM(e+1) runs and simulates StartTunnel clearing yieldedExternal,
+	// a serialized YIELD_EPOCH(e) must never flip yieldedExternal back to true afterwards.
+	for i := 0; i < 200; i++ {
+		e := GetHubLeaseEpoch() + 2
+		if !ArmHubLease("org.telegram.old", e, 5000) {
+			t.Fatalf("iter %d: failed arming epoch %d", i, e)
+		}
+		yieldedExternal.Store(false)
+		startCh := make(chan struct{})
+		doneCh := make(chan struct{}, 2)
+		var claimOK bool
+		go func() {
+			defer func() { doneCh <- struct{}{} }()
+			<-startCh
+			_ = runWgp1TestCmd(fmt.Sprintf("WGP1 wgp2-secret YIELD_EPOCH %d\n", e))
+		}()
+		go func() {
+			defer func() { doneCh <- struct{}{} }()
+			<-startCh
+			resp := runWgp1TestCmd(fmt.Sprintf("WGP1 wgp2-secret LEASE_CLAIM %d 5000 org.telegram.new\n", e+1))
+			if strings.HasPrefix(resp, "OK ") {
+				claimOK = true
+				yieldedExternal.Store(false)
+			}
+		}()
+		close(startCh)
+		<-doneCh
+		<-doneCh
+		if claimOK && WasTunnelYieldedExternally() {
+			t.Fatalf("iter %d: stale YIELD_EPOCH(%d) clobbered yieldedExternal after LEASE_CLAIM(%d) succeeded", i, e, e+1)
+		}
+	}
+}
+
+func TestWgp1RejectsCRLFAndOverlongLine(t *testing.T) {
+	SetSocksAuth("wg", "wgp2-secret")
+	defer SetSocksAuth("", "")
+
+	if got := sendLocalWgp1CommandLimit(48729, "wgp2-secret", "STATUS\nWGP1 wgp2-secret YIELD", 200, 512); got != "" {
+		t.Fatalf("expected CRLF-injected command rejected, got %q", got)
+	}
+	if got := RequestRemoteVoipRelayAddr(48729, "wgp2-secret", "1.2.3.4\r\nWGP1", 3478); got != "" {
+		t.Fatalf("expected CRLF-injected voip relay host rejected, got %q", got)
+	}
+
+	overlong := "WGP1 wgp2-secret " + strings.Repeat("A", 600) + "\n"
+	cConn, sConn := net.Pipe()
+	go func() {
+		defer sConn.Close()
+		handleWgpControlConn(sConn, overlong[0])
+	}()
+	go func() {
+		_, _ = io.WriteString(cConn, overlong[1:])
+	}()
+	line, _ := bufio.NewReader(cConn).ReadString('\n')
+	_ = cConn.Close()
+	if resp := strings.TrimSpace(line); resp != "ERR LINE_TOO_LONG" {
+		t.Fatalf("expected ERR LINE_TOO_LONG, got %q", resp)
+	}
+}
