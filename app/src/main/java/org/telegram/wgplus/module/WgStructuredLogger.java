@@ -16,8 +16,6 @@ import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -495,22 +493,9 @@ public final class WgStructuredLogger {
                 File active = new File(logDir, ACTIVE_LOG_FILE);
                 File backup = new File(logDir, BACKUP_LOG_FILE);
                 if (active.exists() && active.length() + lineBytes.length > MAX_LOG_FILE_BYTES) {
-                    try {
-                        Files.move(active.toPath(), backup.toPath(),
-                                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                    } catch (Throwable atomicErr) {
-                        try {
-                            Files.move(active.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                        } catch (Throwable moveErr) {
-                            if (backup.exists()) {
-                                //noinspection ResultOfMethodCallIgnored
-                                backup.delete();
-                            }
-                            //noinspection ResultOfMethodCallIgnored
-                            active.renameTo(backup);
-                        }
+                    if (WgKeystoreCrypto.renameReplacing(active, backup)) {
+                        chmod0600Quiet(backup);
                     }
-                    chmod0600Quiet(backup);
                 }
                 try (FileOutputStream fos = new FileOutputStream(active, true)) {
                     fos.write(lineBytes);

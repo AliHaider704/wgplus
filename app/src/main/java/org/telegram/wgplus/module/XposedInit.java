@@ -280,7 +280,11 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
         }
     }
 
-    private static void registerSmartKeepaliveLifecycle(final Context hostAppCtx, final ClassLoader telegramClassLoader) {
+    static void registerSmartKeepaliveLifecycle(final Context hostAppCtx, final ClassLoader telegramClassLoader) {
+        registerSmartKeepaliveLifecycle(hostAppCtx, MODULE_PATH, telegramClassLoader);
+    }
+
+    static void registerSmartKeepaliveLifecycle(final Context hostAppCtx, final String modulePath, final ClassLoader telegramClassLoader) {
         if (sLifecycleRegistered || hostAppCtx == null) {
             return;
         }
@@ -292,7 +296,8 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
         }
         sLifecycleRegistered = true;
         final Application app = (Application) appCandidate;
-        WgHealthAndContinuity.registerScreenPreWarmReceiverIfNeeded(hostAppCtx, MODULE_PATH, telegramClassLoader);
+        final String effModulePath = (modulePath != null && !modulePath.isEmpty()) ? modulePath : MODULE_PATH;
+        WgHealthAndContinuity.registerScreenPreWarmReceiverIfNeeded(hostAppCtx, effModulePath, telegramClassLoader);
         final AtomicInteger startedCount = new AtomicInteger(0);
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override
@@ -302,7 +307,7 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
             @Override
             public void onActivityStarted(Activity activity) {
                 if (startedCount.incrementAndGet() == 1) {
-                    WireGuardManager.onAppForegroundStateChanged(hostAppCtx, MODULE_PATH, telegramClassLoader, true);
+                    WireGuardManager.onAppForegroundStateChanged(hostAppCtx, effModulePath, telegramClassLoader, true);
                     STARTUP_EXEC.execute(() -> WireGuardManager.syncPullSharedStateFromProvider(hostAppCtx, false));
                 }
             }
@@ -322,7 +327,7 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                 int remaining = startedCount.decrementAndGet();
                 if (remaining <= 0) {
                     startedCount.set(0);
-                    WireGuardManager.onAppForegroundStateChanged(hostAppCtx, MODULE_PATH, telegramClassLoader, false);
+                    WireGuardManager.onAppForegroundStateChanged(hostAppCtx, effModulePath, telegramClassLoader, false);
                     STARTUP_EXEC.execute(() -> {
                         ModuleHygieneManager.trimInMemoryCaches();
                         WireGuardManager.pollAndRunRemoteHygieneIfRequested(hostAppCtx);
@@ -746,17 +751,39 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
             } else {
                 XposedBridge.log("WGPlus: NotificationsService onStartCommand method not found");
             }
-            XposedBridge.hookAllMethods(nsClass, "onTimeout", new XC_MethodHook(XCallback.PRIORITY_DEFAULT) {
+            Method targetOnTimeout1 = null;
+            Method targetOnTimeout2 = null;
+            for (Class<?> c = nsClass; c != null && Service.class.isAssignableFrom(c); c = c.getSuperclass()) {
+                if (targetOnTimeout1 == null) {
+                    try {
+                        targetOnTimeout1 = c.getDeclaredMethod("onTimeout", int.class);
+                    } catch (NoSuchMethodException ignored) {
+                    }
+                }
+                if (targetOnTimeout2 == null) {
+                    try {
+                        targetOnTimeout2 = c.getDeclaredMethod("onTimeout", int.class, int.class);
+                    } catch (NoSuchMethodException ignored) {
+                    }
+                }
+            }
+            XC_MethodHook timeoutHook = new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     try {
-                        if (param.thisObject instanceof Service) {
+                        if (nsClass.isInstance(param.thisObject) && param.thisObject instanceof Service) {
                             demoteNotificationsService((Service) param.thisObject, true);
                         }
                     } catch (Throwable ignored) {
                     }
                 }
-            });
+            };
+            if (targetOnTimeout1 != null) {
+                XposedBridge.hookMethod(targetOnTimeout1, timeoutHook);
+            }
+            if (targetOnTimeout2 != null) {
+                XposedBridge.hookMethod(targetOnTimeout2, timeoutHook);
+            }
         } catch (Throwable t) {
             XposedBridge.log("WGPlus: Failed hooking NotificationsService: " + t.getMessage());
         }

@@ -1124,8 +1124,17 @@ final class WgSharedHubAndVoip {
             WgHealthAndContinuity.releaseForcedContinuityLocks();
             WireGuardManager.clearSharedHubState();
             WireGuardManager.sCachedExternalSharedPort = -1;
+            long prevEpoch = WireGuardManager.sLocalHubLeaseEpoch;
+            WireGuardManager.sLocalHubLeaseEpoch = 0L;
+            WireGuardManager.sLastHubLeaseRenewBootMs = 0L;
+            WgHubLeaseStore.stopLeaseHeartbeat();
             try {
                 if (NativeBridgeLoader.isLoaded()) {
+                    if (prevEpoch > 0L) {
+                        Wgbridge.revokeHubLease(prevEpoch);
+                    } else {
+                        Wgbridge.disarmHubLease();
+                    }
                     wasActive = Wgbridge.isRunning() || Wgbridge.getKillSwitchPort() > 0L;
                     Wgbridge.setKillSwitchArmed(false);
                     Wgbridge.stopKillSwitchGuard();
@@ -1141,13 +1150,28 @@ final class WgSharedHubAndVoip {
     }
 
     private static void requestSharedOwnerYield(Context context, int sharedPort, String sharedPass) {
+        requestSharedOwnerYield(context, sharedPort, sharedPass, 0L);
+    }
+
+    static boolean shouldFallbackToLegacyYield(WgHubElectionClient.RpcResult res) {
+        if (res == null || res.ok) {
+            return false;
+        }
+        String code = res.errCode != null ? res.errCode.trim() : "";
+        return "CMD".equals(code);
+    }
+
+    private static void requestSharedOwnerYield(Context context, int sharedPort, String sharedPass, long existingEpoch) {
+        long targetEpoch = existingEpoch >= Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(existingEpoch, 0L) + 1L;
         if (context != null && Looper.myLooper() != Looper.getMainLooper()) {
             try {
+                Bundle req = new Bundle();
+                req.putLong("leaderEpoch", targetEpoch);
                 context.getContentResolver().call(
                         WireGuardManager.STATUS_PROVIDER_URI,
                         KeepaliveStatusProvider.METHOD_REQUEST_YIELD_TUNNEL,
                         context.getPackageName(),
-                        null
+                        req
                 );
             } catch (Throwable ignored) {
             }
@@ -1155,16 +1179,20 @@ final class WgSharedHubAndVoip {
         try {
             if (NativeBridgeLoader.isLoaded() && sharedPort > 0) {
                 String effPass = (sharedPass != null && !sharedPass.isEmpty()) ? sharedPass : WgSyncAndCreds.getActiveSocksPass(context);
-                if (!Wgbridge.requestRemoteTunnelYield(sharedPort, effPass != null ? effPass : "")) {
-                    String detPass = "";
-                    if (context != null) {
-                        WireGuardManager.TunnelConfig cfg = WireGuardManager.loadConfig(context);
-                        if (cfg != null && !WireGuardManager.safeTrim(cfg.privateKey).isEmpty()) {
-                            detPass = WgSyncAndCreds.deriveProfileSocksPass(cfg.privateKey);
+                String usePass = effPass != null ? effPass : "";
+                WgHubElectionClient.RpcResult v2 = WgHubElectionClient.yieldEpoch(sharedPort, usePass, targetEpoch);
+                if (!v2.ok && shouldFallbackToLegacyYield(v2)) {
+                    if (!Wgbridge.requestRemoteTunnelYield(sharedPort, usePass)) {
+                        String detPass = "";
+                        if (context != null) {
+                            WireGuardManager.TunnelConfig cfg = WireGuardManager.loadConfig(context);
+                            if (cfg != null && !WireGuardManager.safeTrim(cfg.privateKey).isEmpty()) {
+                                detPass = WgSyncAndCreds.deriveProfileSocksPass(cfg.privateKey);
+                            }
                         }
-                    }
-                    if (!detPass.isEmpty() && !detPass.equals(effPass)) {
-                        Wgbridge.requestRemoteTunnelYield(sharedPort, detPass);
+                        if (!detPass.isEmpty() && !detPass.equals(usePass)) {
+                            Wgbridge.requestRemoteTunnelYield(sharedPort, detPass);
+                        }
                     }
                 }
             }
@@ -1186,9 +1214,10 @@ final class WgSharedHubAndVoip {
             int port = out != null ? out.getInt("port", -1) : -1;
             String owner = out != null ? out.getString("owner", "") : "";
             String sharedPass = out != null ? out.getString("socksPass", "") : "";
+            long existingEpoch = out != null ? out.getLong("leaderEpoch", 0L) : 0L;
             String myPkg = context.getPackageName();
             if (port > 0 && myPkg != null && !myPkg.equals(owner)) {
-                requestSharedOwnerYield(context, port, sharedPass);
+                requestSharedOwnerYield(context, port, sharedPass, existingEpoch);
                 WireGuardManager.clearSharedHubState();
                 WireGuardManager.sCachedExternalSharedPort = -1;
                 try {
@@ -1233,6 +1262,8 @@ final class WgSharedHubAndVoip {
         String owner = "";
         String sharedPass = WireGuardManager.sSharedHub.pass;
         boolean daemonOrRootActive = false;
+        boolean providerLeaseExpired = false;
+        long existingEpoch = 0L;
         long updatedAt = 0L;
         try {
             Bundle out = appCtx.getContentResolver().call(
@@ -1249,13 +1280,28 @@ final class WgSharedHubAndVoip {
                 }
                 daemonOrRootActive = out.getBoolean("daemonOrRootActive", false);
                 updatedAt = out.getLong("updatedAt", 0L);
+                existingEpoch = out.getLong("leaderEpoch", 0L);
+                if (out.containsKey("leaseActive") && !out.getBoolean("leaseActive", true)) {
+                    providerLeaseExpired = true;
+                }
             }
         } catch (Throwable ignored) {
         }
+        boolean remoteLeaseExpired = false;
+        if (NativeBridgeLoader.isLoaded()) {
+            WgHubElectionClient.RemoteLeaseStatus rls = WgHubElectionClient.queryLeaseStatus(port, sharedPass);
+            if (rls != null && rls.armed && rls.expired) {
+                remoteLeaseExpired = true;
+                if (rls.leaderEpoch > existingEpoch) {
+                    existingEpoch = rls.leaderEpoch;
+                }
+            }
+        }
+        boolean leaseExpired = providerLeaseExpired || remoteLeaseExpired;
         boolean unprotectedCompanion = shouldTakeOverSharedTunnelFromUnprotectedOwner(myPkg, owner, daemonOrRootActive);
         Wgp1StatusResult live = queryLiveStatusWithFallback(appCtx, moduleApkPath, port, sharedPass, null);
         boolean ownerUnresponsive = (live == null || !live.running);
-        if (!unprotectedCompanion && ownerUnresponsive) {
+        if (!unprotectedCompanion && !leaseExpired && ownerUnresponsive) {
             try {
                 Thread.sleep(450L);
             } catch (InterruptedException ignored) {
@@ -1278,12 +1324,12 @@ final class WgSharedHubAndVoip {
                 return false;
             }
         }
-        if (!unprotectedCompanion && !ownerUnresponsive) {
+        if (!unprotectedCompanion && !leaseExpired && !ownerUnresponsive) {
             return false;
         }
 
         WireGuardManager.sLastAutoTakeoverAttemptMs = now;
-        requestSharedOwnerYield(appCtx, port, sharedPass);
+        requestSharedOwnerYield(appCtx, port, sharedPass, existingEpoch);
         WireGuardManager.clearSharedHubState();
         WireGuardManager.sCachedExternalSharedPort = -1;
         WireGuardManager.sLastSharedHubCheckMs = 0L;
@@ -1326,12 +1372,13 @@ final class WgSharedHubAndVoip {
                 String owner = out.getString("owner", "");
                 String sharedUser = out.getString("socksUser", "");
                 String sharedPass = out.getString("socksPass", "");
+                long remoteEpoch = out.getLong("leaderEpoch", 0L);
                 boolean daemonOrRootActive = out.getBoolean("daemonOrRootActive", false);
                 String myPkg = context.getPackageName();
                 if (port > 0 && wgp1ProfileSigMatches(context, profileSig, sig) && myPkg != null && !myPkg.equals(owner)) {
                     if (Looper.myLooper() != Looper.getMainLooper()
                             && shouldTakeOverSharedTunnelFromUnprotectedOwner(myPkg, owner, daemonOrRootActive)) {
-                        requestSharedOwnerYield(context, port, sharedPass);
+                        requestSharedOwnerYield(context, port, sharedPass, remoteEpoch);
                         return -1;
                     }
                     Wgp1StatusResult live = queryLiveStatusWithFallback(context, null, port, sharedPass, profileSig);
@@ -1605,6 +1652,9 @@ final class WgSharedHubAndVoip {
                 }
             } catch (Throwable ignored) {
             }
+            long ttlMs = WireGuardManager.sAppInForeground
+                    ? WgHubLeaseStore.HUB_LEASE_FG_TTL_MS
+                    : WgHubLeaseStore.HUB_LEASE_BG_TTL_MS;
             Bundle b = new Bundle();
             b.putInt("port", port);
             b.putString("sig", profileSig != null ? profileSig : "");
@@ -1615,13 +1665,49 @@ final class WgSharedHubAndVoip {
             b.putString("socksPass", socksPass != null ? socksPass : "");
             b.putLong("lastHsSec", lastHsSec);
             b.putBoolean("hsHealthy", hsHealthy);
-            context.getContentResolver().call(
+            if (WireGuardManager.sLocalHubLeaseEpoch > 0L) {
+                b.putLong("leaderEpoch", WireGuardManager.sLocalHubLeaseEpoch);
+            }
+            b.putLong("ttlMs", ttlMs);
+            Bundle res = context.getContentResolver().call(
                     Uri.parse("content://" + KeepaliveStatusProvider.AUTHORITY),
                     KeepaliveStatusProvider.METHOD_REGISTER_SHARED_TUNNEL,
                     null,
                     b
             );
-            WireGuardManager.sLastSharedTunnelHeartbeatMs = System.currentTimeMillis();
+            if (res != null && res.getBoolean("ok", false)) {
+                long grantedEpoch = res.getLong("leaderEpoch", 0L);
+                if (grantedEpoch > 0L) {
+                    WireGuardManager.sLocalHubLeaseEpoch = grantedEpoch;
+                    WireGuardManager.sLastHubLeaseRenewBootMs = SystemClock.elapsedRealtime();
+                    try {
+                        if (NativeBridgeLoader.isLoaded()) {
+                            Wgbridge.armHubLease(context.getPackageName(), grantedEpoch, ttlMs);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    WgHubLeaseStore.ensureLeaseHeartbeatScheduled(context);
+                }
+                WireGuardManager.sLastSharedTunnelHeartbeatMs = SystemClock.elapsedRealtime();
+            } else if (res != null) {
+                long prevEp = WireGuardManager.sLocalHubLeaseEpoch;
+                long fenceEp = Math.max(prevEp, Math.max(res.getLong("revokedEpoch", 0L), res.getLong("leaderEpoch", 0L)));
+                WireGuardManager.sLocalHubLeaseEpoch = 0L;
+                WireGuardManager.sLastHubLeaseRenewBootMs = 0L;
+                WgHubLeaseStore.stopLeaseHeartbeat();
+                WireGuardManager.clearSharedHubState();
+                yieldLocalTunnelForForegroundClient(context);
+                try {
+                    if (NativeBridgeLoader.isLoaded()) {
+                        if (fenceEp > 0L) {
+                            Wgbridge.revokeHubLease(fenceEp);
+                        } else {
+                            Wgbridge.disarmHubLease();
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
         } catch (Throwable ignored) {
         }
     }

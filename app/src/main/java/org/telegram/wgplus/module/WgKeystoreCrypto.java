@@ -14,8 +14,6 @@ import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.util.Arrays;
@@ -350,6 +348,23 @@ public final class WgKeystoreCrypto {
         file.setWritable(true, true);
     }
 
+    static boolean renameReplacing(File src, File dst) {
+        if (src == null || dst == null) {
+            return false;
+        }
+        try {
+            Os.rename(src.getAbsolutePath(), dst.getAbsolutePath());
+            if (!src.exists() && dst.exists()) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        if (src.renameTo(dst)) {
+            return true;
+        }
+        return false;
+    }
+
     static void writeFileAtomic0600(File target, byte[] data) throws Exception {
         if (target == null || data == null) {
             throw new IllegalArgumentException("target and data required");
@@ -371,30 +386,29 @@ public final class WgKeystoreCrypto {
             boolean usedOsOpen = false;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 FileDescriptor fd = null;
-                boolean wrapped = false;
                 try {
                     fd = Os.open(
                             tmp.getAbsolutePath(),
-                            OsConstants.O_CREAT | OsConstants.O_EXCL | OsConstants.O_WRONLY,
+                            OsConstants.O_CREAT | OsConstants.O_EXCL | OsConstants.O_WRONLY | OsConstants.O_NOFOLLOW,
                             0600
                     );
                     usedOsOpen = true;
-                    FileOutputStream fos = new FileOutputStream(fd);
-                    wrapped = true;
-                    try (FileOutputStream managedFos = fos) {
+                    try (FileOutputStream managedFos = new FileOutputStream(fd)) {
                         managedFos.write(data);
                         managedFos.getFD().sync();
+                    } finally {
+                        // libcore FileOutputStream(fd) sets isFdOwner=false; always close raw fd explicitly.
+                        if (fd != null && fd.valid()) {
+                            try {
+                                Os.close(fd);
+                            } catch (Throwable ignoredClose) {
+                            }
+                        }
                     }
                     sChmodHook.chmod0600(tmp);
                     Os.rename(tmp.getAbsolutePath(), target.getAbsolutePath());
                     moved = true;
                 } catch (UnsatisfiedLinkError | NoClassDefFoundError | RuntimeException ignored) {
-                    if (fd != null && !wrapped) {
-                        try {
-                            Os.close(fd);
-                        } catch (Throwable ignored2) {
-                        }
-                    }
                     if (usedOsOpen) {
                         throw ignored;
                     }
@@ -409,20 +423,10 @@ public final class WgKeystoreCrypto {
                     fos.write(data);
                     fos.getFD().sync();
                 }
-                try {
-                    Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                if (renameReplacing(tmp, target)) {
                     moved = true;
-                } catch (Throwable atomicErr) {
-                    try {
-                        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                        moved = true;
-                    } catch (Throwable moveErr) {
-                        if (tmp.renameTo(target)) {
-                            moved = true;
-                        } else {
-                            throw moveErr;
-                        }
-                    }
+                } else {
+                    throw new IllegalStateException("Atomic rename failed: " + target.getName());
                 }
             }
         } finally {

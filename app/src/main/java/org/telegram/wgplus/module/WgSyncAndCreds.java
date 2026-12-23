@@ -71,27 +71,60 @@ final class WgSyncAndCreds {
     private static volatile long sSyncPushFail = 0L;
     private static volatile long sSyncPullOk = 0L;
     private static volatile long sSyncPullFail = 0L;
-    private static volatile boolean sLastProviderIpcDenied = false;
-    private static volatile String sLastProviderDenyReason = "";
+    private static final Object APPROVAL_LOCK = new Object();
+    private static boolean sLastProviderIpcDenied = false;
+    private static String sLastProviderDenyReason = "";
     private static volatile long sLastDenyRecordMs = 0L;
+    private static long sApprovalBackoffUntilMs = 0L;
+    private static int sApprovalConsecutiveDenies = 0;
+    private static final long[] APPROVAL_BACKOFF_STEPS_MS = new long[]{30_000L, 60_000L, 120_000L, 300_000L};
     private static volatile boolean sSyncObserverRegistered = false;
+    private static volatile long sLastObserverTakeoverCheckMs = 0L;
+
+    static long computeApprovalBackoffMs(int consecutiveDenies) {
+        int idx = Math.max(0, Math.min(APPROVAL_BACKOFF_STEPS_MS.length - 1, consecutiveDenies - 1));
+        return APPROVAL_BACKOFF_STEPS_MS[idx];
+    }
+
+    static boolean isInApprovalBackoff(long nowElapsedMs) {
+        synchronized (APPROVAL_LOCK) {
+            return sLastProviderIpcDenied && sApprovalBackoffUntilMs > 0L && nowElapsedMs < sApprovalBackoffUntilMs;
+        }
+    }
 
     static void markProviderApprovalRequired(String reason) {
-        sLastProviderIpcDenied = true;
-        sLastProviderDenyReason = reason != null ? reason.trim() : "CERT_APPROVAL_REQUIRED";
+        long now = 0L;
+        try {
+            now = SystemClock.elapsedRealtime();
+        } catch (Throwable ignored) {
+        }
+        synchronized (APPROVAL_LOCK) {
+            sLastProviderIpcDenied = true;
+            sLastProviderDenyReason = reason != null ? reason.trim() : "CERT_APPROVAL_REQUIRED";
+            int step = ++sApprovalConsecutiveDenies;
+            sApprovalBackoffUntilMs = now + computeApprovalBackoffMs(step);
+        }
     }
 
     static void clearProviderApprovalRequired() {
-        sLastProviderIpcDenied = false;
-        sLastProviderDenyReason = "";
+        synchronized (APPROVAL_LOCK) {
+            sLastProviderIpcDenied = false;
+            sLastProviderDenyReason = "";
+            sApprovalConsecutiveDenies = 0;
+            sApprovalBackoffUntilMs = 0L;
+        }
     }
 
     static boolean isProviderApprovalRequired() {
-        return sLastProviderIpcDenied;
+        synchronized (APPROVAL_LOCK) {
+            return sLastProviderIpcDenied;
+        }
     }
 
     static String getProviderDenyReason() {
-        return sLastProviderDenyReason;
+        synchronized (APPROVAL_LOCK) {
+            return sLastProviderDenyReason;
+        }
     }
 
     static String getLastSyncPullSource() {
@@ -146,7 +179,7 @@ final class WgSyncAndCreds {
                 + ", pushOkFail=" + sSyncPushOk + "/" + sSyncPushFail
                 + ", credsLoaded=" + (creds.pass != null && !creds.pass.isEmpty())
                 + ", passTag=" + computeShortPassTag(creds.pass)
-                + ", ipcDenied=" + sLastProviderIpcDenied
+                + ", ipcDenied=" + isProviderApprovalRequired()
                 + ", xsharedUnavail=" + sXSharedPrefsUnavailable;
     }
 
@@ -305,7 +338,12 @@ final class WgSyncAndCreds {
         if (eff != null) {
             try {
                 SharedPreferences sp = WireGuardManager.getPrefs(eff);
+                String storedRaw = sp.getString(WireGuardManager.KEY_RECENT_SOCKS_PASSES_CSV, "");
                 String raw = readEncryptedPrefSecret(eff, sp, WireGuardManager.KEY_RECENT_SOCKS_PASSES_CSV);
+                if (WgKeystoreCrypto.isEncryptedValue(storedRaw) && raw.isEmpty()) {
+                    // Transient decrypt failure: preserve existing encrypted history.
+                    return;
+                }
                 ArrayList<String> ring = new ArrayList<>();
                 ring.add(trimmed);
                 if (raw != null && !raw.isEmpty()) {
@@ -454,7 +492,14 @@ final class WgSyncAndCreds {
             } catch (Throwable ignored) {
             }
             if (randPass == null || randPass.isEmpty()) {
-                randPass = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+                try {
+                    Class<?> b64 = Class.forName("java.util.Base64");
+                    Object urlEnc = b64.getMethod("getUrlEncoder").invoke(null);
+                    Object noPad = urlEnc.getClass().getMethod("withoutPadding").invoke(urlEnc);
+                    randPass = (String) noPad.getClass().getMethod("encodeToString", byte[].class).invoke(noPad, (Object) raw);
+                } catch (Throwable t) {
+                    throw new IllegalStateException("Base64 URL encode unavailable", t);
+                }
             }
             WireGuardManager.updateLocalSocksCreds("wg", randPass);
             try {
@@ -1077,6 +1122,9 @@ final class WgSyncAndCreds {
             return false;
         }
         long now = SystemClock.elapsedRealtime();
+        if (isInApprovalBackoff(now)) {
+            return false;
+        }
         long minIntervalMs = WireGuardManager.sAppInForeground ? 8_000L : 60_000L;
         if (!force && now - WireGuardManager.sLastSyncPullMs < minIntervalMs) {
             return false;
@@ -1275,7 +1323,13 @@ final class WgSyncAndCreds {
             }
         } catch (Throwable ignored) {
         }
-        return java.util.Base64.getEncoder().encodeToString(data);
+        try {
+            Class<?> b64 = Class.forName("java.util.Base64");
+            Object enc = b64.getMethod("getEncoder").invoke(null);
+            return (String) enc.getClass().getMethod("encodeToString", byte[].class).invoke(enc, (Object) data);
+        } catch (Throwable t) {
+            throw new IllegalStateException("Base64 encode unavailable", t);
+        }
     }
 
     private static byte[] b64DecodeMirror(String raw) {
@@ -1286,7 +1340,13 @@ final class WgSyncAndCreds {
             }
         } catch (Throwable ignored) {
         }
-        return java.util.Base64.getDecoder().decode(raw);
+        try {
+            Class<?> b64 = Class.forName("java.util.Base64");
+            Object dec = b64.getMethod("getDecoder").invoke(null);
+            return (byte[]) dec.getClass().getMethod("decode", String.class).invoke(dec, raw);
+        } catch (Throwable t) {
+            throw new IllegalStateException("Base64 decode unavailable", t);
+        }
     }
 
     static byte[] deriveClientMirrorKey(byte[] masterKey32, String targetPkg) throws Exception {
@@ -1345,7 +1405,7 @@ final class WgSyncAndCreds {
         }
     }
 
-    private static byte[] getOrCreateMasterMirrorKey(Context appCtx) {
+    static byte[] getOrCreateMasterMirrorKey(Context appCtx) {
         WgKeystoreCrypto.init(appCtx);
         SharedPreferences sp = WireGuardManager.getPrefs(appCtx);
         String enc = sp.getString(KEY_MIRROR_MASTER_KEY_ENC, "");
@@ -1359,6 +1419,10 @@ final class WgSyncAndCreds {
                     }
                 }
             } catch (Throwable ignored) {
+            }
+            if (WgKeystoreCrypto.isEncryptedValue(enc)) {
+                // Transient Keystore/decrypt failure: do NOT overwrite existing master key.
+                return null;
             }
         }
         byte[] fresh = new byte[32];
@@ -1399,6 +1463,9 @@ final class WgSyncAndCreds {
                     return;
                 }
                 masterKey = getOrCreateMasterMirrorKey(appCtx);
+                if (masterKey == null) {
+                    return;
+                }
                 PackageManager pm = appCtx.getPackageManager();
                 for (String pkg : targets) {
                     if (pkg == null || !pkg.matches("[a-zA-Z0-9._]+") || "org.telegram.wgplus.module".equals(pkg)) {
@@ -1787,8 +1854,31 @@ final class WgSyncAndCreds {
             android.database.ContentObserver observer = new android.database.ContentObserver(h) {
                 @Override
                 public void onChange(boolean selfChange) {
+                    if (isProviderApprovalRequired()) {
+                        clearProviderApprovalRequired();
+                    }
                     h.removeCallbacks(task);
                     h.postDelayed(task, 200L);
+                    long now = SystemClock.elapsedRealtime();
+                    if (sLastObserverTakeoverCheckMs > 0L && now >= sLastObserverTakeoverCheckMs
+                            && (now - sLastObserverTakeoverCheckMs) < 1_000L) {
+                        return;
+                    }
+                    sLastObserverTakeoverCheckMs = now;
+                    WireGuardManager.SYNC_EXEC.execute(() -> {
+                        try {
+                            if (WireGuardManager.sSharedHub.isOwner || WgTunnelStateMachine.isBusy()) {
+                                return;
+                            }
+                            if (WgSharedHubAndVoip.isUsingSharedHub()
+                                    || (WireGuardManager.isAutoConnectEnabled(appCtx)
+                                        && !WireGuardManager.isExplicitlyDisconnectedLocally(appCtx))) {
+                                WgSharedHubAndVoip.ensureSharedHubResponsiveOrTakeOver(
+                                        appCtx, XposedInit.getModulePath(), telegramClassLoader, "sync_observer_change");
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    });
                 }
             };
             appCtx.getContentResolver().registerContentObserver(KeepaliveStatusProvider.SYNC_NOTIFY_URI, true, observer);

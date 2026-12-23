@@ -21,8 +21,6 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -463,15 +461,29 @@ public final class DaemonProcessHelper {
             return false;
         }
         try {
-            if (Files.isSymbolicLink(f.toPath())) {
-                return true;
+            android.system.StructStat st = android.system.Os.lstat(f.getAbsolutePath());
+            if (st != null) {
+                return android.system.OsConstants.S_ISLNK(st.st_mode);
             }
         } catch (Throwable ignored) {
         }
         try {
-            android.system.StructStat st = android.system.Os.lstat(f.getAbsolutePath());
-            if (st != null && android.system.OsConstants.S_ISLNK(st.st_mode)) {
-                return true;
+            if (android.os.Build.VERSION.SDK_INT == 0 || android.os.Build.VERSION.SDK_INT >= 26) {
+                Class<?> filesCls = Class.forName("java.nio.file.Files");
+                Class<?> pathCls = Class.forName("java.nio.file.Path");
+                Object pathObj = File.class.getMethod("toPath").invoke(f);
+                Object res = filesCls.getMethod("isSymbolicLink", pathCls).invoke(null, pathObj);
+                if (res instanceof Boolean && (Boolean) res) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            File canonParent = f.getParentFile() != null ? f.getParentFile().getCanonicalFile() : null;
+            if (canonParent != null) {
+                File canonical = new File(canonParent, f.getName());
+                return !canonical.getCanonicalPath().equals(canonical.getAbsolutePath());
             }
         } catch (Throwable ignored) {
         }
@@ -601,7 +613,6 @@ public final class DaemonProcessHelper {
                     }
                     boolean usedOsOpen = false;
                     FileDescriptor fd = null;
-                    boolean wrapped = false;
                     try {
                         int openFlags = android.system.OsConstants.O_CREAT
                                 | android.system.OsConstants.O_EXCL
@@ -609,9 +620,7 @@ public final class DaemonProcessHelper {
                                 | android.system.OsConstants.O_NOFOLLOW;
                         fd = android.system.Os.open(tmp.getAbsolutePath(), openFlags, 0600);
                         usedOsOpen = true;
-                        FileOutputStream fos = new FileOutputStream(fd);
-                        wrapped = true;
-                        try (FileOutputStream managedFos = fos) {
+                        try (FileOutputStream managedFos = new FileOutputStream(fd)) {
                             managedFos.write(payload);
                             managedFos.getFD().sync();
                             android.system.Os.fchmod(managedFos.getFD(), 0600);
@@ -623,17 +632,19 @@ public final class DaemonProcessHelper {
                                 }
                                 throw chownErr;
                             }
+                        } finally {
+                            // libcore FileOutputStream(fd) sets isFdOwner=false; always close raw fd explicitly.
+                            if (fd != null && fd.valid()) {
+                                try {
+                                    android.system.Os.close(fd);
+                                } catch (Throwable ignoredClose) {
+                                }
+                            }
                         }
                         android.system.Os.rename(tmp.getAbsolutePath(), target.getAbsolutePath());
                         moved = true;
                         return "OK";
                     } catch (UnsatisfiedLinkError | NoClassDefFoundError | RuntimeException osErr) {
-                        if (fd != null && !wrapped) {
-                            try {
-                                android.system.Os.close(fd);
-                            } catch (Throwable ignored) {
-                            }
-                        }
                         if (usedOsOpen) {
                             return "ERR_WRITE";
                         }
@@ -659,20 +670,10 @@ public final class DaemonProcessHelper {
                     fos.write(payload);
                     fos.getFD().sync();
                 }
-                try {
-                    Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                if (WgKeystoreCrypto.renameReplacing(tmp, target)) {
                     moved = true;
-                } catch (Throwable atomicErr) {
-                    try {
-                        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                        moved = true;
-                    } catch (Throwable moveErr) {
-                        if (tmp.renameTo(target)) {
-                            moved = true;
-                        } else {
-                            return "ERR_WRITE";
-                        }
-                    }
+                } else {
+                    return "ERR_WRITE";
                 }
                 return "OK";
             } catch (Throwable ignored) {

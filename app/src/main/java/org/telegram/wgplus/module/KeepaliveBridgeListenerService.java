@@ -76,6 +76,7 @@ public class KeepaliveBridgeListenerService extends NotificationListenerService 
                 unbindService(dead);
             } catch (Throwable ignored) {
             }
+            WgHubLeaseStore.handleBoundPackageDiedAsync(this, dead.targetPackage);
         }
     }
 

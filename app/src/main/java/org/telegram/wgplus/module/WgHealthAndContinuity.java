@@ -864,6 +864,26 @@ final class WgHealthAndContinuity {
         }
     }
 
+    static void importWarmEndpointPoolFromPrefs(Context ctx) {
+        if (ctx == null || !NativeBridgeLoader.isLoaded()) return;
+        try {
+            String raw = WireGuardManager.getPrefs(ctx).getString(WireGuardManager.KEY_WARM_ENDPOINT_POOL_JSON, "");
+            if (raw != null && !raw.isEmpty()) Wgbridge.importWarmEndpointPoolJSON(raw);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static void persistWarmEndpointPoolToPrefs(Context ctx) {
+        if (ctx == null || !NativeBridgeLoader.isLoaded()) return;
+        try {
+            String raw = Wgbridge.exportWarmEndpointPoolJSON();
+            if (raw != null && !raw.isEmpty() && !"{}".equals(raw.trim()) && !"[]".equals(raw.trim())) {
+                WireGuardManager.getPrefs(ctx).edit().putString(WireGuardManager.KEY_WARM_ENDPOINT_POOL_JSON, raw).apply();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     static void persistEndpointDnsHint(Context context, String host, String ip) {
         if (context == null || host == null || host.isEmpty() || ip == null || ip.isEmpty()) {
             return;
@@ -899,6 +919,23 @@ final class WgHealthAndContinuity {
      * verification and Telegram tgnet socket wake-up on foreground resume, while maintaining
      * 24/7 CGNAT NAT persistence in the background.
      */
+    private static final Object IDLE_SAVER_LOCK = new Object();
+    static volatile java.util.concurrent.ScheduledFuture<?> sPendingIdleSaverFuture = null;
+    private static volatile long sIdleSaverToken = 0L;
+    static boolean sPendingForceRecovery = false;
+
+    static void latchForceRecovery(boolean forceRecovery) {
+        synchronized (WireGuardManager.WATCHDOG_LOCK) { sPendingForceRecovery |= forceRecovery; }
+    }
+
+    static boolean consumePendingForceRecovery() {
+        synchronized (WireGuardManager.WATCHDOG_LOCK) {
+            boolean eff = sPendingForceRecovery;
+            sPendingForceRecovery = false;
+            return eff;
+        }
+    }
+
     static void onAppForegroundStateChanged(
             final Context context,
             final String moduleApkPath,
@@ -908,11 +945,17 @@ final class WgHealthAndContinuity {
         WireGuardManager.sAppInForeground = inForeground;
         Handler h = WireGuardManager.getMainHandler();
         if (WireGuardManager.sPendingIdleSaverTask != null) {
-            if (h != null) {
-                h.removeCallbacks(WireGuardManager.sPendingIdleSaverTask);
-            }
+            if (h != null) h.removeCallbacks(WireGuardManager.sPendingIdleSaverTask);
             WireGuardManager.sPendingIdleSaverTask = null;
         }
+        synchronized (IDLE_SAVER_LOCK) {
+            sIdleSaverToken++;
+            if (sPendingIdleSaverFuture != null) {
+                try { sPendingIdleSaverFuture.cancel(false); } catch (Throwable ignored) {}
+                sPendingIdleSaverFuture = null;
+            }
+        }
+        WgHubLeaseStore.rescheduleLeaseHeartbeatForMode(context, inForeground);
 
         if (inForeground) {
             WireGuardManager.getGuardianExecutor().execute(() -> {
@@ -1010,11 +1053,21 @@ final class WgHealthAndContinuity {
             });
         } else {
             WireGuardManager.sLastBackgroundedAtMs = SystemClock.elapsedRealtime();
+            synchronized (IDLE_SAVER_LOCK) {
+                final long tok = ++sIdleSaverToken;
+                sPendingIdleSaverFuture = WireGuardManager.getGuardianExecutor().schedule(() -> {
+                    synchronized (IDLE_SAVER_LOCK) {
+                        if (tok != sIdleSaverToken) return;
+                    }
+                    try {
+                        if (!WireGuardManager.sAppInForeground && NativeBridgeLoader.isLoaded()) {
+                            Wgbridge.setBackgroundPowerMode(true);
+                        }
+                    } catch (Throwable ignored) {}
+                }, 15_000L, TimeUnit.MILLISECONDS);
+            }
             WireGuardManager.getGuardianExecutor().execute(() -> {
                 try {
-                    if (NativeBridgeLoader.isLoaded()) {
-                        Wgbridge.setBackgroundPowerMode(true);
-                    }
                     rescheduleFailoverCadenceIfActive(context, moduleApkPath, telegramClassLoader, 60L);
                     if (!hasActiveOsNetwork(context)) {
                         releaseForcedContinuityLocks();
@@ -1075,7 +1128,8 @@ final class WgHealthAndContinuity {
                     return false;
                 }
                 NetworkCapabilities nc = cm.getNetworkCapabilities(active);
-                return nc == null || nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                return nc == null || (nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        && !nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL));
             }
             NetworkInfo ni = cm.getActiveNetworkInfo();
             return ni != null && ni.isConnected();
@@ -1343,7 +1397,11 @@ final class WgHealthAndContinuity {
             WireGuardManager.sConsecutiveHealthFailures = 0;
             WgSyncAndCreds.scheduleHookHeartbeatThrottled(appCtx);
             boolean hsNow = WgSharedHubAndVoip.isHandshakeHealthyNow(appCtx, moduleApkPath);
-            if (hsNow && (!WireGuardManager.sLastReportedHsHealthy || Math.abs(System.currentTimeMillis() - WireGuardManager.sLastSharedTunnelHeartbeatMs) >= 60_000L)) {
+            WgHubLeaseStore.ensureLeaseHeartbeatScheduled(appCtx);
+            if (WgHubLeaseStore.renewLocalOwnerLeaseIfDue(appCtx, moduleApkPath, WireGuardManager.sAppInForeground, hsNow) < 0L) {
+                return;
+            }
+            if (hsNow && (!WireGuardManager.sLastReportedHsHealthy || Math.abs(SystemClock.elapsedRealtime() - WireGuardManager.sLastSharedTunnelHeartbeatMs) >= 60_000L)) {
                 WireGuardManager.TunnelConfig activeCfg = WireGuardManager.getConnectedProfile(appCtx, moduleApkPath);
                 if (activeCfg != null && activeCfg.keepAlive > 0) {
                     sCachedKeepAliveSec = activeCfg.keepAlive;
@@ -1569,6 +1627,7 @@ final class WgHealthAndContinuity {
                 }
                 WireGuardManager.sRoamingDebounceFuture = null;
             }
+            sPendingForceRecovery = false;
             if (sVpnNetworkCallback != null) {
                 try {
                     Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
@@ -1603,17 +1662,13 @@ final class WgHealthAndContinuity {
             final boolean forceRecovery
     ) {
         synchronized (WireGuardManager.WATCHDOG_LOCK) {
+            sPendingForceRecovery |= forceRecovery;
             if (WireGuardManager.sRoamingDebounceFuture != null) {
-                try {
-                    WireGuardManager.sRoamingDebounceFuture.cancel(false);
-                } catch (Throwable ignored) {
-                }
+                try { WireGuardManager.sRoamingDebounceFuture.cancel(false); } catch (Throwable ignored) {}
             }
-            WireGuardManager.sRoamingDebounceFuture = WireGuardManager.getGuardianExecutor().schedule(
-                    () -> handleRoamingEvent(appCtx, moduleApkPath, telegramClassLoader, forceRecovery),
-                    delayMs,
-                    TimeUnit.MILLISECONDS
-            );
+            WireGuardManager.sRoamingDebounceFuture = WireGuardManager.getGuardianExecutor().schedule(() ->
+                handleRoamingEvent(appCtx, moduleApkPath, telegramClassLoader, consumePendingForceRecovery()),
+                delayMs, TimeUnit.MILLISECONDS);
         }
     }
 
@@ -1642,7 +1697,7 @@ final class WgHealthAndContinuity {
         } catch (Throwable ignored) {
         }
 
-        long now = System.currentTimeMillis();
+        long now = SystemClock.elapsedRealtime();
         boolean sigChanged = !currentSig.equals(WireGuardManager.sLastActiveNetworkSignature);
         if (sigChanged) {
             WireGuardManager.sRoamRetryCount = 0;

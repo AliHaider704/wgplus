@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import de.robv.android.xposed.XposedHelpers;
@@ -28,6 +29,7 @@ final class WgProxyBinder {
     private static final AtomicLong sPort9Rewrites = new AtomicLong(0L);
     private static final AtomicLong sResetSuppressed = new AtomicLong(0L);
     private static final AtomicLong sResetExecuted = new AtomicLong(0L);
+    private static final AtomicBoolean sSocksPassWarmInFlight = new AtomicBoolean(false);
     private static volatile String sLastBindResult = "none";
     private static volatile long sLastBindElapsedMs = 0L;
 
@@ -276,6 +278,32 @@ final class WgProxyBinder {
             return creds.pass;
         }
         if (context != null) {
+            boolean onMain = false;
+            try {
+                Looper my = Looper.myLooper();
+                Looper main = Looper.getMainLooper();
+                onMain = my != null && my == main;
+            } catch (Throwable ignored) {
+            }
+            if (onMain) {
+                if (sSocksPassWarmInFlight.compareAndSet(false, true)) {
+                    final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+                    WireGuardManager.SYNC_EXEC.execute(() -> {
+                        try {
+                            String saved = WgSyncAndCreds.readEncryptedPrefSecret(
+                                    appCtx, WireGuardManager.getPrefs(appCtx), WireGuardManager.KEY_PERSISTED_SOCKS_PASS);
+                            if (saved != null && !saved.isEmpty() && WireGuardManager.sSocksCreds.pass.isEmpty()) {
+                                String user = WireGuardManager.getPrefs(appCtx).getString(WireGuardManager.KEY_PERSISTED_SOCKS_USER, "wg");
+                                WireGuardManager.updateLocalSocksCreds(user != null ? user : "wg", saved);
+                            }
+                        } catch (Throwable ignored) {
+                        } finally {
+                            sSocksPassWarmInFlight.set(false);
+                        }
+                    });
+                }
+                return "";
+            }
             try {
                 String saved = WgSyncAndCreds.readEncryptedPrefSecret(context, WireGuardManager.getPrefs(context), WireGuardManager.KEY_PERSISTED_SOCKS_PASS);
                 if (saved != null) {
@@ -432,15 +460,32 @@ final class WgProxyBinder {
             WireGuardManager.SocksCredsSnapshot creds = WireGuardManager.sSocksCreds;
             Wgbridge.setSocksAuth(creds.user, creds.pass);
             Wgbridge.resetSocksAuthRejectCount();
-            int guardPort = (int) Wgbridge.startKillSwitchGuard();
-            if (guardPort > 0 && telegramClassLoader != null) {
-                postBindTelegramProxy(context, telegramClassLoader, true, guardPort, true, true);
+            int guardPort = 0;
+            try {
+                guardPort = (int) Wgbridge.startKillSwitchGuard();
+            } catch (Throwable ignored) {
             }
-            return guardPort;
+            if (guardPort <= 0) {
+                try {
+                    guardPort = (int) Wgbridge.startKillSwitchGuardEphemeral();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (guardPort > 0) {
+                if (telegramClassLoader != null) {
+                    postBindTelegramProxy(context, telegramClassLoader, true, guardPort, true, true);
+                }
+                return guardPort;
+            }
         } catch (Throwable t) {
             Log.w(WireGuardManager.TAG, "KillSwitch guard warning: " + t.getMessage());
-            return 0;
         }
+        // Fail-closed RFC 863 discard port 9 fallback: never return 0 while Kill Switch is enabled.
+        syncTelegramMainConfigForCalls(context, true, 9, true);
+        if (telegramClassLoader != null) {
+            postBindTelegramProxy(context, telegramClassLoader, true, 9, true, true);
+        }
+        return 9;
     }
 
     static void releaseKillSwitchGuard(
@@ -490,11 +535,13 @@ final class WgProxyBinder {
             return tunnelPort;
         }
         if (WireGuardManager.isKillSwitchEnabled(context)) {
+            int guardPort = 0;
             try {
                 NativeBridgeLoader.ensureLoaded(context, moduleApkPath);
-                return (int) Wgbridge.getKillSwitchPort();
+                guardPort = (int) Wgbridge.getKillSwitchPort();
             } catch (Throwable ignored) {
             }
+            return guardPort > 0 ? guardPort : 9;
         }
         return 0;
     }
@@ -554,6 +601,13 @@ final class WgProxyBinder {
                 && !Boolean.valueOf(hsHealthy).equals(WireGuardManager.sLastBoundHsHealthy);
         if (!endpointOrAuthChanged && !badgeOnlyChanged && !force) {
             return;
+        }
+        if (enabled && endpointOrAuthChanged && context != null
+                && TelegramXBridge.PACKAGE_NAME.equals(context.getPackageName())) {
+            try {
+                TelegramXBridge.applyTdlibProxyReflective(classLoader, localPort);
+            } catch (Throwable ignored) {
+            }
         }
         Handler h = WireGuardManager.getMainHandler();
         if (h != null) {

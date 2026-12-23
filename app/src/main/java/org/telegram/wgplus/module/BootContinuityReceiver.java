@@ -8,6 +8,7 @@ import android.util.Log;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Silent boot & package-upgrade continuity receiver.
@@ -18,7 +19,13 @@ import java.util.concurrent.Executors;
 public class BootContinuityReceiver extends BroadcastReceiver {
 
     private static final String TAG = "WGPlusBoot";
+    private static final long QUICKBOOT_MAX_ELAPSED_MS = 180_000L;
+    static final AtomicBoolean sQuickbootHandled = new AtomicBoolean(false);
     private static final ExecutorService BOOT_EXEC = Executors.newSingleThreadExecutor();
+
+    static boolean shouldAcceptQuickboot(long elapsedMs) {
+        return elapsedMs >= 0L && elapsedMs <= QUICKBOOT_MAX_ELAPSED_MS;
+    }
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -26,9 +33,21 @@ public class BootContinuityReceiver extends BroadcastReceiver {
             return;
         }
         String action = intent.getAction();
+        boolean isQuickboot = "android.intent.action.QUICKBOOT_POWERON".equals(action);
+        if (isQuickboot) {
+            long elapsedMs = 0L;
+            try {
+                elapsedMs = android.os.SystemClock.elapsedRealtime();
+            } catch (Throwable ignored) {
+                return;
+            }
+            if (!shouldAcceptQuickboot(elapsedMs) || !sQuickbootHandled.compareAndSet(false, true)) {
+                return;
+            }
+        }
         boolean isBootOrModuleReplace = Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
-                || "android.intent.action.QUICKBOOT_POWERON".equals(action);
+                || isQuickboot;
         boolean isTargetPkgChange = Intent.ACTION_PACKAGE_ADDED.equals(action)
                 || Intent.ACTION_PACKAGE_REPLACED.equals(action);
         if (!isBootOrModuleReplace && !isTargetPkgChange) {

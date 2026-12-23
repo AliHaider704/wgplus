@@ -83,21 +83,23 @@ public final class TelegramXBridge {
                             return;
                         }
                         final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+                        WgDiagnosticsLog.installCrashRecorder(appCtx, modulePath);
                         XposedInit.registerHostMemoryCallbacks(appCtx);
+                        XposedInit.registerSmartKeepaliveLifecycle(appCtx, modulePath, lpparam.classLoader);
+                        WireGuardManager.preArmKillSwitchSync(appCtx, lpparam.classLoader);
 
                         BG_EXEC.execute(() -> {
                             try {
+                                WgSyncAndCreds.registerProcessSyncObserverIfNeeded(appCtx, lpparam.classLoader);
                                 WireGuardManager.reportHookActiveToProvider(appCtx, PACKAGE_NAME);
                                 WireGuardManager.syncPullSharedStateFromProvider(appCtx, true);
                                 NativeBridgeLoader.ensureLoaded(appCtx, modulePath);
                                 ModuleHygieneManager.runStartupVersionHygieneIfNeeded(appCtx, modulePath, lpparam.classLoader);
                                 if (WireGuardManager.isKillSwitchEnabled(appCtx)) {
-                                    int ksPort = WireGuardManager.enforceKillSwitchIfDisconnected(appCtx, modulePath, lpparam.classLoader);
-                                    applyTdlibProxyReflective(lpparam.classLoader, ksPort > 0 ? ksPort : 9);
+                                    WireGuardManager.enforceKillSwitchIfDisconnected(appCtx, modulePath, lpparam.classLoader);
                                 }
                                 if (WireGuardManager.isAutoConnectEnabled(appCtx)) {
-                                    int port = WireGuardManager.startAndBind(appCtx, modulePath, lpparam.classLoader);
-                                    applyTdlibProxyReflective(lpparam.classLoader, port);
+                                    WireGuardManager.startAndBind(appCtx, modulePath, lpparam.classLoader);
                                 }
                                 ModuleHygieneManager.runAutoHygieneIfDueAsync(appCtx);
                             } catch (Throwable t) {

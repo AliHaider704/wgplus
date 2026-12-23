@@ -51,6 +51,9 @@ public final class WireGuardManager {
     // Strictly per-app local desired connection state; never synced across Telegram clients.
     static final String KEY_APP_CONNECTED_DESIRED = "wg_app_connected_desired";
     static final String KEY_DNS_LKG_CACHE_JSON = "wg_dns_lkg_cache_json";
+    static final String KEY_WARM_ENDPOINT_POOL_JSON = "wg_warm_endpoint_pool_json";
+    static volatile long sLocalHubLeaseEpoch = 0L;
+    static volatile long sLastHubLeaseRenewBootMs = 0L;
     static final String KEY_MIGRATED_FORCED_CONTINUITY_V1 = "wg_migrated_forced_continuity_v1";
 
     public static final String EXTRA_STOP_FOREGROUND_KEEPALIVE = "wgplus_stop_fg_keepalive";
@@ -233,10 +236,12 @@ public final class WireGuardManager {
     static final Object LOCK_SYNC = new Object();
     static PowerManager.WakeLock sForcedWakeLock = null;
     static WifiManager.WifiLock sForcedWifiLock = null;
-    static ScheduledExecutorService sGuardianExecutor = null;
+    private static final Object GUARDIAN_EXEC_LOCK = new Object();
+    private static final Object MAIN_HANDLER_LOCK = new Object();
+    static volatile ScheduledExecutorService sGuardianExecutor = null;
     static ScheduledFuture<?> sGuardianFuture = null;
     static ScheduledFuture<?> sRoamingDebounceFuture = null;
-    static Handler sMainHandler = null;
+    static volatile Handler sMainHandler = null;
     static volatile boolean sAppInForeground = true;
     static volatile boolean sKeepalivePausedForIdle = false;
     static Runnable sPendingIdleSaverTask = null;
@@ -254,26 +259,40 @@ public final class WireGuardManager {
         }
     }
 
-    static synchronized ScheduledExecutorService getGuardianExecutor() {
-        if (sGuardianExecutor == null || sGuardianExecutor.isShutdown()) {
-            sGuardianExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "wg-plus-24x7-guardian");
-                t.setDaemon(true);
-                t.setPriority(Thread.NORM_PRIORITY + 1);
-                return t;
-            });
-        }
-        return sGuardianExecutor;
-    }
-
-    static synchronized Handler getMainHandler() {
-        if (sMainHandler == null) {
-            Looper main = Looper.getMainLooper();
-            if (main != null) {
-                sMainHandler = new Handler(main);
+    static ScheduledExecutorService getGuardianExecutor() {
+        ScheduledExecutorService exec = sGuardianExecutor;
+        if (exec == null || exec.isShutdown()) {
+            synchronized (GUARDIAN_EXEC_LOCK) {
+                exec = sGuardianExecutor;
+                if (exec == null || exec.isShutdown()) {
+                    exec = Executors.newSingleThreadScheduledExecutor(r -> {
+                        Thread t = new Thread(r, "wg-plus-24x7-guardian");
+                        t.setDaemon(true);
+                        t.setPriority(Thread.NORM_PRIORITY + 1);
+                        return t;
+                    });
+                    sGuardianExecutor = exec;
+                }
             }
         }
-        return sMainHandler;
+        return exec;
+    }
+
+    static Handler getMainHandler() {
+        Handler h = sMainHandler;
+        if (h == null) {
+            synchronized (MAIN_HANDLER_LOCK) {
+                h = sMainHandler;
+                if (h == null) {
+                    Looper main = Looper.getMainLooper();
+                    if (main != null) {
+                        h = new Handler(main);
+                        sMainHandler = h;
+                    }
+                }
+            }
+        }
+        return h;
     }
 
     private WireGuardManager() {
@@ -655,24 +674,7 @@ public final class WireGuardManager {
         String rawJson = prefs.getString(KEY_PROFILES_JSON, null);
 
         if (rawJson != null && !rawJson.trim().isEmpty()) {
-            try {
-                JSONArray arr = new JSONArray(rawJson);
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject obj = arr.optJSONObject(i);
-                    if (obj == null) {
-                        continue;
-                    }
-                    TunnelConfig cfg = WgConfigCodec.configFromJsonObject(obj, true);
-                    cfg.enabled = globalEnabled;
-                    cfg.routeCalls = globalCalls;
-                    if (cfg.name.isEmpty()) {
-                        cfg.name = WgConfigCodec.deriveProfileName(cfg.endpoint, isAr, i + 1);
-                    }
-                    list.add(cfg);
-                }
-            } catch (Throwable t) {
-                Log.w(TAG, "Failed parsing profiles JSON: " + t.getMessage());
-            }
+            list = WgConfigCodec.loadProfilesCached(rawJson, globalEnabled, globalCalls, isAr);
         }
 
         if (list.isEmpty()) {
@@ -1005,6 +1007,7 @@ public final class WireGuardManager {
                 .putBoolean(KEY_ENABLED, enabled)
                 .putBoolean(KEY_ROUTE_CALLS, routeCalls)
                 .commit();
+        WgConfigCodec.invalidateProfilesCache();
         scheduleSyncPushToProvider(null);
     }
 
@@ -1320,7 +1323,7 @@ public final class WireGuardManager {
             sTunnelStartedAtMs = SystemClock.elapsedRealtime();
             sActiveTunnelMtu = clampMtu(cfg.mtu);
             sLastActiveNetworkSignature = WgHealthAndContinuity.computeActiveNetworkSignature(context);
-            sLastRoamingUpdateMs = System.currentTimeMillis();
+            sLastRoamingUpdateMs = SystemClock.elapsedRealtime();
             sKeepalivePausedForIdle = false;
             sConsecutiveHealthFailures = 0;
             String prevActiveId = getPrefs(context).getString(KEY_ACTIVE_PROFILE_ID, "");
@@ -1372,6 +1375,10 @@ public final class WireGuardManager {
         // When DoH is enabled, pass raw hostname straight to Go so zero plaintext port-53 DNS leaks occur!
         String endpointForGo = useDoH ? safeTrim(cfg.endpoint) : WgTunnelProber.preResolveEndpoint(cfg.endpoint);
 
+        try {
+            WgHealthAndContinuity.importWarmEndpointPoolFromPrefs(context);
+        } catch (Throwable ignored) {
+        }
         try {
             Wgbridge.beginStartupPending(effEpoch);
         } catch (Throwable ignored) {
@@ -1470,6 +1477,11 @@ public final class WireGuardManager {
             WgHealthAndContinuity.persistNativeDnsLkgCache(context);
         } catch (Throwable ignored) {
         }
+        try {
+            WgHealthAndContinuity.persistWarmEndpointPoolToPrefs(context);
+            Wgbridge.setCorrelationContext("start-" + effEpoch, effEpoch);
+        } catch (Throwable ignored) {
+        }
         int liveMtu = 1280;
         try {
             int polled = (int) Wgbridge.getActiveMTU();
@@ -1480,7 +1492,7 @@ public final class WireGuardManager {
         }
         sActiveTunnelMtu = liveMtu;
         sLastActiveNetworkSignature = WgHealthAndContinuity.computeActiveNetworkSignature(context);
-        sLastRoamingUpdateMs = System.currentTimeMillis();
+        sLastRoamingUpdateMs = SystemClock.elapsedRealtime();
         sRoamRetryCount = 0;
         sKeepalivePausedForIdle = false;
         sConsecutiveHealthFailures = 0;
@@ -1607,6 +1619,40 @@ public final class WireGuardManager {
         WgHealthAndContinuity.unregisterNetworkWatchdog(context);
         WgHealthAndContinuity.releaseForcedContinuityLocks();
         boolean wasOwner = sSharedHub.isOwner;
+        long revokedEpoch = sLocalHubLeaseEpoch;
+        sLocalHubLeaseEpoch = 0L;
+        sLastHubLeaseRenewBootMs = 0L;
+        WgHubLeaseStore.stopLeaseHeartbeat();
+        if (revokedEpoch > 0L) {
+            try {
+                if (NativeBridgeLoader.isLoaded()) {
+                    Wgbridge.revokeHubLease(revokedEpoch);
+                }
+            } catch (Throwable ignored) {
+            }
+            if (context != null) {
+                try {
+                    android.os.Bundle req = new android.os.Bundle();
+                    req.putString("owner", context.getPackageName());
+                    req.putLong("leaderEpoch", revokedEpoch);
+                    req.putBoolean("yieldLocal", false);
+                    context.getContentResolver().call(
+                            STATUS_PROVIDER_URI,
+                            KeepaliveStatusProvider.METHOD_REVOKE_HUB_LEASE,
+                            context.getPackageName(),
+                            req
+                    );
+                } catch (Throwable ignored) {
+                }
+            }
+        } else {
+            try {
+                if (NativeBridgeLoader.isLoaded()) {
+                    Wgbridge.disarmHubLease();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         clearSharedHubState();
         if (wasOwner && context != null) {
             WgSharedHubAndVoip.clearSharedTunnel(context);

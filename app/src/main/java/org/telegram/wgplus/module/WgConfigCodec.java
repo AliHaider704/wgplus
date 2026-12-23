@@ -14,7 +14,87 @@ import java.util.UUID;
  */
 final class WgConfigCodec {
 
+    private static final Object CACHE_LOCK = new Object();
+    private static String sCachedRawProfilesJson = null;
+    private static List<WireGuardManager.TunnelConfig> sCachedProfiles = null;
+
     private WgConfigCodec() {
+    }
+
+    static void invalidateProfilesCache() {
+        synchronized (CACHE_LOCK) {
+            sCachedRawProfilesJson = null;
+            sCachedProfiles = null;
+        }
+    }
+
+    static List<WireGuardManager.TunnelConfig> loadProfilesCached(
+            String rawJson,
+            boolean globalEnabled,
+            boolean globalCalls,
+            boolean isAr
+    ) {
+        List<WireGuardManager.TunnelConfig> out = new ArrayList<>();
+        if (rawJson == null || rawJson.trim().isEmpty()) {
+            return out;
+        }
+        synchronized (CACHE_LOCK) {
+            if (sCachedProfiles != null && rawJson.equals(sCachedRawProfilesJson)) {
+                for (int i = 0; i < sCachedProfiles.size(); i++) {
+                    WireGuardManager.TunnelConfig copy = sCachedProfiles.get(i).copy();
+                    copy.enabled = globalEnabled;
+                    copy.routeCalls = globalCalls;
+                    if (copy.name.isEmpty()) {
+                        copy.name = deriveProfileName(copy.endpoint, isAr, i + 1);
+                    }
+                    out.add(copy);
+                }
+                return out;
+            }
+        }
+        List<WireGuardManager.TunnelConfig> parsed = new ArrayList<>();
+        boolean anyDecryptFailed = false;
+        try {
+            JSONArray arr = new JSONArray(rawJson);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) {
+                    continue;
+                }
+                String rawPriv = obj.optString("privateKey", "");
+                String rawPsk = obj.optString("presharedKey", "");
+                String rawMasque = obj.optString("masqueKey", "");
+                WireGuardManager.TunnelConfig cfg = configFromJsonObject(obj, true);
+                if ((WgKeystoreCrypto.isEncryptedValue(rawPriv) && cfg.privateKey.isEmpty())
+                        || (WgKeystoreCrypto.isEncryptedValue(rawPsk) && cfg.presharedKey.isEmpty())
+                        || (WgKeystoreCrypto.isEncryptedValue(rawMasque) && cfg.masqueKey.isEmpty())) {
+                    anyDecryptFailed = true;
+                }
+                parsed.add(cfg);
+            }
+        } catch (Throwable ignored) {
+            return out;
+        }
+        if (!anyDecryptFailed && !parsed.isEmpty()) {
+            synchronized (CACHE_LOCK) {
+                sCachedRawProfilesJson = rawJson;
+                List<WireGuardManager.TunnelConfig> stored = new ArrayList<>(parsed.size());
+                for (WireGuardManager.TunnelConfig cfg : parsed) {
+                    stored.add(cfg.copy());
+                }
+                sCachedProfiles = stored;
+            }
+        }
+        for (int i = 0; i < parsed.size(); i++) {
+            WireGuardManager.TunnelConfig copy = parsed.get(i).copy();
+            copy.enabled = globalEnabled;
+            copy.routeCalls = globalCalls;
+            if (copy.name.isEmpty()) {
+                copy.name = deriveProfileName(copy.endpoint, isAr, i + 1);
+            }
+            out.add(copy);
+        }
+        return out;
     }
 
     static String cleanSingleLine(String raw) {
@@ -296,8 +376,16 @@ final class WgConfigCodec {
         }
         if (decoded == null) {
             try {
-                decoded = java.util.Base64.getDecoder().decode(trimmed);
-            } catch (IllegalArgumentException e) {
+                Class<?> b64 = Class.forName("java.util.Base64");
+                Object dec = b64.getMethod("getDecoder").invoke(null);
+                decoded = (byte[]) dec.getClass().getMethod("decode", String.class).invoke(dec, trimmed);
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof IllegalArgumentException) {
+                    throw new WgStrings.WgException(WgStrings.ErrorCode.INVALID_KEY_FORMAT, "", cause);
+                }
+                throw new WgStrings.WgException(WgStrings.ErrorCode.INVALID_KEY_FORMAT, "", e);
+            } catch (Throwable e) {
                 throw new WgStrings.WgException(WgStrings.ErrorCode.INVALID_KEY_FORMAT, "", e);
             }
         }

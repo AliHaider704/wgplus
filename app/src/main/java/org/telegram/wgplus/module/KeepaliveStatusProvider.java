@@ -18,6 +18,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
 import android.os.Process;
+import android.os.SystemClock;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -87,6 +88,9 @@ public class KeepaliveStatusProvider extends ContentProvider {
     public static final String METHOD_QUERY_SHARED_TUNNEL = "query_shared_tunnel";
     public static final String METHOD_CLEAR_SHARED_TUNNEL = "clear_shared_tunnel";
     public static final String METHOD_REQUEST_YIELD_TUNNEL = "request_yield_tunnel";
+    public static final String METHOD_CLAIM_HUB_LEASE = "claim_hub_lease";
+    public static final String METHOD_RENEW_HUB_LEASE = "renew_hub_lease";
+    public static final String METHOD_REVOKE_HUB_LEASE = "revoke_hub_lease";
     public static final String METHOD_START_VOIP_RELAY = "start_voip_relay";
     public static final String EXTRA_JSON = "json";
     public static final String EXTRA_HOST = "host";
@@ -165,6 +169,14 @@ public class KeepaliveStatusProvider extends ContentProvider {
     private static volatile long sLastVisibilityGrantMs = 0L;
     private static volatile String sLastGrantedPkgCsv = "";
 
+    static long safeElapsedRealtime() {
+        try {
+            return SystemClock.elapsedRealtime();
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
     public static void grantVisibilityToInstalledTargets(Context ctx) {
         grantVisibilityToInstalledTargets(ctx, false);
     }
@@ -173,8 +185,9 @@ public class KeepaliveStatusProvider extends ContentProvider {
         if (ctx == null) {
             return;
         }
-        long now = System.currentTimeMillis();
-        if (!force && now - sLastVisibilityGrantMs < VISIBILITY_GRANT_INTERVAL_MS && !sLastGrantedPkgCsv.isEmpty()) {
+        long now = safeElapsedRealtime();
+        if (!force && sLastVisibilityGrantMs > 0L && now >= sLastVisibilityGrantMs
+                && (now - sLastVisibilityGrantMs) < VISIBILITY_GRANT_INTERVAL_MS && !sLastGrantedPkgCsv.isEmpty()) {
             return;
         }
         sLastVisibilityGrantMs = now;
@@ -411,8 +424,8 @@ public class KeepaliveStatusProvider extends ContentProvider {
                 invalidateExternalSpeedConflictCache();
                 ContinuityBridgeManager.resetRevocationCache(appCtx);
                 try {
-                    appCtx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE)
-                            .edit().clear().apply();
+                    SharedPreferences sp = appCtx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
+                    WgHubLeaseStore.clearSharedOwnerFieldsPreservingEpoch(sp);
                 } catch (Throwable ignored) {
                 }
                 ModuleHygieneManager.cleanCachesImmediateForTransition(appCtx, "module_update");
@@ -559,6 +572,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
         Context ctx = getContext();
         if (ctx != null) {
             WgStructuredLogger.installPreInitCrashCapture(ctx);
+            WgKeystoreCrypto.init(ctx);
             ContinuityBridgeManager.registerPassiveWifiRecovery(ctx);
             grantVisibilityToInstalledTargets(ctx);
             WireGuardManager.publishWorldReadableSyncBundle(ctx);
@@ -574,41 +588,52 @@ public class KeepaliveStatusProvider extends ContentProvider {
             return null;
         }
         sTotalIpcCalls.incrementAndGet();
-        grantVisibilityToInstalledTargets(ctx);
         if (METHOD_REGISTER_DAEMON.equals(method)) {
             if (!isPrivilegedCaller()) {
                 return null;
             }
-            if (extras != null) {
-                int port = extras.getInt("port", -1);
-                int pid = extras.getInt("pid", -1);
-                int uid = extras.getInt("uid", -1);
-                int tx = extras.getInt("tx", -1);
-                String token = extras.getString("token", "");
-                boolean isRefresh = extras.getBoolean("refresh", false);
-                String resolvedToken = PrivilegeBridge.mintOrUpdateDaemonEndpoint(ctx, port, pid, uid, tx, token, isRefresh);
-                Bundle out = new Bundle();
-                boolean superseded = isRefresh && resolvedToken.isEmpty() && port > 0;
-                out.putBoolean("registered", port > 0 && !resolvedToken.isEmpty());
-                if (superseded) {
-                    out.putBoolean("superseded", true);
+            long privIdent = Binder.clearCallingIdentity();
+            try {
+                grantVisibilityToInstalledTargets(ctx);
+                if (extras != null) {
+                    int port = extras.getInt("port", -1);
+                    int pid = extras.getInt("pid", -1);
+                    int uid = extras.getInt("uid", -1);
+                    int tx = extras.getInt("tx", -1);
+                    String token = extras.getString("token", "");
+                    boolean isRefresh = extras.getBoolean("refresh", false);
+                    String resolvedToken = PrivilegeBridge.mintOrUpdateDaemonEndpoint(ctx, port, pid, uid, tx, token, isRefresh);
+                    Bundle out = new Bundle();
+                    boolean superseded = isRefresh && resolvedToken.isEmpty() && port > 0;
+                    out.putBoolean("registered", port > 0 && !resolvedToken.isEmpty());
+                    if (superseded) {
+                        out.putBoolean("superseded", true);
+                    }
+                    if (!resolvedToken.isEmpty()) {
+                        out.putString("token", resolvedToken);
+                    }
+                    return out;
                 }
-                if (!resolvedToken.isEmpty()) {
-                    out.putString("token", resolvedToken);
-                }
-                return out;
+                return null;
+            } finally {
+                Binder.restoreCallingIdentity(privIdent);
             }
-            return null;
         }
         if (METHOD_CACHE_TX_CODE.equals(method)) {
             if (!isPrivilegedCaller()) {
                 return null;
             }
-            int tx = extras != null ? extras.getInt("tx", -1) : -1;
-            PrivilegeBridge.cacheResolvedTxCode(ctx, tx);
-            Bundle out = new Bundle();
-            out.putInt("tx", tx);
-            return out;
+            long privIdent = Binder.clearCallingIdentity();
+            try {
+                grantVisibilityToInstalledTargets(ctx);
+                int tx = extras != null ? extras.getInt("tx", -1) : -1;
+                PrivilegeBridge.cacheResolvedTxCode(ctx, tx);
+                Bundle out = new Bundle();
+                out.putInt("tx", tx);
+                return out;
+            } finally {
+                Binder.restoreCallingIdentity(privIdent);
+            }
         }
         String callerPkg = resolveVerifiedCallerPackage(ctx, arg);
         if (callerPkg == null) {
@@ -627,7 +652,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
             if (sDeniedCallers.size() < 16) {
                 sDeniedCallers.put(deniedPkg + "@" + uid, "uid=" + uid + " pkg=" + deniedPkg + " method=" + method);
             }
-            long nowMs = System.currentTimeMillis();
+            long nowMs = safeElapsedRealtime();
             Long prevMs = sLastDenyLogMs.get(uid);
             if (prevMs == null || (nowMs - prevMs) >= 60_000L) {
                 sLastDenyLogMs.put(uid, nowMs);
@@ -641,7 +666,25 @@ public class KeepaliveStatusProvider extends ContentProvider {
             }
             return null;
         }
-        String safePkg = callerPkg;
+        final boolean isPriv = isPrivilegedCaller();
+        final String safePkg = callerPkg;
+        long ident = Binder.clearCallingIdentity();
+        try {
+            grantVisibilityToInstalledTargets(ctx);
+            return dispatchAuthorizedCall(ctx, method, arg, extras, safePkg, isPriv);
+        } finally {
+            Binder.restoreCallingIdentity(ident);
+        }
+    }
+
+    private Bundle dispatchAuthorizedCall(
+            Context ctx,
+            String method,
+            String arg,
+            Bundle extras,
+            String safePkg,
+            boolean isPriv
+    ) {
         if (METHOD_ENSURE_STEALTH.equals(method)) {
             int pid = extras != null ? extras.getInt(EXTRA_PID, -1) : -1;
             boolean wantsAwake = extras == null || extras.getBoolean(EXTRA_WANTS_ALWAYS_AWAKE, true);
@@ -696,6 +739,87 @@ public class KeepaliveStatusProvider extends ContentProvider {
             out.putLong("stateRev", rev);
             return out;
         }
+        if (METHOD_CLAIM_HUB_LEASE.equals(method)) {
+            int port = extras != null ? extras.getInt("port", -1) : -1;
+            String sig = extras != null && extras.getString("sig", "") != null ? extras.getString("sig", "") : "";
+            String owner = !safePkg.isEmpty() ? safePkg : (extras != null ? sanitizePackageName(extras.getString("owner", "")) : "");
+            if (owner == null) owner = "";
+            String profileId = extras != null && extras.getString("profileId", "") != null ? extras.getString("profileId", "") : "";
+            String profileName = extras != null && extras.getString("profileName", "") != null ? extras.getString("profileName", "") : "";
+            String socksUser = extras != null && extras.getString("socksUser", "") != null ? extras.getString("socksUser", "") : "";
+            String socksPass = extras != null && extras.getString("socksPass", "") != null ? extras.getString("socksPass", "") : "";
+            long lastHsSec = extras != null ? extras.getLong("lastHsSec", 0L) : 0L;
+            boolean hsHealthy = extras != null && extras.getBoolean("hsHealthy", false);
+            long reqEpoch = extras != null ? extras.getLong("leaderEpoch", 0L) : 0L;
+            boolean allowPreempt = extras != null && extras.getBoolean("forceTakeover", false);
+            long ttlMs = extras != null ? extras.getLong("ttlMs", WgHubLeaseStore.HUB_LEASE_FG_TTL_MS) : WgHubLeaseStore.HUB_LEASE_FG_TTL_MS;
+            if (ttlMs <= 0L || ttlMs > WgHubLeaseStore.MAX_HUB_LEASE_TTL_MS) ttlMs = WgHubLeaseStore.HUB_LEASE_FG_TTL_MS;
+            String encPass = socksPass.isEmpty() ? "" : WgKeystoreCrypto.encrypt(socksPass);
+            SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
+            WgHubLeaseStore.ClaimResult res = WgHubLeaseStore.claimOrRegisterAtomic(
+                    sp, owner, port, reqEpoch, ttlMs, sig, profileId, profileName, socksUser, encPass,
+                    lastHsSec, hsHealthy, allowPreempt, WgHubLeaseStore.DEFAULT_CLOCK);
+            if (res.ok && res.changed) {
+                notifySyncChanged(ctx);
+            }
+            Bundle out = new Bundle();
+            out.putBoolean("ok", res.ok);
+            out.putLong("leaderEpoch", res.leaderEpoch);
+            out.putLong("revokedEpoch", res.revokedEpoch);
+            out.putLong("expiresBootMs", res.expiresBootMs);
+            if (!res.errCode.isEmpty()) {
+                out.putString("errCode", res.errCode);
+            }
+            return out;
+        }
+        if (METHOD_RENEW_HUB_LEASE.equals(method)) {
+            String owner = !safePkg.isEmpty() ? safePkg : (extras != null ? sanitizePackageName(extras.getString("owner", "")) : "");
+            if (owner == null) owner = "";
+            long epoch = extras != null ? extras.getLong("leaderEpoch", 0L) : 0L;
+            long ttlMs = extras != null ? extras.getLong("ttlMs", WgHubLeaseStore.HUB_LEASE_FG_TTL_MS) : WgHubLeaseStore.HUB_LEASE_FG_TTL_MS;
+            if (ttlMs <= 0L || ttlMs > WgHubLeaseStore.MAX_HUB_LEASE_TTL_MS) ttlMs = WgHubLeaseStore.HUB_LEASE_FG_TTL_MS;
+            boolean hsHealthy = extras != null && extras.getBoolean("hsHealthy", false);
+            SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
+            boolean ok = WgHubLeaseStore.renewLease(sp, owner, epoch, ttlMs, hsHealthy, WgHubLeaseStore.DEFAULT_CLOCK);
+            WgHubLeaseStore.LeaseSnapshot snap = WgHubLeaseStore.readSnapshot(sp);
+            Bundle out = new Bundle();
+            out.putBoolean("ok", ok);
+            out.putLong("leaderEpoch", snap.leaderEpoch);
+            out.putLong("revokedEpoch", snap.revokedEpoch);
+            out.putLong("expiresBootMs", snap.expiresBootMs);
+            return out;
+        }
+        if (METHOD_REVOKE_HUB_LEASE.equals(method)) {
+            long reqEpoch = extras != null ? extras.getLong("leaderEpoch", 0L) : 0L;
+            boolean yieldLocal = extras != null && extras.getBoolean("yieldLocal", false);
+            String callerOwner = !safePkg.isEmpty() ? safePkg : (extras != null ? sanitizePackageName(extras.getString("owner", "")) : "");
+            if (callerOwner == null) callerOwner = "";
+            SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
+            boolean allowTakeover = isPriv || (yieldLocal && reqEpoch > 0L);
+            WgHubLeaseStore.RevokeResult res = WgHubLeaseStore.revokeAndClearIfAuthorized(
+                    sp, callerOwner, isPriv, reqEpoch, allowTakeover, WgHubLeaseStore.DEFAULT_CLOCK);
+            boolean yielded = false;
+            if (res.ok && res.shouldYieldLocal) {
+                if (yieldLocal || "org.telegram.wgplus.module".equals(res.ownerBefore)) {
+                    yielded = WireGuardManager.yieldLocalTunnelForForegroundClient(ctx);
+                    try {
+                        if (NativeBridgeLoader.isLoaded()) {
+                            wgbridge.Wgbridge.revokeHubLease(res.revokedEpoch);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                notifySyncChanged(ctx);
+            }
+            Bundle out = new Bundle();
+            out.putBoolean("ok", res.ok);
+            out.putBoolean("yielded", yielded);
+            out.putLong("revokedEpoch", res.revokedEpoch);
+            if (!res.errCode.isEmpty()) {
+                out.putString("errCode", res.errCode);
+            }
+            return out;
+        }
         if (METHOD_REGISTER_SHARED_TUNNEL.equals(method)) {
             int port = extras != null ? extras.getInt("port", -1) : -1;
             String sig = extras != null && extras.getString("sig", "") != null ? extras.getString("sig", "") : "";
@@ -707,48 +831,57 @@ public class KeepaliveStatusProvider extends ContentProvider {
             String socksPass = extras != null && extras.getString("socksPass", "") != null ? extras.getString("socksPass", "") : "";
             long lastHsSec = extras != null ? extras.getLong("lastHsSec", 0L) : 0L;
             boolean hsHealthy = extras != null && extras.getBoolean("hsHealthy", false);
+            long reqEpoch = extras != null ? extras.getLong("leaderEpoch", 0L) : 0L;
+            long ttlMs = extras != null ? extras.getLong("ttlMs", WgHubLeaseStore.HUB_LEASE_FG_TTL_MS) : WgHubLeaseStore.HUB_LEASE_FG_TTL_MS;
+            if (ttlMs <= 0L || ttlMs > WgHubLeaseStore.MAX_HUB_LEASE_TTL_MS) ttlMs = WgHubLeaseStore.HUB_LEASE_FG_TTL_MS;
+            String encPass = socksPass.isEmpty() ? "" : WgKeystoreCrypto.encrypt(socksPass);
             SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
-            boolean endpointOrCredsChanged = sp.getInt("port", -1) != port
-                    || !sig.equals(sp.getString("sig", ""))
-                    || !owner.equals(sp.getString("owner", ""))
-                    || !profileId.equals(sp.getString("profileId", ""))
-                    || !socksUser.equals(sp.getString("socksUser", ""))
-                    || !socksPass.equals(WgSyncAndCreds.readEncryptedPrefSecret(ctx, sp, "socksPass"))
-                    || sp.getBoolean("hsHealthy", false) != hsHealthy;
-            SharedPreferences.Editor sharedEd = sp.edit()
-                    .putInt("port", port)
-                    .putString("sig", sig)
-                    .putString("owner", owner)
-                    .putString("profileId", profileId)
-                    .putString("profileName", profileName)
-                    .putString("socksUser", socksUser)
-                    .putLong("lastHsSec", lastHsSec)
-                    .putBoolean("hsHealthy", hsHealthy)
-                    .putLong("updatedAt", System.currentTimeMillis());
-            WgSyncAndCreds.putEncryptedPrefSecret(ctx, sharedEd, "socksPass", socksPass);
-            sharedEd.apply();
-            if (endpointOrCredsChanged) {
+            WgHubLeaseStore.ClaimResult res = WgHubLeaseStore.claimOrRegisterAtomic(
+                    sp, owner, port, reqEpoch, ttlMs, sig, profileId, profileName, socksUser, encPass,
+                    lastHsSec, hsHealthy, false, WgHubLeaseStore.DEFAULT_CLOCK);
+            if (!res.ok) {
+                Bundle reject = new Bundle();
+                reject.putBoolean("ok", false);
+                reject.putLong("leaderEpoch", res.leaderEpoch);
+                reject.putLong("revokedEpoch", res.revokedEpoch);
+                reject.putLong("expiresBootMs", res.expiresBootMs);
+                if (!res.errCode.isEmpty()) {
+                    reject.putString("errCode", res.errCode);
+                }
+                return reject;
+            }
+            if (res.changed) {
                 notifySyncChanged(ctx);
             }
             Bundle out = new Bundle();
             out.putBoolean("ok", true);
+            out.putLong("leaderEpoch", res.leaderEpoch);
+            out.putLong("revokedEpoch", res.revokedEpoch);
+            out.putLong("expiresBootMs", res.expiresBootMs);
             return out;
         }
         if (METHOD_QUERY_SHARED_TUNNEL.equals(method)) {
             boolean daemonOrRootActive = PrivilegeBridge.isStandaloneDaemonAlive(ctx)
                     || PrivilegeBridge.isRootAvailablePassive(ctx);
+            SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
+            WgHubLeaseStore.LeaseSnapshot leaseSnap = WgHubLeaseStore.readSnapshot(sp);
+            boolean leaseActive = WgHubLeaseStore.isLeaseActive(leaseSnap, safeElapsedRealtime());
             Bundle liveLocal = WireGuardManager.queryLocalRunningTunnelBundleForProvider(ctx, "nudge".equals(arg));
             if (liveLocal != null) {
-                ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE).edit()
+                sp.edit()
                         .putInt("port", liveLocal.getInt("port", -1))
                         .putLong("lastHsSec", liveLocal.getLong("lastHsSec", 0L))
                         .putBoolean("hsHealthy", liveLocal.getBoolean("hsHealthy", false))
                         .putLong("updatedAt", liveLocal.getLong("updatedAt", System.currentTimeMillis()))
+                        .putLong("updatedBootMs", safeElapsedRealtime())
                         .apply();
                 liveLocal.putBoolean("daemonOrRootActive", daemonOrRootActive);
+                liveLocal.putLong("leaderEpoch", leaseSnap.leaderEpoch);
+                liveLocal.putLong("revokedEpoch", leaseSnap.revokedEpoch);
+                liveLocal.putLong("expiresBootMs", leaseSnap.expiresBootMs);
+                liveLocal.putBoolean("leaseActive", leaseActive);
                 return liveLocal;
             }
-            android.content.SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
             Bundle out = new Bundle();
             out.putInt("port", sp.getInt("port", -1));
             out.putString("sig", sp.getString("sig", ""));
@@ -761,28 +894,54 @@ public class KeepaliveStatusProvider extends ContentProvider {
             out.putBoolean("hsHealthy", sp.getBoolean("hsHealthy", false));
             out.putLong("updatedAt", sp.getLong("updatedAt", 0L));
             out.putBoolean("daemonOrRootActive", daemonOrRootActive);
+            out.putLong("leaderEpoch", leaseSnap.leaderEpoch);
+            out.putLong("revokedEpoch", leaseSnap.revokedEpoch);
+            out.putLong("expiresBootMs", leaseSnap.expiresBootMs);
+            out.putBoolean("leaseActive", leaseActive);
             return out;
         }
         if (METHOD_REQUEST_YIELD_TUNNEL.equals(method)) {
-            boolean yielded = WireGuardManager.yieldLocalTunnelForForegroundClient(ctx);
-            android.content.SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
-            String curOwner = sp.getString("owner", "");
-            if ("org.telegram.wgplus.module".equals(curOwner)) {
-                sp.edit().clear().apply();
-            }
+            long reqEpoch = extras != null ? extras.getLong("leaderEpoch", 0L) : 0L;
+            String callerOwner = !safePkg.isEmpty() ? safePkg : (extras != null ? sanitizePackageName(extras.getString("owner", "")) : "");
+            if (callerOwner == null) callerOwner = "";
+            SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
+            boolean yielded = false;
             Bundle out = new Bundle();
+            if (reqEpoch > 0L) {
+                WgHubLeaseStore.RevokeResult res = WgHubLeaseStore.revokeAndClearIfAuthorized(
+                        sp, callerOwner, isPriv, reqEpoch, true, WgHubLeaseStore.DEFAULT_CLOCK);
+                if (res.ok && res.shouldYieldLocal) {
+                    yielded = WireGuardManager.yieldLocalTunnelForForegroundClient(ctx);
+                    try {
+                        if (NativeBridgeLoader.isLoaded()) {
+                            wgbridge.Wgbridge.revokeHubLease(res.revokedEpoch);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    notifySyncChanged(ctx);
+                }
+                out.putBoolean("ok", res.ok);
+                out.putLong("revokedEpoch", res.revokedEpoch);
+                if (!res.errCode.isEmpty()) {
+                    out.putString("errCode", res.errCode);
+                }
+            } else {
+                String curOwner = sp.getString("owner", "");
+                if ("org.telegram.wgplus.module".equals(curOwner)) {
+                    yielded = WireGuardManager.yieldLocalTunnelForForegroundClient(ctx);
+                    WgHubLeaseStore.clearIfOwnerAndPortMatches(sp, "org.telegram.wgplus.module", -1);
+                } else {
+                    yielded = WireGuardManager.yieldLocalTunnelForForegroundClient(ctx);
+                }
+            }
             out.putBoolean("yielded", yielded);
             return out;
         }
         if (METHOD_CLEAR_SHARED_TUNNEL.equals(method)) {
             String callerOwner = !safePkg.isEmpty() ? safePkg : (extras != null ? sanitizePackageName(extras.getString("owner", "")) : "");
             int clearPort = extras != null ? extras.getInt("port", -1) : -1;
-            android.content.SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
-            String curOwner = sp.getString("owner", "");
-            int curPort = sp.getInt("port", -1);
-            if ((curOwner.isEmpty() || curOwner.equals(callerOwner))
-                    && (clearPort <= 0 || curPort <= 0 || clearPort == curPort)) {
-                sp.edit().clear().apply();
+            SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
+            if (WgHubLeaseStore.clearIfOwnerAndPortMatches(sp, callerOwner, clearPort)) {
                 notifySyncChanged(ctx);
             }
             Bundle out = new Bundle();
@@ -803,36 +962,49 @@ public class KeepaliveStatusProvider extends ContentProvider {
             return out;
         }
         if (METHOD_AUTOMATION_STATUS.equals(method)) {
-            if (!isPrivilegedCaller()) {
+            if (!isPriv) {
                 return null;
             }
             return handleAutomationStatus(ctx);
         }
         if (METHOD_AUTOMATION_VERIFY.equals(method)) {
-            if (!isPrivilegedCaller()) {
+            if (!isPriv) {
                 return null;
             }
             return handleAutomationVerify(ctx);
         }
         if (METHOD_AUTOMATION_QUICK_WARP.equals(method)) {
-            if (!isPrivilegedCaller()) {
+            if (!isPriv) {
                 return null;
             }
             return handleAutomationQuickWarp(ctx, extras);
         }
         if (METHOD_AUTOMATION_IMPORT_CONF.equals(method)) {
-            if (!isPrivilegedCaller()) {
+            if (!isPriv) {
                 return null;
             }
             return handleAutomationImportConf(ctx, extras);
         }
         if (METHOD_AUTOMATION_CLEAN_CACHE.equals(method)) {
-            if (!isPrivilegedCaller()) {
+            if (!isPriv) {
                 return null;
             }
             return handleAutomationCleanCache(ctx);
         }
         return null;
+    }
+
+    static String buildErrorJson(boolean includeOkFalse, Throwable t) {
+        try {
+            JSONObject err = new JSONObject();
+            if (includeOkFalse) {
+                err.put("ok", false);
+            }
+            err.put("error", t != null && t.getMessage() != null ? t.getMessage() : String.valueOf(t));
+            return err.toString();
+        } catch (Throwable ignored) {
+            return includeOkFalse ? "{\"ok\":false,\"error\":\"internal\"}" : "{\"error\":\"internal\"}";
+        }
     }
 
     private static void attachExternalSpeedConflict(Context ctx, String hostPkg, Bundle out) {
@@ -871,7 +1043,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
         if (ctx == null || safeHost.isEmpty() || "org.telegram.wgplus.module".equals(safeHost)) {
             return new String[]{"", ""};
         }
-        long now = System.currentTimeMillis();
+        long now = safeElapsedRealtime();
         CachedExtConflict cached = sExtSpeedConflictCache.get(safeHost);
         if (cached != null && (now - cached.tsMs) < EXT_SPEED_CACHE_TTL_MS) {
             return new String[]{cached.source, cached.pkg};
@@ -893,7 +1065,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
         }
 
         synchronized (EXT_SPEED_PROBE_LOCK) {
-            long reNow = System.currentTimeMillis();
+            long reNow = safeElapsedRealtime();
             CachedExtConflict reCached = sExtSpeedConflictCache.get(safeHost);
             if (reCached != null && (reNow - reCached.tsMs) < EXT_SPEED_CACHE_TTL_MS) {
                 return new String[]{reCached.source, reCached.pkg};
@@ -968,7 +1140,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
             } finally {
                 deleteTempProbeFiles(probeDir);
             }
-            sExtSpeedConflictCache.put(safeHost, new CachedExtConflict(System.currentTimeMillis(), sourceOut, pkgOut));
+            sExtSpeedConflictCache.put(safeHost, new CachedExtConflict(safeElapsedRealtime(), sourceOut, pkgOut));
             return new String[]{sourceOut, pkgOut};
         }
     }
@@ -1067,7 +1239,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
             obj.put("rootActive", snap.rootActive);
             out.putString(RESULT_JSON, obj.toString());
         } catch (Throwable t) {
-            out.putString(RESULT_JSON, "{\"error\":\"" + String.valueOf(t.getMessage()).replace("\"", "'") + "\"}");
+            out.putString(RESULT_JSON, buildErrorJson(false, t));
         }
         return out;
     }
@@ -1119,7 +1291,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
             }
             out.putString(RESULT_JSON, obj.toString());
         } catch (Throwable t) {
-            out.putString(RESULT_JSON, "{\"error\":\"" + String.valueOf(t.getMessage()).replace("\"", "'") + "\"}");
+            out.putString(RESULT_JSON, buildErrorJson(false, t));
         }
         return out;
     }
@@ -1139,7 +1311,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
             obj.put("createdNew", res.createdNew);
             out.putString(RESULT_JSON, obj.toString());
         } catch (Throwable t) {
-            out.putString(RESULT_JSON, "{\"ok\":false,\"error\":\"" + String.valueOf(t.getMessage()).replace("\"", "'") + "\"}");
+            out.putString(RESULT_JSON, buildErrorJson(true, t));
         }
         return out;
     }
@@ -1163,7 +1335,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
             obj.put("endpoint", imported.endpoint);
             out.putString(RESULT_JSON, obj.toString());
         } catch (Throwable t) {
-            out.putString(RESULT_JSON, "{\"ok\":false,\"error\":\"" + String.valueOf(t.getMessage()).replace("\"", "'") + "\"}");
+            out.putString(RESULT_JSON, buildErrorJson(true, t));
         }
         return out;
     }
@@ -1183,7 +1355,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
             obj.put("ramTrimmed", report.ramTrimmed);
             out.putString(RESULT_JSON, obj.toString());
         } catch (Throwable t) {
-            out.putString(RESULT_JSON, "{\"ok\":false,\"error\":\"" + String.valueOf(t.getMessage()).replace("\"", "'") + "\"}");
+            out.putString(RESULT_JSON, buildErrorJson(true, t));
         }
         return out;
     }
@@ -1542,6 +1714,20 @@ public class KeepaliveStatusProvider extends ContentProvider {
         }
     }
 
+    static Signature selectSingleActiveSignerApi28(boolean hasMultipleSigners, Signature[] signers) {
+        if (hasMultipleSigners || signers == null || signers.length != 1 || signers[0] == null) {
+            return null;
+        }
+        return signers[0];
+    }
+
+    static Signature selectSingleActiveSignerLegacy(Signature[] signatures) {
+        if (signatures == null || signatures.length != 1 || signatures[0] == null) {
+            return null;
+        }
+        return signatures[0];
+    }
+
     @SuppressWarnings("deprecation")
     private static String computePrimarySigningCertSha256(PackageManager pm, String pkg) {
         try {
@@ -1550,20 +1736,12 @@ public class KeepaliveStatusProvider extends ContentProvider {
                 PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES);
                 if (pi != null && pi.signingInfo != null) {
                     SigningInfo si = pi.signingInfo;
-                    Signature[] signers = si.getApkContentsSigners();
-                    if (signers != null && signers.length > 0 && signers[0] != null) {
-                        activeSig = signers[0];
-                    } else {
-                        Signature[] history = si.getSigningCertificateHistory();
-                        if (history != null && history.length > 0) {
-                            activeSig = history[history.length - 1];
-                        }
-                    }
+                    activeSig = selectSingleActiveSignerApi28(si.hasMultipleSigners(), si.getApkContentsSigners());
                 }
             } else {
                 PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES);
-                if (pi != null && pi.signatures != null && pi.signatures.length > 0) {
-                    activeSig = pi.signatures[0];
+                if (pi != null) {
+                    activeSig = selectSingleActiveSignerLegacy(pi.signatures);
                 }
             }
             if (activeSig == null) {
