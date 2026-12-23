@@ -203,7 +203,7 @@ func RecordDiag(category, code, message string) {
 func recordDiagInternal(category, code, cleanMsg string) {
 	cat := strings.TrimSpace(category)
 	cd := strings.TrimSpace(code)
-	corrID, opEpoch := GetCorrelationContext()
+	corrID, opEpoch := getCorrelationContext()
 	nowMono := monoNano()
 	entry := diagEntry{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),

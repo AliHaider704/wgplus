@@ -75,12 +75,12 @@ var (
 		"162.159.199.2:8443",
 	}
 
-	// Diverse top-8 Cloudflare anycast IPs & UDP ports across 162.159.x and 188.114.x (:4500/:2408 first; :500 deprioritized).
+	// Diverse top-8 Cloudflare anycast IPs & UDP ports across 162.159.x and 188.114.x (:2408/:4500 first; :500 deprioritized).
 	warpCleanIpCandidates = []string{
+		"162.159.192.1:2408",
 		"188.114.97.66:4500",
 		"162.159.192.1:4500",
 		"188.114.96.1:2408",
-		"162.159.192.1:2408",
 		"188.114.98.224:4500",
 		"162.159.193.1:4500",
 		"162.159.192.110:4500",
@@ -1518,6 +1518,7 @@ type masqueSession struct {
 	useH2                bool
 	h2StartedAt          time.Time
 	udpConn              *net.UDPConn
+	qtr                  *quic.Transport
 	quicConn             *quic.Conn
 	h3Tr                 *http3.Transport
 	h2Tr                 *http2.Transport
@@ -1660,6 +1661,9 @@ func (m *masqueSession) close() {
 		if m.quicConn != nil {
 			_ = m.quicConn.CloseWithError(0, "tunnel_stop")
 		}
+		if m.qtr != nil {
+			_ = m.qtr.Close()
+		}
 		if m.udpConn != nil {
 			_ = m.udpConn.Close()
 		}
@@ -1745,6 +1749,7 @@ func dialMasqueSessionInternal(
 
 	var (
 		udpConn  *net.UDPConn
+		qtr      *quic.Transport
 		quicConn *quic.Conn
 		h3Tr     *http3.Transport
 		h2Tr     *http2.Transport
@@ -1869,7 +1874,7 @@ func dialMasqueSessionInternal(
 		if desktopModeFlag.Load() {
 			kaPeriod = 24 * time.Second
 		}
-		qtr := &quic.Transport{Conn: udpConn, ConnectionIDLength: 8}
+		qtr = &quic.Transport{Conn: udpConn, ConnectionIDLength: 8}
 		qCfg := &quic.Config{
 			EnableDatagrams:                true,
 			TokenStore:                     masqueQuicTokenStore,
@@ -1889,6 +1894,7 @@ func dialMasqueSessionInternal(
 			if !(dialClaimed != nil && dialClaimed.Load() && errors.Is(err, context.Canceled)) {
 				masqueQuicErrCount.Add(1)
 			}
+			_ = qtr.Close()
 			_ = udpConn.Close()
 			cancel()
 			_ = tunDev.Close()
@@ -1899,6 +1905,7 @@ func dialMasqueSessionInternal(
 		}
 		if dialClaimed != nil && !dialClaimed.CompareAndSwap(false, true) {
 			_ = quicConn.CloseWithError(0, "race_lost")
+			_ = qtr.Close()
 			_ = udpConn.Close()
 			cancel()
 			_ = tunDev.Close()
@@ -1936,6 +1943,7 @@ func dialMasqueSessionInternal(
 		if dErr != nil {
 			_ = h3Tr.Close()
 			_ = quicConn.CloseWithError(0, "connect_ip_failed")
+			_ = qtr.Close()
 			_ = udpConn.Close()
 			cancel()
 			_ = tunDev.Close()
@@ -1962,6 +1970,7 @@ func dialMasqueSessionInternal(
 		useH2:          useH2,
 		h2StartedAt:    h2Start,
 		udpConn:        udpConn,
+		qtr:            qtr,
 		quicConn:       quicConn,
 		h3Tr:           h3Tr,
 		h2Tr:           h2Tr,

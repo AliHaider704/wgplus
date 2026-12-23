@@ -17,13 +17,14 @@ if ! command -v gomobile >/dev/null 2>&1; then
   go install golang.org/x/mobile/cmd/gomobile@latest
 fi
 
-echo "[2/4] Initializing gomobile and building wgbridge.aar (targets=${TARGETS})..."
+echo "[2/4] Initializing gomobile and building wgbridge.aar (targets=${TARGETS}, 16KB ELF align)..."
 gomobile init
 
 mkdir -p "$(dirname "$OUTPUT_AAR")"
 pushd "$GO_DIR" >/dev/null
 go test -v ./...
-gomobile bind "-target=${TARGETS}" -androidapi 21 -trimpath "-ldflags=-s -w -buildid=" -o "$OUTPUT_AAR" .
+CGO_LDFLAGS="${CGO_LDFLAGS:+${CGO_LDFLAGS} }-Wl,-z,max-page-size=16384" \
+  gomobile bind "-target=${TARGETS}" -androidapi 21 -trimpath "-ldflags=-s -w -buildid=" -o "$OUTPUT_AAR" .
 popd >/dev/null
 
 echo "[3/4] Applying LSPatch InMemoryDexClassLoader guard to go/Seq.class..."

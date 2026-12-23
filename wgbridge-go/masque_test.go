@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -968,10 +969,13 @@ func TestWarmEndpointPoolAndYieldFlag(t *testing.T) {
 	clear(warmEndpointPool)
 	warmEndpointMu.Unlock()
 
-	// Empty warm pool still keeps preferred :2408 endpoint in top 2 candidates.
+	// Empty warm pool keeps preferred :2408 endpoint at index 0 (no :2408 demotion).
 	rankedCold := getRankedWarpCandidates("162.159.193.99:2408")
-	if len(rankedCold) < 2 || rankedCold[1] != "162.159.193.99:2408" {
-		t.Fatalf("expected configured :2408 endpoint at index 1 in cold ranking, got %v", rankedCold[:min(4, len(rankedCold))])
+	if len(rankedCold) < 2 || rankedCold[0] != "162.159.193.99:2408" {
+		t.Fatalf("expected configured :2408 endpoint at index 0 in cold ranking, got %v", rankedCold[:min(4, len(rankedCold))])
+	}
+	if warpCleanIpCandidates[0] != "162.159.192.1:2408" {
+		t.Fatalf("expected 162.159.192.1:2408 first in warpCleanIpCandidates, got %q", warpCleanIpCandidates[0])
 	}
 
 	prioritized := prioritizePortEndpoints([]string{"1.1.1.1:4500", "2.2.2.2:2408", "3.3.3.3:500", "4.4.4.4:2408"}, "162.159.192.1:2408")
@@ -1322,4 +1326,133 @@ func TestMasqueSessionMetaRaceFree(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestMasqueH3DialFailureClosesQuicTransportNoGoroutineLeak(t *testing.T) {
+	privDER, pubPKIX, err := generateMasqueEcKeypair()
+	if err != nil {
+		t.Fatalf("generateMasqueEcKeypair: %v", err)
+	}
+	creds := masqueCredentials{
+		PrivKeyB64: base64.StdEncoding.EncodeToString(privDER),
+		PeerPubB64: base64.StdEncoding.EncodeToString(pubPKIX),
+	}
+	// Bind and immediately close a local UDP port to force fast QUIC dial failure without leaking qtr.
+	pc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP: %v", err)
+	}
+	ep := pc.LocalAddr().String()
+	_ = pc.Close()
+
+	// Warm runtime baseline with one call.
+	ctx0, cancel0 := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	_, _ = dialMasqueSession(ctx0, creds, ep, false, nil, nil, masqueMaxInnerMTU)
+	cancel0()
+	time.Sleep(150 * time.Millisecond)
+	base := runtime.NumGoroutine()
+
+	for i := 0; i < 6; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		if sess, dErr := dialMasqueSession(ctx, creds, ep, false, nil, nil, masqueMaxInnerMTU); dErr == nil && sess != nil {
+			sess.close()
+		}
+		cancel()
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > base && time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	after := runtime.NumGoroutine()
+	if after-base > 0 {
+		t.Fatalf("MASQUE_H3 failed dials leaked goroutines: base=%d after=%d delta=%d", base, after, after-base)
+	}
+}
+
+func TestAuxEvictionBacksOffAndWatchdogIntervalScales(t *testing.T) {
+	StopTunnel()
+	defer StopTunnel()
+
+	// Backoff progression check.
+	want := []time.Duration{10 * time.Second, 25 * time.Second, 60 * time.Second, 180 * time.Second, 300 * time.Second}
+	for i, exp := range want {
+		if got := auxRewarmBackoffDuration(int32(i)); got != exp {
+			t.Fatalf("auxRewarmBackoffDuration(%d)=%v, want %v", i, got, exp)
+		}
+	}
+
+	// Evicting a dead aux worker must bump auxRewarmFailures and stamp auxRewarmLastNano.
+	mu.Lock()
+	prevRunning, prevWorkers, prevTarget := running, activeWorkers, activeTargetChannels
+	running = true
+	activeTargetChannels = 2
+	prim := &stripedWorker{role: "primary", tnet: &fastNet{}}
+	deadAux := &stripedWorker{role: "aux", tnet: &fastNet{}, endpoint: "162.159.192.1:2408"}
+	deadAux.dialFails.Store(2)
+	activeWorkers = []*stripedWorker{prim, deadAux}
+	mu.Unlock()
+	auxRewarmFailures.Store(0)
+	auxRewarmLastNano.Store(0)
+	defer func() {
+		mu.Lock()
+		running, activeWorkers, activeTargetChannels = prevRunning, prevWorkers, prevTarget
+		mu.Unlock()
+		auxRewarmFailures.Store(0)
+		auxRewarmLastNano.Store(0)
+	}()
+
+	maintainAuxiliaryStripedWorkers()
+	if auxRewarmFailures.Load() < 1 {
+		t.Fatalf("expected eviction to increment auxRewarmFailures, got %d", auxRewarmFailures.Load())
+	}
+	if auxRewarmLastNano.Load() <= 0 {
+		t.Fatal("expected eviction to stamp auxRewarmLastNano")
+	}
+
+	// Watchdog interval scaling (Redmi 3s storm fix).
+	prevBg := backgroundPowerMode.Load()
+	backgroundPowerMode.Store(false)
+	watchdogOffline.Store(false)
+	watchdogConsecFails.Store(0)
+	defer func() {
+		backgroundPowerMode.Store(prevBg)
+		watchdogOffline.Store(false)
+		watchdogConsecFails.Store(0)
+	}()
+	if got := watchdogStepInterval(); got != 3*time.Second {
+		t.Fatalf("healthy watchdogStepInterval=%v, want 3s", got)
+	}
+	watchdogConsecFails.Store(1)
+	if got := watchdogStepInterval(); got != 6*time.Second {
+		t.Fatalf("fail=1 watchdogStepInterval=%v, want 6s", got)
+	}
+	watchdogConsecFails.Store(4)
+	if got := watchdogStepInterval(); got != 30*time.Second {
+		t.Fatalf("fail=4 watchdogStepInterval=%v, want 30s", got)
+	}
+	watchdogConsecFails.Store(0)
+	watchdogOffline.Store(true)
+	if got := watchdogStepInterval(); got != 30*time.Second {
+		t.Fatalf("offline watchdogStepInterval=%v, want 30s", got)
+	}
+}
+
+func TestCreateFastNetTUNForDesktopMasqueH2QueueDepth2048(t *testing.T) {
+	SetDesktopMode(true)
+	defer SetDesktopMode(false)
+
+	dev, _, err := createFastNetTUNForTransport(
+		[]netip.Addr{netip.MustParseAddr("172.16.0.2")},
+		[]netip.Addr{netip.MustParseAddr("1.1.1.1")},
+		masqueH2InnerMTU,
+		"masque-h2",
+	)
+	if err != nil {
+		t.Fatalf("createFastNetTUNForTransport failed: %v", err)
+	}
+	defer dev.Close()
+	ft := dev.(*fastNetTun)
+	if cap(ft.incomingPacket) != 2048 {
+		t.Fatalf("expected desktop masque-h2 incomingPacket cap 2048, got %d", cap(ft.incomingPacket))
+	}
 }

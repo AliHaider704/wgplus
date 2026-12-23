@@ -515,7 +515,7 @@ func verifyRouteAndCallsWithTargets(socksPort int, username, password string, tg
 			reachableDCs++
 		}
 	}
-	report.Ok = (report.ExitIP != "" || reachableDCs >= 3) && (report.UdpOk || reachableDCs >= 2)
+	report.Ok = report.ExitIP != "" && (report.UdpOk || reachableDCs >= 2)
 
 	snap := report
 	lastVerifyMu.Lock()

@@ -160,16 +160,26 @@ func createFastNetTUNForTransport(localAddresses, dnsServers []netip.Addr, mtu i
 	prof := activeNetstackProfile()
 	switch strings.ToLower(strings.TrimSpace(transport)) {
 	case "masque-h2", "masque-h3", "masque":
-		if prof.queueDepth > 512 {
+		if desktopModeFlag.Load() && strings.EqualFold(strings.TrimSpace(transport), "masque-h2") {
+			if prof.queueDepth > 2048 {
+				prof.queueDepth = 2048
+			}
+		} else if prof.queueDepth > 512 {
 			prof.queueDepth = 512
 		}
-		// Bound MASQUE gVisor TCP windows so bulk TCP transfers cannot build multi-MB FIFO
-		// backlogs ahead of real-time VoIP UDP or inflate mobile heap usage.
+		// Bound MASQUE gVisor TCP windows on mobile while allowing higher desktop H2 throughput.
 		if desktopModeFlag.Load() {
-			prof.txDefault = 262144
-			prof.txMax = 1048576
-			prof.rxDefault = 1048576
-			prof.rxMax = 8388608
+			if strings.EqualFold(strings.TrimSpace(transport), "masque-h2") {
+				prof.txDefault = 524288
+				prof.txMax = 4194304
+				prof.rxDefault = 1048576
+				prof.rxMax = 16777216
+			} else {
+				prof.txDefault = 262144
+				prof.txMax = 1048576
+				prof.rxDefault = 1048576
+				prof.rxMax = 8388608
+			}
 		} else {
 			prof.txDefault = 262144
 			prof.txMax = 524288

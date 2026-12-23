@@ -56,10 +56,20 @@ try {
     & go test -v ./...
     if ($LASTEXITCODE -ne 0) { throw "go test failed with exit code $LASTEXITCODE" }
 
-    Write-Host "[2/4] Building wgbridge.aar for arm64-v8a and armeabi-v7a (minSdk 21)..."
+    Write-Host "[2/4] Building wgbridge.aar for arm64-v8a and armeabi-v7a (minSdk 21, 16KB ELF align)..."
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputAar) | Out-Null
-    & gomobile bind "-target=android/arm64,android/arm" -androidapi 21 -trimpath "-ldflags=-s -w -buildid=" -o $OutputAar .
-    if ($LASTEXITCODE -ne 0) { throw "gomobile bind failed with exit code $LASTEXITCODE" }
+    $prevCgoLdflags = $env:CGO_LDFLAGS
+    if ([string]::IsNullOrWhiteSpace($prevCgoLdflags)) {
+        $env:CGO_LDFLAGS = "-Wl,-z,max-page-size=16384"
+    } elseif (-not $prevCgoLdflags.Contains("max-page-size=16384")) {
+        $env:CGO_LDFLAGS = "$prevCgoLdflags -Wl,-z,max-page-size=16384"
+    }
+    try {
+        & gomobile bind "-target=android/arm64,android/arm" -androidapi 21 -trimpath "-ldflags=-s -w -buildid=" -o $OutputAar .
+        if ($LASTEXITCODE -ne 0) { throw "gomobile bind failed with exit code $LASTEXITCODE" }
+    } finally {
+        $env:CGO_LDFLAGS = $prevCgoLdflags
+    }
 } finally {
     Pop-Location
 }

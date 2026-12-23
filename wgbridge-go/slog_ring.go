@@ -58,8 +58,9 @@ func SetCorrelationContext(corrID string, opEpoch int64) {
 	activeCorrCtx.Store(&correlationCtx{id: id, opEpoch: opEpoch})
 }
 
-// GetCorrelationContext returns the active correlation ID and opEpoch, if any.
-func GetCorrelationContext() (string, int64) {
+// getCorrelationContext returns the active correlation ID and opEpoch, if any.
+// Unexported so gobind (which forbids multi-return without trailing error) stays green.
+func getCorrelationContext() (string, int64) {
 	c := activeCorrCtx.Load()
 	if c == nil {
 		return "", 0
@@ -68,7 +69,7 @@ func GetCorrelationContext() (string, int64) {
 }
 
 func getCorrelationDiagSnapshot() map[string]any {
-	id, ep := GetCorrelationContext()
+	id, ep := getCorrelationContext()
 	return map[string]any{
 		"id":      id,
 		"opEpoch": ep,

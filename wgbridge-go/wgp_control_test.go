@@ -80,7 +80,7 @@ func TestWgp1V2FailClosedWhenAuthUnconfiguredAndAllVerbs(t *testing.T) {
 	if resp := runWgp1TestCmd("WGP1 wgp2-secret SET_CORR corr-42 99\n"); resp != "OK" {
 		t.Fatalf("expected OK for SET_CORR, got %q", resp)
 	}
-	cid, ep := GetCorrelationContext()
+	cid, ep := getCorrelationContext()
 	if cid != "corr-42" || ep != 99 {
 		t.Fatalf("unexpected correlation context: %q %d", cid, ep)
 	}

@@ -490,7 +490,7 @@ func getDirectDoHClient(up dohUpstream) *http.Client {
 		clear(dohClients)
 	}
 	tr := &http.Transport{
-		ForceAttemptHTTP2:   false,
+		ForceAttemptHTTP2:   true,
 		DisableKeepAlives:   false,
 		IdleConnTimeout:     45 * time.Second,
 		MaxIdleConnsPerHost: 4,

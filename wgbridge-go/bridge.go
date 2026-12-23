@@ -162,6 +162,10 @@ var (
 	stallNotifyCh         = make(chan struct{}, 1)
 	auxRewarmLastNano     atomic.Int64
 	auxRewarmFailures     atomic.Int32
+	auxRewarmInFlight     atomic.Bool
+	auxMaintainInFlight   atomic.Bool
+	watchdogConsecFails   atomic.Int32
+	watchdogOffline       atomic.Bool
 
 	proxyStreamsMu     sync.Mutex
 	nextProxyStreamID  uint64
@@ -436,9 +440,21 @@ func auxRewarmBackoffDuration(fails int32) time.Duration {
 		return 25 * time.Second
 	case fails == 2:
 		return 60 * time.Second
-	default:
+	case fails == 3:
 		return 180 * time.Second
+	default:
+		return 300 * time.Second
 	}
+}
+
+func scheduleMaintainAuxWorkers() {
+	if !auxMaintainInFlight.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer auxMaintainInFlight.Store(false)
+		maintainAuxiliaryStripedWorkers()
+	}()
 }
 
 func maybeBackgroundAuxRewarm() {
@@ -448,7 +464,6 @@ func maybeBackgroundAuxRewarm() {
 	mu.Lock()
 	need := running && activeCtx != nil && activeTargetChannels > 1 && len(activeWorkers) > 0 && len(activeWorkers) < activeTargetChannels && activeStripingMode != "single"
 	ctx := activeCtx
-	prevCount := len(activeWorkers)
 	mu.Unlock()
 	if !need {
 		return
@@ -459,24 +474,30 @@ func maybeBackgroundAuxRewarm() {
 	if lastNano > 0 && (nowNano-lastNano) < int64(waitDur) {
 		return
 	}
-	if !auxRewarmLastNano.CompareAndSwap(lastNano, nowNano) {
+	if !auxRewarmInFlight.CompareAndSwap(false, true) {
 		return
 	}
-	go func(runCtx context.Context, before int) {
+	if !auxRewarmLastNano.CompareAndSwap(lastNano, nowNano) {
+		auxRewarmInFlight.Store(false)
+		return
+	}
+	go func(runCtx context.Context) {
+		defer auxRewarmInFlight.Store(false)
 		restoreStripedWorkersOnForeground()
 		if runCtx.Err() != nil {
 			return
 		}
 		mu.Lock()
-		after := len(activeWorkers)
+		curCount := len(activeWorkers)
+		target := activeTargetChannels
 		stillRunning := running && activeCtx == runCtx
 		mu.Unlock()
-		if stillRunning && after > before {
-			auxRewarmFailures.Store(0)
-		} else if stillRunning {
-			auxRewarmFailures.Add(1)
+		if stillRunning && curCount < target {
+			if auxRewarmFailures.Load() < 5 {
+				auxRewarmFailures.Add(1)
+			}
 		}
-	}(ctx, prevCount)
+	}(ctx)
 }
 
 // SetSocksAuth configures optional RFC 1929 SOCKS5 username/password authentication
@@ -1153,6 +1174,8 @@ func isStripedWorkerHealthy(w *stripedWorker, nowUnix int64) bool {
 func maintainAuxiliaryStripedWorkers() {
 	var toEvict []*stripedWorker
 	nowUnix := time.Now().Unix()
+	var targetCount int
+	var keptCount int
 	mu.Lock()
 	if running && len(activeWorkers) > 1 {
 		kept := make([]*stripedWorker, 0, len(activeWorkers))
@@ -1206,8 +1229,19 @@ func maintainAuxiliaryStripedWorkers() {
 		if len(toEvict) > 0 {
 			activeWorkers = kept
 		}
+		keptCount = len(activeWorkers)
+		targetCount = activeTargetChannels
 	}
 	mu.Unlock()
+
+	if len(toEvict) > 0 {
+		if auxRewarmFailures.Load() < 5 {
+			auxRewarmFailures.Add(1)
+		}
+		auxRewarmLastNano.Store(monoNano())
+	} else if targetCount > 1 && keptCount >= targetCount {
+		auxRewarmFailures.Store(0)
+	}
 
 	for _, w := range toEvict {
 		evictedAuxCount.Add(1)
@@ -1317,7 +1351,7 @@ func markStripedDialerFailed(d udpDialer) {
 	mu.Unlock()
 	signalStallNotify()
 	if evict {
-		go maintainAuxiliaryStripedWorkers()
+		scheduleMaintainAuxWorkers()
 	}
 }
 
@@ -1343,7 +1377,7 @@ func markStripedWorkerTtfbStall(w *stripedWorker) {
 	RecordDiag("STRIPING", "AUX_TTFB_STALL", fmt.Sprintf("ep=%s stalls=%d", w.endpoint, stalls))
 	signalStallNotify()
 	if stalls >= 2 {
-		go maintainAuxiliaryStripedWorkers()
+		scheduleMaintainAuxWorkers()
 	}
 }
 
@@ -1694,7 +1728,7 @@ func getRankedWarpCandidates(preferredEp string) []string {
 			p = ""
 		}
 	}
-	if p != "" && !strings.HasSuffix(p, ":2408") {
+	if p != "" {
 		add(p)
 	}
 	// Always place preferredEp right after warm winners (index 0 or 1) so configured endpoints
@@ -3014,7 +3048,21 @@ func watchdogStepInterval() time.Duration {
 	if backgroundPowerMode.Load() && !desktopModeFlag.Load() && !HasActiveVoipStreams() {
 		return 45 * time.Second
 	}
-	return 3 * time.Second
+	if watchdogOffline.Load() {
+		return 30 * time.Second
+	}
+	switch f := watchdogConsecFails.Load(); {
+	case f <= 0:
+		return 3 * time.Second
+	case f == 1:
+		return 6 * time.Second
+	case f == 2:
+		return 12 * time.Second
+	case f == 3:
+		return 24 * time.Second
+	default:
+		return 30 * time.Second
+	}
 }
 
 func hasRecentSocksTraffic(window time.Duration) bool {
@@ -3207,6 +3255,7 @@ func masqueWatchdogLoop(ctx context.Context, sess *masqueSession, tMode string) 
 		}
 		if !hasOutboundSystemRoute("1.1.1.1:80") {
 			wasOffline = true
+			watchdogOffline.Store(true)
 			stalledTicks = 0
 			dcDeadTicks = 0
 			dcSlowTicks = 0
@@ -3216,6 +3265,8 @@ func masqueWatchdogLoop(ctx context.Context, sess *masqueSession, tMode string) 
 		}
 		if wasOffline {
 			wasOffline = false
+			watchdogOffline.Store(false)
+			watchdogConsecFails.Store(0)
 			stalledTicks = 0
 			dcDeadTicks = 0
 			dcSlowTicks = 0
@@ -3238,6 +3289,7 @@ func masqueWatchdogLoop(ctx context.Context, sess *masqueSession, tMode string) 
 		primStalled := primTx > lastPrimTx+4096 && primRx == lastPrimRx && !anyRxMoved
 		if !sess.closed.Load() && sess.connected.Load() && (anyRxMoved || tx <= lastTx+2048) && !primStalled {
 			watchdogStalled.Store(false)
+			watchdogConsecFails.Store(0)
 			stalledTicks = 0
 			dcDeadTicks = 0
 			maybeBackgroundAuxRewarm()
@@ -3274,6 +3326,9 @@ func masqueWatchdogLoop(ctx context.Context, sess *masqueSession, tMode string) 
 			}
 		} else if sess.closed.Load() || !sess.connected.Load() || (tx > lastTx+4096 && rx == lastRx) || primStalled {
 			stalledTicks++
+			if watchdogConsecFails.Load() < 4 {
+				watchdogConsecFails.Add(1)
+			}
 			if stalledTicks >= 2 {
 				watchdogStalled.Store(true)
 			}
@@ -3446,6 +3501,7 @@ func tunnelWatchdogLoop(ctx context.Context, dev *device.Device, pubHex string) 
 			mu.Unlock()
 			if !hasOutboundSystemRoute(curEp) {
 				wasSystemOffline = true
+				watchdogOffline.Store(true)
 				stalledTicks = 0
 				noHandshakeTicks = 0
 				softHopTried = false
@@ -3454,7 +3510,12 @@ func tunnelWatchdogLoop(ctx context.Context, dev *device.Device, pubHex string) 
 			}
 			if wasSystemOffline {
 				wasSystemOffline = false
+				watchdogOffline.Store(false)
+				watchdogConsecFails.Store(0)
 				if hopActivePeer(true, true) {
+					if !isNestedOrLowMtuLink() && GetActiveMTU() == warpCompactMTU {
+						setActiveTunnelMTUInternal(minMTU, "RECOVERED_WARP_1280")
+					}
 					CalibrateActiveTunnelMTUAsync()
 				}
 				ResetActiveProxyConnections("watchdog_route_restored")
@@ -3483,6 +3544,7 @@ func tunnelWatchdogLoop(ctx context.Context, dev *device.Device, pubHex string) 
 		if rx > lastRx {
 			softHopTried = false
 			watchdogStalled.Store(false)
+			watchdogConsecFails.Store(0)
 		}
 
 		txDelta := tx - lastTx
@@ -3492,6 +3554,9 @@ func tunnelWatchdogLoop(ctx context.Context, dev *device.Device, pubHex string) 
 		// switching automatically from blocked UDP/WARP to MASQUE in Smart Auto mode.
 		if hsSec <= 0 {
 			noHandshakeTicks++
+			if watchdogConsecFails.Load() < 4 {
+				watchdogConsecFails.Add(1)
+			}
 			nestedLink := isNestedOrLowMtuLink()
 			if ((noHandshakeTicks >= 2 && canHardHop) || (noHandshakeTicks >= 1 && nestedLink)) && failOverBlockedWarpToMasqueLockedCheck(dev) {
 				return
@@ -4454,6 +4519,8 @@ func stopTunnelWorkersOnlyLocked() {
 	stripeCursor.Store(0)
 	auxRewarmFailures.Store(0)
 	auxRewarmLastNano.Store(0)
+	watchdogConsecFails.Store(0)
+	watchdogOffline.Store(false)
 }
 
 func stopTunnelOnlyLocked() {
