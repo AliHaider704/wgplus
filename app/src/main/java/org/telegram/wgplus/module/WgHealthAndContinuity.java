@@ -1269,46 +1269,9 @@ final class WgHealthAndContinuity {
         syncContinuityPowerLocks(appCtx, 0L);
         syncHostLinkMtuSensorIfDirty(appCtx);
 
-        // 1a. Multi-app single-tunnel convergence: if a cold-start race bound port > 48729 while
-        // canonical port 48729 already runs the same profile, yield immediately onto 48729 so
-        // only ONE WireGuard session owns the device PrivateKey.
-        try {
-            int myPort = (int) Wgbridge.getActivePort();
-            if (myPort > 48729) {
-                WireGuardManager.TunnelConfig activeCfg = WireGuardManager.getConnectedProfile(appCtx, moduleApkPath);
-                String requiredSig = (activeCfg != null && activeCfg.hasPeerConfigured())
-                        ? (WireGuardManager.safeTrim(activeCfg.endpoint) + "|" + WireGuardManager.safeTrim(activeCfg.publicKey))
-                        : "";
-                WgSharedHubAndVoip.Wgp1StatusResult canon = WgSharedHubAndVoip.queryLiveStatusWithFallback(appCtx, moduleApkPath, 48729, WireGuardManager.sSocksCreds.pass, requiredSig);
-                if (canon != null && canon.running && canon.hsHealthy && WgSharedHubAndVoip.wgp1ProfileSigMatches(appCtx, requiredSig, canon.profileSig)) {
-                    Wgbridge.setKillSwitchArmed(false);
-                    Wgbridge.stopKillSwitchGuard();
-                    Wgbridge.stopTunnel();
-                    WireGuardManager.SharedHubSnapshot prevHub = WireGuardManager.sSharedHub;
-                    String hubUser = (prevHub.user != null && !prevHub.user.isEmpty()) ? prevHub.user : WireGuardManager.sSocksCreds.user;
-                    String hubPass = (prevHub.pass != null && !prevHub.pass.isEmpty()) ? prevHub.pass : WireGuardManager.sSocksCreds.pass;
-                    WireGuardManager.updateSharedHubClient(48729, hubUser, hubPass, canon.hsSec, canon.hsHealthy);
-                    WireGuardManager.sCachedExternalSharedPort = 48729;
-                    WireGuardManager.sLastSharedHubCheckMs = SystemClock.elapsedRealtime();
-                    WgSharedHubAndVoip.clearSharedTunnelForPort(appCtx, myPort);
-                    if (telegramClassLoader != null) {
-                        WireGuardManager.sLastBoundPort = -1;
-                        WireGuardManager.sLastBoundEnabled = null;
-                        WgProxyBinder.postBindTelegramProxy(appCtx, telegramClassLoader, true, 48729, WireGuardManager.isRouteCallsEnabled(appCtx), true);
-                        final ClassLoader nudgeCl = telegramClassLoader;
-                        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                            try {
-                                XposedProxyReflector.smartRecoverTelegramConnections(nudgeCl, true);
-                            } catch (Throwable ignored) {
-                            }
-                        }, 250L);
-                    }
-                    WgDiagnosticsLog.record("TUNNEL", "CONVERGE_SHARED", "yielded port=" + myPort + " -> 48729");
-                    WgSyncAndCreds.scheduleHookHeartbeatImmediate(appCtx);
-                    return;
-                }
-            }
-        } catch (Throwable ignored) {
+        // 1a. Multi-app single-tunnel convergence onto canonical port 48729.
+        if (WgHubElectionClient.tryConvergeOntoCanonicalHub(appCtx, moduleApkPath, telegramClassLoader)) {
+            return;
         }
 
         // 1b. Self-heal if SOCKS5 auth rejections spiked, without disrupting a healthy host client
@@ -1386,29 +1349,9 @@ final class WgHealthAndContinuity {
                     sCachedKeepAliveSec = activeCfg.keepAlive;
                 }
                 boolean wasReportedHealthy = WireGuardManager.sLastReportedHsHealthy;
-                WireGuardManager.sLastReportedHsHealthy = true;
-                int activePort = 0;
-                try {
-                    activePort = (int) Wgbridge.getActivePort();
-                } catch (Throwable ignored) {
-                }
-                if (activePort > 0) {
-                    String sig = activeCfg != null
-                            ? (WireGuardManager.safeTrim(activeCfg.endpoint) + "|" + WireGuardManager.safeTrim(activeCfg.publicKey))
-                            : "";
-                    WireGuardManager.SocksCredsSnapshot creds = WireGuardManager.sSocksCreds;
-                    WgSharedHubAndVoip.registerSharedTunnel(
-                            appCtx,
-                            activePort,
-                            sig,
-                            activeCfg != null ? activeCfg.id : WireGuardManager.sConnectedProfileId,
-                            activeCfg != null ? activeCfg.name : "",
-                            creds.user,
-                            creds.pass
-                    );
-                    if (!wasReportedHealthy && telegramClassLoader != null) {
-                        WgProxyBinder.postBindTelegramProxy(appCtx, telegramClassLoader, true, activePort, WireGuardManager.isRouteCallsEnabled(appCtx), false);
-                    }
+                int activePort = WgHubLeaseStore.reportLocalOwnerTunnelState(appCtx, moduleApkPath, true);
+                if (activePort > 0 && !wasReportedHealthy && telegramClassLoader != null) {
+                    WgProxyBinder.postBindTelegramProxy(appCtx, telegramClassLoader, true, activePort, WireGuardManager.isRouteCallsEnabled(appCtx), false);
                 }
             } else if (telegramClassLoader != null) {
                 // Only nudge Telegram accounts whose ConnectionState != Connected (3)
@@ -1418,30 +1361,9 @@ final class WgHealthAndContinuity {
         }
 
         if (WireGuardManager.sLastReportedHsHealthy) {
-            WireGuardManager.sLastReportedHsHealthy = false;
-            int activePort = 0;
-            try {
-                activePort = (int) Wgbridge.getActivePort();
-            } catch (Throwable ignored) {
-            }
-            if (activePort > 0) {
-                WireGuardManager.TunnelConfig activeCfg = WireGuardManager.getConnectedProfile(appCtx, moduleApkPath);
-                String sig = activeCfg != null
-                        ? (WireGuardManager.safeTrim(activeCfg.endpoint) + "|" + WireGuardManager.safeTrim(activeCfg.publicKey))
-                        : "";
-                WireGuardManager.SocksCredsSnapshot creds = WireGuardManager.sSocksCreds;
-                WgSharedHubAndVoip.registerSharedTunnel(
-                        appCtx,
-                        activePort,
-                        sig,
-                        activeCfg != null ? activeCfg.id : WireGuardManager.sConnectedProfileId,
-                        activeCfg != null ? activeCfg.name : "",
-                        creds.user,
-                        creds.pass
-                );
-                if (telegramClassLoader != null) {
-                    WgProxyBinder.postBindTelegramProxy(appCtx, telegramClassLoader, true, activePort, WireGuardManager.isRouteCallsEnabled(appCtx), false);
-                }
+            int activePort = WgHubLeaseStore.reportLocalOwnerTunnelState(appCtx, moduleApkPath, false);
+            if (activePort > 0 && telegramClassLoader != null) {
+                WgProxyBinder.postBindTelegramProxy(appCtx, telegramClassLoader, true, activePort, WireGuardManager.isRouteCallsEnabled(appCtx), false);
             }
         }
 

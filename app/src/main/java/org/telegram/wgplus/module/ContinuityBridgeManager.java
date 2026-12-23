@@ -747,25 +747,30 @@ public final class ContinuityBridgeManager {
         });
     }
 
-    private static List<Integer> resolveRunningPidsViaDaemon(Context context, String pkg) {
+    static List<Integer> parsePidListOutput(PrivilegeBridge.ShellResult res) {
         ArrayList<Integer> pids = new ArrayList<>();
-        if (context == null || !DaemonProcessHelper.isSafeToken(pkg) || !PrivilegeBridge.isStandaloneDaemonAlive(context)) {
+        if (res == null || res.output == null || res.output.isEmpty()) {
             return pids;
         }
-        PrivilegeBridge.ShellResult res = PrivilegeBridge.runDaemonOnlyCommand(context, "pidof " + pkg, 3000);
-        if (!res.output.isEmpty()) {
-            String[] parts = res.output.trim().split("\\s+");
-            for (String p : parts) {
-                try {
-                    int val = Integer.parseInt(p.trim());
-                    if (val > 0) {
-                        pids.add(val);
-                    }
-                } catch (NumberFormatException ignored) {
+        String[] parts = res.output.trim().split("\\s+");
+        for (String p : parts) {
+            try {
+                int val = Integer.parseInt(p.trim());
+                if (val > 0) {
+                    pids.add(val);
                 }
+            } catch (NumberFormatException ignored) {
             }
         }
         return pids;
+    }
+
+    private static List<Integer> resolveRunningPidsViaDaemon(Context context, String pkg) {
+        if (context == null || !DaemonProcessHelper.isSafeToken(pkg) || !PrivilegeBridge.isStandaloneDaemonAlive(context)) {
+            return new ArrayList<>();
+        }
+        PrivilegeBridge.ShellResult res = PrivilegeBridge.runDaemonOnlyCommand(context, "pidof " + pkg, 3000);
+        return parsePidListOutput(res);
     }
 
     private static void notifyInstalledTelegramServices(Context context) {

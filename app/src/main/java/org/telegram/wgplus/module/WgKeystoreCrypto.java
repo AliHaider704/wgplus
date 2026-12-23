@@ -4,15 +4,21 @@ import android.content.Context;
 import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import android.system.Os;
+import android.system.OsConstants;
 import android.util.Base64;
 import android.util.Log;
 
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.KeyStore;
 import java.security.SecureRandom;
+import java.util.Arrays;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -24,6 +30,7 @@ import javax.crypto.spec.SecretKeySpec;
  * Hardware-backed AndroidKeyStore AES-256-GCM wrapper with an isolated 0600 file-backed
  * AES-256-GCM fallback (enc:v2:) so WireGuard PrivateKey/PresharedKey and ADB keys are
  * NEVER persisted as raw plaintext even if AndroidKeyStore fails on custom ROMs or API < 23.
+ * Never deletes the hardware Keystore alias on transient Keymaster/TEE/DirectBoot failures.
  * Transparently reads legacy unprefixed values from v1.1.0 and upgrades them on next save.
  */
 public final class WgKeystoreCrypto {
@@ -33,14 +40,78 @@ public final class WgKeystoreCrypto {
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
     private static final String PREFIX_V1 = "enc:v1:";
     private static final String PREFIX_V2 = "enc:v2:";
-    private static final String SW_KEY_FILENAME = "wg_plus_sw_aes_v2.key";
+    static final String SW_KEY_FILENAME = "wg_plus_sw_aes_v2.key";
     private static final int GCM_TAG_BITS = 128;
+
+    private static final SecureRandom RNG = new SecureRandom();
+
+    interface KeystoreDelegate {
+        boolean isAvailable();
+
+        SecretKey getOrCreateKey() throws Exception;
+
+        SecretKey loadKey() throws Exception;
+    }
+
+    interface ChmodHook {
+        void chmod0600(File file) throws Exception;
+    }
+
+    private static final KeystoreDelegate DEFAULT_KEYSTORE_DELEGATE = new KeystoreDelegate() {
+        @Override
+        public boolean isAvailable() {
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M;
+        }
+
+        @Override
+        public SecretKey getOrCreateKey() throws Exception {
+            return getOrCreateAndroidKeystoreKey();
+        }
+
+        @Override
+        public SecretKey loadKey() throws Exception {
+            return loadAndroidKeystoreKey();
+        }
+    };
+
+    private static final ChmodHook DEFAULT_CHMOD_HOOK = file -> {
+        if (file == null) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                Os.chmod(file.getAbsolutePath(), 0600);
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        applyOwnerOnlyJavaPerms(file);
+    };
 
     private static volatile File sNoBackupDir;
     private static volatile SecretKey sSoftwareFallbackKey;
     private static volatile SecretKey sCachedKeystoreKey;
+    private static volatile KeystoreDelegate sKeystoreDelegate = DEFAULT_KEYSTORE_DELEGATE;
+    private static volatile ChmodHook sChmodHook = DEFAULT_CHMOD_HOOK;
 
     private WgKeystoreCrypto() {
+    }
+
+    static synchronized void setKeystoreDelegateForTest(KeystoreDelegate delegate) {
+        sKeystoreDelegate = delegate != null ? delegate : DEFAULT_KEYSTORE_DELEGATE;
+        sCachedKeystoreKey = null;
+    }
+
+    static synchronized void setChmodHookForTest(ChmodHook hook) {
+        sChmodHook = hook != null ? hook : DEFAULT_CHMOD_HOOK;
+    }
+
+    static synchronized void resetForTest(File noBackupDir) {
+        sNoBackupDir = noBackupDir;
+        sSoftwareFallbackKey = null;
+        sCachedKeystoreKey = null;
+        sKeystoreDelegate = DEFAULT_KEYSTORE_DELEGATE;
+        sChmodHook = DEFAULT_CHMOD_HOOK;
     }
 
     public static void init(Context context) {
@@ -70,10 +141,11 @@ public final class WgKeystoreCrypto {
         if (isEncryptedValue(plaintext)) {
             return plaintext;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        KeystoreDelegate ksDelegate = sKeystoreDelegate;
+        if (ksDelegate.isAvailable()) {
             for (int attempt = 0; attempt < 2; attempt++) {
                 try {
-                    SecretKey secretKey = getOrCreateKeystoreKey();
+                    SecretKey secretKey = ksDelegate.getOrCreateKey();
                     if (secretKey != null) {
                         Cipher cipher = Cipher.getInstance(TRANSFORMATION);
                         cipher.init(Cipher.ENCRYPT_MODE, secretKey);
@@ -86,10 +158,8 @@ public final class WgKeystoreCrypto {
                     }
                 } catch (Throwable t) {
                     WgDiagnosticsLog.handleCriticalCatch("CRYPTO", "KEYSTORE_ENCRYPT_RETRY", t);
-                    Log.w(TAG, "Keystore encrypt attempt " + (attempt + 1) + " failed: " + t.getMessage());
-                    if (attempt == 0) {
-                        deleteBrokenKeystoreAlias();
-                    }
+                    safeLogWarn("Keystore encrypt attempt " + (attempt + 1) + " failed: " + t.getMessage());
+                    sCachedKeystoreKey = null;
                 }
             }
         }
@@ -97,7 +167,7 @@ public final class WgKeystoreCrypto {
         try {
             SecretKey swKey = getOrCreateSoftwareKey();
             byte[] iv = new byte[12];
-            new SecureRandom().nextBytes(iv);
+            RNG.nextBytes(iv);
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.ENCRYPT_MODE, swKey, new GCMParameterSpec(GCM_TAG_BITS, iv));
             byte[] cipherBytes = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
@@ -115,24 +185,25 @@ public final class WgKeystoreCrypto {
             return "";
         }
         if (stored.startsWith(PREFIX_V1)) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            KeystoreDelegate ksDelegate = sKeystoreDelegate;
+            if (!ksDelegate.isAvailable()) {
                 return "";
             }
             try {
-                return decryptWithKey(stored.substring(PREFIX_V1.length()), loadKeystoreKey());
+                return decryptWithKey(stored.substring(PREFIX_V1.length()), ksDelegate.loadKey());
             } catch (javax.crypto.AEADBadTagException badTag) {
                 sCachedKeystoreKey = null;
                 try {
-                    return decryptWithKey(stored.substring(PREFIX_V1.length()), loadKeystoreKey());
+                    return decryptWithKey(stored.substring(PREFIX_V1.length()), ksDelegate.loadKey());
                 } catch (Throwable retryErr) {
                     WgDiagnosticsLog.handleCriticalCatch("CRYPTO", "KEYSTORE_V1_DECRYPT_FAIL", retryErr);
-                    Log.w(TAG, "Keystore v1 decrypt failed: " + retryErr.getMessage());
+                    safeLogWarn("Keystore v1 decrypt failed: " + retryErr.getMessage());
                     return "";
                 }
             } catch (Throwable t) {
                 sCachedKeystoreKey = null;
                 WgDiagnosticsLog.handleCriticalCatch("CRYPTO", "KEYSTORE_V1_DECRYPT_FAIL", t);
-                Log.w(TAG, "Keystore v1 decrypt failed: " + t.getMessage());
+                safeLogWarn("Keystore v1 decrypt failed: " + t.getMessage());
                 return "";
             }
         }
@@ -141,12 +212,19 @@ public final class WgKeystoreCrypto {
                 return decryptWithKey(stored.substring(PREFIX_V2.length()), getOrCreateSoftwareKey());
             } catch (Throwable t) {
                 WgDiagnosticsLog.handleCriticalCatch("CRYPTO", "SW_V2_DECRYPT_FAIL", t);
-                Log.w(TAG, "Software v2 decrypt failed: " + t.getMessage());
+                safeLogWarn("Software v2 decrypt failed: " + t.getMessage());
                 return "";
             }
         }
         // Transparent legacy v1.1.0 plaintext read (re-encrypted on next save)
         return stored;
+    }
+
+    private static void safeLogWarn(String msg) {
+        try {
+            Log.w(TAG, msg);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static String decryptWithKey(String body, SecretKey secretKey) throws Exception {
@@ -166,44 +244,40 @@ public final class WgKeystoreCrypto {
     }
 
     private static String b64Encode(byte[] data) {
-        String encoded = Base64.encodeToString(data, Base64.NO_WRAP);
-        if (encoded == null) {
-            try {
-                Class<?> b64 = Class.forName("java.util.Base64");
-                Object enc = b64.getMethod("getEncoder").invoke(null);
-                return (String) enc.getClass().getMethod("encodeToString", byte[].class).invoke(enc, data);
-            } catch (Throwable ignored) {
-            }
-        }
-        return encoded;
-    }
-
-    private static byte[] b64Decode(String s) {
-        byte[] decoded = Base64.decode(s, Base64.NO_WRAP);
-        if (decoded == null) {
-            try {
-                Class<?> b64 = Class.forName("java.util.Base64");
-                Object dec = b64.getMethod("getDecoder").invoke(null);
-                return (byte[]) dec.getClass().getMethod("decode", String.class).invoke(dec, s);
-            } catch (Throwable ignored) {
-            }
-        }
-        return decoded;
-    }
-
-    private static void deleteBrokenKeystoreAlias() {
-        sCachedKeystoreKey = null;
         try {
-            KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
-            ks.load(null);
-            if (ks.containsAlias(KEY_ALIAS)) {
-                ks.deleteEntry(KEY_ALIAS);
+            String encoded = Base64.encodeToString(data, Base64.NO_WRAP);
+            if (encoded != null) {
+                return encoded;
             }
         } catch (Throwable ignored) {
         }
+        try {
+            Class<?> b64 = Class.forName("java.util.Base64");
+            Object enc = b64.getMethod("getEncoder").invoke(null);
+            return (String) enc.getClass().getMethod("encodeToString", byte[].class).invoke(enc, (Object) data);
+        } catch (Throwable t) {
+            throw new IllegalStateException("Base64 encode unavailable", t);
+        }
     }
 
-    private static synchronized SecretKey loadKeystoreKey() throws Exception {
+    private static byte[] b64Decode(String s) {
+        try {
+            byte[] decoded = Base64.decode(s, Base64.NO_WRAP);
+            if (decoded != null) {
+                return decoded;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> b64 = Class.forName("java.util.Base64");
+            Object dec = b64.getMethod("getDecoder").invoke(null);
+            return (byte[]) dec.getClass().getMethod("decode", String.class).invoke(dec, s);
+        } catch (Throwable t) {
+            throw new IllegalStateException("Base64 decode unavailable", t);
+        }
+    }
+
+    private static synchronized SecretKey loadAndroidKeystoreKey() throws Exception {
         if (sCachedKeystoreKey != null) {
             return sCachedKeystoreKey;
         }
@@ -218,7 +292,7 @@ public final class WgKeystoreCrypto {
         return null;
     }
 
-    private static synchronized SecretKey getOrCreateKeystoreKey() throws Exception {
+    private static synchronized SecretKey getOrCreateAndroidKeystoreKey() throws Exception {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return null;
         }
@@ -250,6 +324,95 @@ public final class WgKeystoreCrypto {
         return generated;
     }
 
+    private static void applyOwnerOnlyJavaPerms(File file) {
+        //noinspection ResultOfMethodCallIgnored
+        file.setReadable(false, false);
+        //noinspection ResultOfMethodCallIgnored
+        file.setReadable(true, true);
+        //noinspection ResultOfMethodCallIgnored
+        file.setWritable(false, false);
+        //noinspection ResultOfMethodCallIgnored
+        file.setWritable(true, true);
+    }
+
+    static void writeFileAtomic0600(File target, byte[] data) throws Exception {
+        if (target == null || data == null) {
+            throw new IllegalArgumentException("target and data required");
+        }
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            parent.mkdirs();
+        }
+        byte[] nonce = new byte[8];
+        RNG.nextBytes(nonce);
+        StringBuilder hex = new StringBuilder(16);
+        for (byte b : nonce) {
+            hex.append(String.format("%02x", b & 0xff));
+        }
+        File tmp = new File(parent, target.getName() + ".tmp." + hex);
+        boolean moved = false;
+        try {
+            boolean usedOsOpen = false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                try {
+                    FileDescriptor fd = Os.open(
+                            tmp.getAbsolutePath(),
+                            OsConstants.O_CREAT | OsConstants.O_EXCL | OsConstants.O_WRONLY,
+                            0600
+                    );
+                    usedOsOpen = true;
+                    try (FileOutputStream fos = new FileOutputStream(fd)) {
+                        fos.write(data);
+                        fos.getFD().sync();
+                    } finally {
+                        try {
+                            Os.close(fd);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    sChmodHook.chmod0600(tmp);
+                    Os.rename(tmp.getAbsolutePath(), target.getAbsolutePath());
+                    moved = true;
+                } catch (UnsatisfiedLinkError | NoClassDefFoundError | RuntimeException ignored) {
+                    if (usedOsOpen) {
+                        throw ignored;
+                    }
+                }
+            }
+            if (!moved) {
+                if (!tmp.createNewFile()) {
+                    throw new IllegalStateException("Temp file collision: " + tmp.getName());
+                }
+                sChmodHook.chmod0600(tmp);
+                try (FileOutputStream fos = new FileOutputStream(tmp, false)) {
+                    fos.write(data);
+                    fos.getFD().sync();
+                }
+                try {
+                    Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    moved = true;
+                } catch (Throwable atomicErr) {
+                    try {
+                        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                        moved = true;
+                    } catch (Throwable moveErr) {
+                        if (tmp.renameTo(target)) {
+                            moved = true;
+                        } else {
+                            throw moveErr;
+                        }
+                    }
+                }
+            }
+        } finally {
+            if (!moved && tmp.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        }
+    }
+
     private static synchronized SecretKey getOrCreateSoftwareKey() throws Exception {
         if (sSoftwareFallbackKey != null) {
             return sSoftwareFallbackKey;
@@ -276,35 +439,28 @@ public final class WgKeystoreCrypto {
                         sSoftwareFallbackKey = new SecretKeySpec(raw, "AES");
                         return sSoftwareFallbackKey;
                     }
+                } finally {
+                    Arrays.fill(raw, (byte) 0);
                 }
             }
             byte[] raw = new byte[32];
-            new SecureRandom().nextBytes(raw);
-            try (FileOutputStream fos = new FileOutputStream(keyFile, false)) {
-                fos.write(raw);
-                fos.getFD().sync();
+            RNG.nextBytes(raw);
+            try {
+                writeFileAtomic0600(keyFile, raw);
+                sSoftwareFallbackKey = new SecretKeySpec(raw, "AES");
+                return sSoftwareFallbackKey;
+            } finally {
+                Arrays.fill(raw, (byte) 0);
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                try {
-                    android.system.Os.chmod(keyFile.getAbsolutePath(), 0600);
-                } catch (Throwable ignored) {
-                    //noinspection ResultOfMethodCallIgnored
-                    keyFile.setReadable(false, false);
-                    //noinspection ResultOfMethodCallIgnored
-                    keyFile.setReadable(true, true);
-                    //noinspection ResultOfMethodCallIgnored
-                    keyFile.setWritable(false, false);
-                    //noinspection ResultOfMethodCallIgnored
-                    keyFile.setWritable(true, true);
-                }
-            }
-            sSoftwareFallbackKey = new SecretKeySpec(raw, "AES");
-            return sSoftwareFallbackKey;
         }
         // Unit-test or pre-init fallback: ephemeral 256-bit in-memory AES key (still never plaintext)
         byte[] raw = new byte[32];
-        new SecureRandom().nextBytes(raw);
-        sSoftwareFallbackKey = new SecretKeySpec(raw, "AES");
-        return sSoftwareFallbackKey;
+        RNG.nextBytes(raw);
+        try {
+            sSoftwareFallbackKey = new SecretKeySpec(raw, "AES");
+            return sSoftwareFallbackKey;
+        } finally {
+            Arrays.fill(raw, (byte) 0);
+        }
     }
 }
