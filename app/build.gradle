@@ -81,6 +81,9 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            if (!emulatorTestBuild) {
+                excludes += ['lib/x86/**', 'lib/x86_64/**']
+            }
         }
         resources {
             excludes += [
