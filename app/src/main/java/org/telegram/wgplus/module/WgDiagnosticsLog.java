@@ -2,7 +2,6 @@ package org.telegram.wgplus.module;
 
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
@@ -25,7 +24,6 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
 import wgbridge.Wgbridge;
@@ -39,13 +37,11 @@ public final class WgDiagnosticsLog {
     private static final int MAX_EVENTS = 500;
     private static final int MAX_ERROR_EVENTS = 150;
     private static final int MAX_EXCEPTIONS = 80;
-    private static final String KEY_LAST_UNCAUGHT_CRASH = "wg_last_uncaught_crash";
     private static final long PROCESS_START_ELAPSED_MS = safeElapsedRealtime();
 
     private static final List<String> EVENTS = new ArrayList<>(MAX_EVENTS);
     private static final List<String> ERROR_EVENTS = new ArrayList<>(MAX_ERROR_EVENTS);
     private static final List<String> EXCEPTIONS = new ArrayList<>(MAX_EXCEPTIONS);
-    private static final AtomicBoolean CRASH_HANDLER_INSTALLED = new AtomicBoolean(false);
 
     private static final Pattern KV_SECRET_RE = Pattern.compile(
             "(?i)(?<![A-Za-z0-9_])(\"?(?:private_?key|preshared_?key|(?:(?:socks|proxy|shared)_?)?(?:pass|password|passphrase|secret|token)|(?:proxy|shared)_?auth|auth)\"?\\s*[:=]\\s*\"?)([^\\s,;\"}\\]]+)"
@@ -73,13 +69,13 @@ public final class WgDiagnosticsLog {
         }
     }
 
-    private static String formatUtcNow() {
+    static String formatUtcNow() {
         SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
         fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
         return fmt.format(new Date());
     }
 
-    private static String sanitizeCore(String raw) {
+    static String sanitizeCore(String raw) {
         if (raw == null || raw.isEmpty()) {
             return "";
         }
@@ -179,14 +175,16 @@ public final class WgDiagnosticsLog {
         String cat = category == null ? "APP" : category.trim();
         String cd = code == null ? "INFO" : code.trim();
         String msg = sanitize(message);
-        String line = "[" + formatUtcNow() + "] [" + cat + "/" + cd + "] " + msg;
+        String ts = formatUtcNow();
+        String line = "[" + ts + "] [" + cat + "/" + cd + "] " + msg;
+        boolean err = isErrorOrWarnTag(cat, cd);
         synchronized (EVENTS) {
             if (EVENTS.size() >= MAX_EVENTS) {
                 EVENTS.remove(0);
             }
             EVENTS.add(line);
         }
-        if (isErrorOrWarnTag(cat, cd)) {
+        if (err) {
             synchronized (ERROR_EVENTS) {
                 if (ERROR_EVENTS.size() >= MAX_ERROR_EVENTS) {
                     ERROR_EVENTS.remove(0);
@@ -194,6 +192,20 @@ public final class WgDiagnosticsLog {
                 ERROR_EVENTS.add(line);
             }
         }
+        WgStructuredLogger.appendAsync(ts, cat, cd, message, err ? "WARN" : "INFO");
+    }
+
+    static void appendRecoveredCrash(String pendingCrash) {
+        if (pendingCrash == null || pendingCrash.isEmpty()) {
+            return;
+        }
+        synchronized (EXCEPTIONS) {
+            if (EXCEPTIONS.size() >= MAX_EXCEPTIONS) {
+                EXCEPTIONS.remove(0);
+            }
+            EXCEPTIONS.add(pendingCrash);
+        }
+        record("CRASH", "PREV_UNCAUGHT", pendingCrash);
     }
 
     public static void recordException(String category, String code, Throwable t) {
@@ -229,105 +241,15 @@ public final class WgDiagnosticsLog {
     }
 
     static String formatThrowableSummary(Throwable t) {
-        if (t == null) {
-            return "null";
-        }
-        Throwable cur = t;
-        int unwrapHops = 0;
-        while (unwrapHops < 3 && cur.getCause() != null
-                && (cur instanceof java.lang.reflect.InvocationTargetException
-                || cur instanceof java.lang.reflect.UndeclaredThrowableException)) {
-            cur = cur.getCause();
-            unwrapHops++;
-        }
-        StringBuilder sb = new StringBuilder();
-        int level = 0;
-        while (cur != null && level <= 3) {
-            if (level > 0) {
-                sb.append(" | Caused by: ");
-            }
-            sb.append(cur.getClass().getName());
-            if (cur.getMessage() != null && !cur.getMessage().isEmpty()) {
-                sb.append(": ").append(sanitize(cur.getMessage()));
-            }
-            if (level == 0) {
-                int added = 0;
-                for (StackTraceElement el : cur.getStackTrace()) {
-                    String cn = el.getClassName();
-                    if (added < 3 || cn.startsWith("org.telegram.wgplus") || cn.startsWith("wgbridge")) {
-                        sb.append(" @ ").append(cn).append(".").append(el.getMethodName())
-                                .append(":").append(el.getLineNumber());
-                        added++;
-                        if (added >= 10) {
-                            break;
-                        }
-                    }
-                }
-            }
-            cur = cur.getCause();
-            level++;
-        }
-        return sanitizeCore(sb.toString());
+        return WgStructuredLogger.formatThrowableSummary(t);
     }
 
     public static void installCrashRecorder(final Context context, final String moduleApkPath) {
-        if (context == null) {
-            return;
-        }
-        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
-        if (!CRASH_HANDLER_INSTALLED.compareAndSet(false, true)) {
-            return;
-        }
-        try {
-            SharedPreferences sp = WireGuardManager.getPrefs(appCtx);
-            String pendingCrash = sp.getString(KEY_LAST_UNCAUGHT_CRASH, "");
-            if (pendingCrash != null && !pendingCrash.isEmpty()) {
-                sp.edit().remove(KEY_LAST_UNCAUGHT_CRASH).apply();
-                synchronized (EXCEPTIONS) {
-                    EXCEPTIONS.add(pendingCrash);
-                }
-                record("CRASH", "PREV_UNCAUGHT", pendingCrash);
-                WgTelemetryReporter.reportAnomalyAsync(appCtx, moduleApkPath, "UNCAUGHT_MODULE_CRASH", pendingCrash);
-            }
-        } catch (Throwable ignored) {
-        }
-
-        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
-        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
-            try {
-                if (mentionsModuleOrBridge(throwable)) {
-                    String summary = "[" + formatUtcNow() + "] [UNCAUGHT/" + thread.getName() + "] "
-                            + sanitizeReportText(formatThrowableSummary(throwable), 2400);
-                    WireGuardManager.getPrefs(appCtx).edit()
-                            .putString(KEY_LAST_UNCAUGHT_CRASH, summary)
-                            .commit();
-                }
-            } catch (Throwable ignored) {
-            }
-            if (prev != null) {
-                prev.uncaughtException(thread, throwable);
-            }
-        });
+        WgStructuredLogger.installCrashRecorder(context, moduleApkPath);
     }
 
-    private static boolean mentionsModuleOrBridge(Throwable t) {
-        int depth = 0;
-        Throwable cur = t;
-        while (cur != null && depth < 5) {
-            String msg = cur.getMessage();
-            if (msg != null && (msg.contains("wgplus") || msg.contains("wgbridge") || msg.contains("libgojni"))) {
-                return true;
-            }
-            for (StackTraceElement el : cur.getStackTrace()) {
-                String cn = el.getClassName();
-                if (cn.startsWith("org.telegram.wgplus") || cn.startsWith("wgbridge.")) {
-                    return true;
-                }
-            }
-            cur = cur.getCause();
-            depth++;
-        }
-        return false;
+    static boolean mentionsModuleOrBridge(Throwable t) {
+        return WgStructuredLogger.mentionsModuleOrBridge(t);
     }
 
     public static void clear() {
@@ -615,7 +537,12 @@ public final class WgDiagnosticsLog {
             }
         }
 
-        List<String> evs = compactLogLines(snapshotEvents());
+        String osExit = WgStructuredLogger.getCachedOsExitSummary();
+        if (!osExit.isEmpty()) {
+            sb.append("- **Last OS Exit/Start**: `").append(sanitize(osExit)).append("`\n");
+        }
+        List<String> rawEvents = snapshotEvents();
+        List<String> evs = compactLogLines(rawEvents);
         int evStart = (!fullMode && evs.size() > 70) ? (evs.size() - 70) : 0;
         sb.append("\n#### Android Diagnostic Log (").append(evs.size() - evStart).append(")\n```text\n");
         if (evs.isEmpty()) {
@@ -626,6 +553,16 @@ public final class WgDiagnosticsLog {
             }
         }
         sb.append("```\n");
+        if (rawEvents.size() < 10) {
+            List<String> persisted = WgStructuredLogger.readRecentPersistedLines(40);
+            if (!persisted.isEmpty()) {
+                sb.append("\n#### Persisted Diagnostic Log (").append(persisted.size()).append(")\n```jsonl\n");
+                for (String pl : persisted) {
+                    sb.append(pl).append("\n");
+                }
+                sb.append("```\n");
+            }
+        }
         return sb.toString();
     }
 
@@ -638,32 +575,11 @@ public final class WgDiagnosticsLog {
     }
 
     private static String buildRomTag() {
-        StringBuilder sb = new StringBuilder();
-        String miui = getSysProp("ro.miui.ui.version.name");
-        if (!miui.isEmpty()) {
-            sb.append("miui=").append(miui);
-        }
-        String hyper = getSysProp("ro.mi.os.version.name");
-        if (!hyper.isEmpty()) {
-            if (sb.length() > 0) sb.append(", ");
-            sb.append("hyperOS=").append(hyper);
-        }
-        String oneUi = getSysProp("ro.build.version.oneui");
-        if (!oneUi.isEmpty()) {
-            if (sb.length() > 0) sb.append(", ");
-            sb.append("oneUI=").append(oneUi);
-        }
-        return sb.toString();
+        return WgStructuredLogger.buildRomTag();
     }
 
     private static String getSysProp(String key) {
-        try {
-            Class<?> sp = Class.forName("android.os.SystemProperties");
-            Object v = sp.getMethod("get", String.class, String.class).invoke(null, key, "");
-            return v instanceof String ? ((String) v).trim() : "";
-        } catch (Throwable ignored) {
-            return "";
-        }
+        return WgStructuredLogger.getSysProp(key);
     }
 
     private static String describeAwgShape(WireGuardManager.TunnelConfig cfg) {

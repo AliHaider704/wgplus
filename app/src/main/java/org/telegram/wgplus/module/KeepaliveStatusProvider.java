@@ -558,6 +558,7 @@ public class KeepaliveStatusProvider extends ContentProvider {
     public boolean onCreate() {
         Context ctx = getContext();
         if (ctx != null) {
+            WgStructuredLogger.installPreInitCrashCapture(ctx);
             ContinuityBridgeManager.registerPassiveWifiRecovery(ctx);
             grantVisibilityToInstalledTargets(ctx);
             WireGuardManager.publishWorldReadableSyncBundle(ctx);
