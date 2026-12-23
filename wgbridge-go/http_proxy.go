@@ -207,12 +207,20 @@ func handleHttpConnectClient(client net.Conn) {
 	}
 
 	expectedUser, expectedPass := getSocksAuth()
+	httpScope := "http"
+	if fields := strings.Fields(strings.TrimSpace(proxyAuthHeader)); len(fields) == 2 && strings.EqualFold(fields[0], "Basic") {
+		if rawDec, dErr := base64.StdEncoding.DecodeString(fields[1]); dErr == nil {
+			if idx := strings.IndexByte(string(rawDec), ':'); idx >= 0 {
+				httpScope = "http:" + string(rawDec[:idx])
+			}
+		}
+	}
 	if !verifyBasicProxyAuthWithExtras(proxyAuthHeader, expectedUser, expectedPass) {
 		writeHttpErrorAndClose(client, "HTTP/1.1 407 Proxy Authentication Required", "Proxy-Authenticate: Basic realm=\"WireGuard Plus\"\r\n")
-		tarpitBadAuthAttempt(client)
+		tarpitBadAuthAttemptScoped(client, httpScope)
 		return
 	}
-	recordAuthSuccess(client.RemoteAddr())
+	recordAuthSuccessScoped(client.RemoteAddr(), httpScope)
 
 	devCtx, dialer, routeAllowed := awaitMuxRouteReady(6000 * time.Millisecond)
 	if !routeAllowed {
@@ -239,19 +247,8 @@ func handleHttpConnectClient(client net.Conn) {
 	statEnt := trackClientConnStart(clientLabel)
 	defer trackClientConnEnd(statEnt)
 
-	stopDone := make(chan struct{})
-	defer close(stopDone)
-	go func() {
-		select {
-		case <-devCtx.Done():
-			_ = client.Close()
-			_ = remote.Close()
-		case <-stopDone:
-		}
-	}()
-
-	// Re-wrap client body reader if buffered bytes remain after headers, then stream raw client
-	var clientSrc io.Reader = client
+	// Flush any buffered client bytes after headers, then relay through the shared
+	// ResetActiveProxyConnections-registered bidirectional pipe (UU-A3).
 	if br.Buffered() > 0 {
 		bufferedBytes := make([]byte, br.Buffered())
 		n, _ := br.Read(bufferedBytes)
@@ -263,16 +260,5 @@ func handleHttpConnectClient(client net.Conn) {
 		}
 	}
 
-	done := make(chan struct{}, 2)
-	go func() {
-		copyWithPooledBufTracked(remote, clientSrc, statEnt, true)
-		closeWriteOrConn(remote)
-		done <- struct{}{}
-	}()
-	go func() {
-		copyWithPooledBufTracked(client, remote, statEnt, false)
-		closeWriteOrConn(client)
-		done <- struct{}{}
-	}()
-	<-done
+	relayTcpBidirectional(devCtx, client, remote, statEnt)
 }

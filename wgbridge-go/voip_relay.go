@@ -253,7 +253,7 @@ func startVoipEndpointRelayInternal(
 	}
 	baseHostPort := net.JoinHostPort(strings.ToLower(trimmedHost), strconv.Itoa(targetPort))
 	targetKey := modePrefix + baseHostPort
-	nowNano := time.Now().UnixNano()
+	nowNano := monoNano()
 
 	voipRelaysMu.Lock()
 	if existing, ok := voipRelays[targetKey]; ok {
@@ -529,7 +529,7 @@ func (r *voipRelay) runIdleReaper() {
 			return
 		case <-ticker.C:
 		}
-		nowNano := time.Now().UnixNano()
+		nowNano := monoNano()
 		cutoff := nowNano - int64(voipRelayIdleTTL)
 		if r.lastActive.Load() < cutoff {
 			r.removeFromRegistry()
@@ -581,7 +581,7 @@ func (r *voipRelay) startReturnPump(s *voipRelayUdpSession) {
 				continue
 			}
 			if _, wErr := r.udpLn.WriteToUDP(respBuf[:rn], s.clientAddr); wErr == nil {
-				nowNano := time.Now().UnixNano()
+				nowNano := monoNano()
 				s.lastActive.Store(nowNano)
 				r.lastActive.Store(nowNano)
 				if r.udpPktsRx.Add(1)+r.udpPktsTx.Load() == 100 {
@@ -592,7 +592,7 @@ func (r *voipRelay) startReturnPump(s *voipRelayUdpSession) {
 			} else {
 				r.udpErrs.Add(1)
 				udpSendErrors.Add(1)
-				nowNano := time.Now().UnixNano()
+				nowNano := monoNano()
 				prev := r.lastRetErrNano.Load()
 				if nowNano-prev > int64(5*time.Second) && r.lastRetErrNano.CompareAndSwap(prev, nowNano) {
 					RecordDiag("VOIP_RELAY", "RET_ERR", fmt.Sprintf("client=%s err=%v", s.clientAddr.String(), wErr))
@@ -609,6 +609,9 @@ func (r *voipRelay) runUdpLoop() {
 	sessionsCap := activeMaxUdpSessionsCap()
 	handshakeChecked := false
 
+	guardCache := make(map[int]udpGuardDecision)
+	var lastGuardDiagNano atomic.Int64
+
 	for {
 		n, srcAddr, rErr := r.udpLn.ReadFromUDP(buf)
 		if rErr != nil {
@@ -621,7 +624,32 @@ func (r *voipRelay) runUdpLoop() {
 			continue
 		}
 
-		nowNano := time.Now().UnixNano()
+		nowNano := monoNano()
+		dec, hasDec := guardCache[srcAddr.Port]
+		var allowed bool
+		if hasDec && dec.allowed && nowNano < dec.expiresNano {
+			allowed = true
+		} else {
+			allowed = invokeUdpPeerGuard(srcAddr, voipRelayClientID)
+			if allowed {
+				if len(guardCache) > 256 {
+					clear(guardCache)
+				}
+				guardCache[srcAddr.Port] = udpGuardDecision{
+					allowed:     true,
+					expiresNano: nowNano + int64(10*time.Second),
+				}
+			}
+		}
+		if !allowed {
+			blockedLocalAttempts.Add(1)
+			udpGuardDrops.Add(1)
+			prevDiag := lastGuardDiagNano.Load()
+			if nowNano-prevDiag > int64(5*time.Second) && lastGuardDiagNano.CompareAndSwap(prevDiag, nowNano) {
+				RecordDiag("VOIP_GUARD", "DROP", fmt.Sprintf("blocked voip udp port=%d", srcAddr.Port))
+			}
+			continue
+		}
 		r.lastActive.Store(nowNano)
 
 		liveCtx, liveDialer, _ := r.getLiveDialer()
@@ -630,11 +658,20 @@ func (r *voipRelay) runUdpLoop() {
 			_ = awaitHandshakeReadyOrFail(liveCtx, liveDialer, 2500*time.Millisecond)
 		}
 
-		targetIP, resErr := resolveUdpTargetIP(liveCtx, liveDialer, r.targetHost, r.dnsCache, &r.dnsMu)
+		dnsCtx, dnsCancel := context.WithTimeout(liveCtx, 1500*time.Millisecond)
+		targetIP, resErr := resolveUdpTargetIP(dnsCtx, liveDialer, r.targetHost, r.dnsCache, &r.dnsMu)
+		dnsCancel()
 		if resErr != nil {
-			r.udpErrs.Add(1)
-			udpSendErrors.Add(1)
-			continue
+			// Fall back to stale cached IP to prevent VoIP HoL stalls during transient DNS timeouts (UU-A5).
+			r.dnsMu.Lock()
+			staleEnt, hasStale := r.dnsCache[r.targetHost]
+			r.dnsMu.Unlock()
+			if !hasStale || !staleEnt.ip.IsValid() {
+				r.udpErrs.Add(1)
+				udpSendErrors.Add(1)
+				continue
+			}
+			targetIP = staleEnt.ip
 		}
 
 		sess, sErr := r.getOrCreateUdpSession(srcAddr, targetIP, liveDialer, nowNano, sessionsCap)
@@ -771,6 +808,11 @@ func (r *voipRelay) runTcpAcceptLoop() {
 		if err != nil {
 			return
 		}
+		if _, allowed := invokeClientGuard(c.RemoteAddr()); !allowed {
+			blockedLocalAttempts.Add(1)
+			_ = c.Close()
+			continue
+		}
 		r.tcpConns.Add(1)
 		tuneLocalTcpSocket(c)
 		go r.handleTcpClient(c)
@@ -802,7 +844,7 @@ func getVoipRelaysDiagSnapshot() []voipRelayDiagStat {
 
 	now := time.Now()
 	nowUnix := now.Unix()
-	nowNano := now.UnixNano()
+	nowNano := monoNano()
 	out := make([]voipRelayDiagStat, 0, len(relays))
 	for _, r := range relays {
 		r.sessMu.RLock()
@@ -933,7 +975,7 @@ func (r *voipRelay) bridgeStunTurnTcpToUdp(client net.Conn, br *bufio.Reader, li
 			if rn <= 0 {
 				continue
 			}
-			r.lastActive.Store(time.Now().UnixNano())
+			r.lastActive.Store(monoNano())
 			r.udpPktsRx.Add(1)
 			udpPacketsRx.Add(1)
 			recordClientRx(r.statEnt, rn)
@@ -996,7 +1038,7 @@ func (r *voipRelay) bridgeStunTurnTcpToUdp(client net.Conn, br *bufio.Reader, li
 		if _, rErr := io.ReadFull(br, frameBuf[4:4+tcpRem]); rErr != nil {
 			break
 		}
-		r.lastActive.Store(time.Now().UnixNano())
+		r.lastActive.Store(monoNano())
 		nw, wErr := pConn.WriteTo(frameBuf[:udpLen], dstAddr)
 		if wErr != nil {
 			r.udpErrs.Add(1)
@@ -1014,7 +1056,7 @@ func (r *voipRelay) bridgeStunTurnTcpToUdp(client net.Conn, br *bufio.Reader, li
 
 func (r *voipRelay) handleTcpClient(client net.Conn) {
 	defer client.Close()
-	r.lastActive.Store(time.Now().UnixNano())
+	r.lastActive.Store(monoNano())
 
 	br := bufio.NewReaderSize(client, 8192)
 	_ = client.SetReadDeadline(time.Now().Add(750 * time.Millisecond))

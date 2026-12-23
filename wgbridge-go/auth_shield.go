@@ -1,6 +1,8 @@
 package wgbridge
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net"
 	"strings"
 	"sync"
@@ -9,10 +11,12 @@ import (
 )
 
 const (
-	authPenaltyFreeGrace = 2
-	authTarpitMaxSlots   = 24
-	authStrikeDecayWin   = 60 * time.Second
-	authStormActiveWin   = 15 * time.Second
+	authPenaltyFreeGrace  = 2
+	authTarpitMaxSlots    = 24
+	authStrikeDecayWin    = 60 * time.Second
+	authStormActiveWin    = 15 * time.Second
+	authGlobalFloodWin    = 10 * time.Second
+	authGlobalFloodThresh = 24
 )
 
 var authTarpitSteps = [...]time.Duration{
@@ -32,6 +36,8 @@ type authStrikeEntry struct {
 var (
 	authShieldMu       sync.Mutex
 	authStrikesByPeer  = make(map[string]authStrikeEntry)
+	authGlobalWinStart int64
+	authGlobalWinFails int
 	authTarpitSem      = make(chan struct{}, authTarpitMaxSlots)
 	socksAuthTarpitted atomic.Uint64
 	authStormUntilNano atomic.Int64
@@ -51,22 +57,44 @@ func authPeerKey(addr net.Addr) string {
 	return raw
 }
 
+func hashAuthScope(scope string) string {
+	s := strings.TrimSpace(scope)
+	if s == "" {
+		return "default"
+	}
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:6])
+}
+
+// authStrikeKey isolates per-client loopback buckets (e.g., distinct Telegram sub-labels,
+// HTTP proxy users, or WGP1 control) so one stale/unapproved client cannot poison a healthy
+// sibling sharing 127.0.0.1.
+func authStrikeKey(addr net.Addr, scope string) string {
+	return authPeerKey(addr) + "|" + hashAuthScope(scope)
+}
+
 func isAuthStormActive() bool {
 	until := authStormUntilNano.Load()
-	return until > 0 && time.Now().UnixNano() < until
+	return until > 0 && monoNano() < until
 }
 
 func resetAuthShield() {
 	authShieldMu.Lock()
 	clear(authStrikesByPeer)
+	authGlobalWinStart = 0
+	authGlobalWinFails = 0
 	authShieldMu.Unlock()
 	authStormUntilNano.Store(0)
 	socksAuthTarpitted.Store(0)
 }
 
 func recordAuthSuccess(addr net.Addr) {
-	key := authPeerKey(addr)
-	nowNano := time.Now().UnixNano()
+	recordAuthSuccessScoped(addr, "default")
+}
+
+func recordAuthSuccessScoped(addr net.Addr, scope string) {
+	key := authStrikeKey(addr, scope)
+	nowNano := monoNano()
 	decayCutoff := nowNano - int64(authStrikeDecayWin)
 	authShieldMu.Lock()
 	delete(authStrikesByPeer, key)
@@ -80,6 +108,13 @@ func recordAuthSuccess(addr net.Addr) {
 			anyActiveStorm = true
 		}
 	}
+	if authGlobalWinStart > 0 && nowNano-authGlobalWinStart > int64(authGlobalFloodWin) {
+		authGlobalWinStart = 0
+		authGlobalWinFails = 0
+	}
+	if authGlobalWinFails >= authGlobalFloodThresh {
+		anyActiveStorm = true
+	}
 	if !anyActiveStorm {
 		authStormUntilNano.Store(0)
 	}
@@ -87,10 +122,13 @@ func recordAuthSuccess(addr net.Addr) {
 }
 
 func recordAuthStrikeAndDelay(addr net.Addr) time.Duration {
-	key := authPeerKey(addr)
-	now := time.Now()
-	nowNano := now.UnixNano()
-	decayCutoff := now.Add(-authStrikeDecayWin).UnixNano()
+	return recordAuthStrikeAndDelayScoped(addr, "default")
+}
+
+func recordAuthStrikeAndDelayScoped(addr net.Addr, scope string) time.Duration {
+	key := authStrikeKey(addr, scope)
+	nowNano := monoNano()
+	decayCutoff := nowNano - int64(authStrikeDecayWin)
 
 	authShieldMu.Lock()
 	ent := authStrikesByPeer[key]
@@ -111,30 +149,49 @@ func recordAuthStrikeAndDelay(addr net.Addr) time.Duration {
 	}
 	authStrikesByPeer[key] = ent
 	fails := ent.fails
+
+	// Track aggregate sliding-window failures across rotating scopes to stop brute-force floods.
+	if authGlobalWinStart == 0 || nowNano-authGlobalWinStart > int64(authGlobalFloodWin) {
+		authGlobalWinStart = nowNano
+		authGlobalWinFails = 1
+	} else {
+		authGlobalWinFails++
+	}
+	globalFlood := authGlobalWinFails >= authGlobalFloodThresh
+	globalOverflow := authGlobalWinFails - authGlobalFloodThresh
 	authShieldMu.Unlock()
 
-	if fails <= authPenaltyFreeGrace {
+	effectiveOver := fails - authPenaltyFreeGrace - 1
+	if globalFlood {
+		if globalOverflow > effectiveOver {
+			effectiveOver = globalOverflow
+		}
+	} else if fails <= authPenaltyFreeGrace {
 		return 0
 	}
-	authStormUntilNano.Store(now.Add(authStormActiveWin).UnixNano())
-	stepIdx := fails - authPenaltyFreeGrace - 1
-	if stepIdx < 0 {
-		stepIdx = 0
+
+	authStormUntilNano.Store(nowNano + int64(authStormActiveWin))
+	if effectiveOver < 0 {
+		effectiveOver = 0
 	}
-	if stepIdx >= len(authTarpitSteps) {
-		stepIdx = len(authTarpitSteps) - 1
+	if effectiveOver >= len(authTarpitSteps) {
+		effectiveOver = len(authTarpitSteps) - 1
 	}
-	return authTarpitSteps[stepIdx]
+	return authTarpitSteps[effectiveOver]
 }
 
 // tarpitBadAuthAttempt absorbs repeated failed loopback authentication storms with capped,
 // peer-EOF and shutdown-cancellable backoff after the reject frame has already been written.
 // Valid credentials never invoke this helper and never wait.
 func tarpitBadAuthAttempt(conn net.Conn) {
+	tarpitBadAuthAttemptScoped(conn, "default")
+}
+
+func tarpitBadAuthAttemptScoped(conn net.Conn, scope string) {
 	if conn == nil {
 		return
 	}
-	delay := recordAuthStrikeAndDelay(conn.RemoteAddr())
+	delay := recordAuthStrikeAndDelayScoped(conn.RemoteAddr(), scope)
 	if delay <= 0 {
 		return
 	}

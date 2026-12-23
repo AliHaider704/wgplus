@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
-	"regexp"
 	goruntime "runtime"
 	"sort"
 	"strconv"
@@ -28,9 +27,14 @@ const (
 
 type diagEntry struct {
 	Timestamp string `json:"ts"`
+	LastTs    string `json:"lastTs,omitempty"`
+	Count     int    `json:"count,omitempty"`
 	Category  string `json:"cat"`
 	Code      string `json:"code"`
 	Message   string `json:"msg"`
+	CorrID    string `json:"corrId,omitempty"`
+	OpEpoch   int64  `json:"opEpoch,omitempty"`
+	monoNs    int64
 }
 
 type compactDiagEntry struct {
@@ -67,32 +71,7 @@ var (
 	udpSendErrors        atomic.Uint64
 	udpIpv6DialFastFails atomic.Uint64
 	watchdogRecoveries   atomic.Uint64
-
-	diagSecretKVRe     = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])((?:private_?key|preshared_?key|(?:(?:socks|proxy|shared)_?)?(?:pass(?:word|phrase)?|secret|token)|(?:proxy|shared)_?auth|auth)\s*[:=]\s*)([^\s,;]+)`)
-	diagB64KeyRe       = regexp.MustCompile(`[A-Za-z0-9+/]{42,44}=`)
-	diagHexKeyRe       = regexp.MustCompile(`\b[0-9a-fA-F]{64}\b`)
-	diagPublicIpPortRe = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}:\d{1,5}\b`)
 )
-
-func sanitizeDiagMessage(msg string) string {
-	s := strings.TrimSpace(msg)
-	if s == "" {
-		return ""
-	}
-	s = diagSecretKVRe.ReplaceAllString(s, "${1}${2}[REDACTED]")
-	s = diagPublicIpPortRe.ReplaceAllStringFunc(s, func(m string) string {
-		if strings.HasPrefix(m, "127.") {
-			return m
-		}
-		return "[IP_PORT_REDACTED]"
-	})
-	s = diagB64KeyRe.ReplaceAllString(s, "[KEY_REDACTED]")
-	s = diagHexKeyRe.ReplaceAllString(s, "[HEX_KEY_REDACTED]")
-	if len(s) > 360 {
-		s = s[:360] + "..."
-	}
-	return s
-}
 
 func isDiagErrorOrWarn(category, code string) bool {
 	u := strings.ToUpper(category + "/" + code)
@@ -114,20 +93,36 @@ func compactDiagEntries(entries []diagEntry, maxOut int) []compactDiagEntry {
 	}
 	out := make([]compactDiagEntry, 0, len(entries))
 	for _, e := range entries {
+		cnt := e.Count
+		if cnt <= 0 {
+			cnt = 1
+		}
+		lastTs := e.LastTs
 		if n := len(out); n > 0 && out[n-1].Category == e.Category && out[n-1].Code == e.Code && out[n-1].Message == e.Message {
 			if out[n-1].Count == 0 {
 				out[n-1].Count = 1
 			}
-			out[n-1].Count++
-			out[n-1].LastTs = e.Timestamp
+			out[n-1].Count += cnt
+			if lastTs != "" {
+				out[n-1].LastTs = lastTs
+			} else {
+				out[n-1].LastTs = e.Timestamp
+			}
 			continue
+		}
+		msg := e.Message
+		if e.Category == "PANIC" {
+			msg = truncateUTF8(RedactDiagnosticText(strings.TrimSpace(msg)), 1200)
+		} else {
+			msg = sanitizeDiagMessage(msg)
 		}
 		out = append(out, compactDiagEntry{
 			Timestamp: e.Timestamp,
-			Count:     1,
+			LastTs:    lastTs,
+			Count:     cnt,
 			Category:  e.Category,
 			Code:      e.Code,
-			Message:   sanitizeDiagMessage(e.Message),
+			Message:   msg,
 		})
 	}
 	if maxOut > 0 && len(out) > maxOut {
@@ -196,33 +191,35 @@ func snapshotEndpointScoreboard() []endpointScoreEntry {
 }
 
 // RecordDiag appends a sanitized diagnostic event into the bounded in-memory ring buffer
-// and mirrors error/warning/anomaly events into the dedicated error ring buffer.
+// with storm compaction and mirrors error/warning/anomaly events into the dedicated error ring buffer.
 func RecordDiag(category, code, message string) {
+	recordDiagInternal(category, code, sanitizeDiagMessage(message))
+}
+
+func recordDiagInternal(category, code, cleanMsg string) {
 	cat := strings.TrimSpace(category)
 	cd := strings.TrimSpace(code)
+	corrID, opEpoch := GetCorrelationContext()
+	nowMono := monoNano()
 	entry := diagEntry{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Count:     1,
 		Category:  cat,
 		Code:      cd,
-		Message:   sanitizeDiagMessage(message),
+		Message:   cleanMsg,
+		CorrID:    corrID,
+		OpEpoch:   opEpoch,
 	}
 	isErr := isDiagErrorOrWarn(cat, cd)
 	diagMu.Lock()
-	if len(diagEntries) >= diagMaxEntries {
-		copy(diagEntries, diagEntries[1:])
-		diagEntries[len(diagEntries)-1] = entry
-	} else {
-		diagEntries = append(diagEntries, entry)
-	}
+	folded := appendDiagEntryLocked(&diagEntries, diagMaxEntries, entry, nowMono)
 	if isErr {
-		if len(diagErrorEntries) >= diagErrorMaxEntries {
-			copy(diagErrorEntries, diagErrorEntries[1:])
-			diagErrorEntries[len(diagErrorEntries)-1] = entry
-		} else {
-			diagErrorEntries = append(diagErrorEntries, entry)
-		}
+		appendDiagEntryLocked(&diagErrorEntries, diagErrorMaxEntries, entry, nowMono)
 	}
 	diagMu.Unlock()
+	if folded {
+		stormSuppressedCount.Add(1)
+	}
 }
 
 // GetDiagnosticsJSON returns all buffered Go engine diagnostic events as a JSON array.
@@ -252,6 +249,8 @@ func ClearDiagnostics() {
 	udpSendErrors.Store(0)
 	udpIpv6DialFastFails.Store(0)
 	watchdogRecoveries.Store(0)
+	stormSuppressedCount.Store(0)
+	recoveredPanicCount.Store(0)
 	peakRxBps.Store(0)
 	peakTxBps.Store(0)
 }
@@ -477,12 +476,16 @@ func BuildEngineDiagnosticsBundleJSON() string {
 		"dohStats":           getDohTelemetrySnapshot(),
 		"endpointScoreboard": snapshotEndpointScoreboard(),
 		"runtime": map[string]any{
-			"goVersion":   goruntime.Version(),
-			"goroutines":  goruntime.NumGoroutine(),
-			"heapAllocMB": float64(memStats.HeapAlloc) / (1024.0 * 1024.0),
-			"sysMB":       float64(memStats.Sys) / (1024.0 * 1024.0),
-			"numGC":       memStats.NumGC,
+			"goVersion":       goruntime.Version(),
+			"goroutines":      goruntime.NumGoroutine(),
+			"heapAllocMB":     float64(memStats.HeapAlloc) / (1024.0 * 1024.0),
+			"sysMB":           float64(memStats.Sys) / (1024.0 * 1024.0),
+			"numGC":           memStats.NumGC,
+			"stormSuppressed": getStormSuppressedCount(),
+			"recoveredPanics": getRecoveredPanicCount(),
 		},
+		"correlation": getCorrelationDiagSnapshot(),
+		"hubLease":    getHubLeaseDiagSummary(),
 		"udpTelemetry": map[string]any{
 			"activeTcpConns":       activeTcpConns.Load(),
 			"activeUdpAssocs":      activeUdpAssocs.Load(),
@@ -508,6 +511,7 @@ func BuildEngineDiagnosticsBundleJSON() string {
 			"evictedAux":       evictedAuxCount.Load(),
 			"autoFailovers":    autoFailoverCount.Load(),
 			"masqueQuicErrors": masqueQuicErrCount.Load(),
+			"masqueTxAborts":   masqueTxAborts.Load(),
 			"mtuStepDowns":     mtuStepDownCount.Load(),
 		},
 		"voipRelays":  getVoipRelaysDiagSnapshot(),

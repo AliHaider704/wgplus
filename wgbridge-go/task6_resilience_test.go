@@ -270,8 +270,8 @@ func TestIsTunnelHotVerifiedRequiresRecentMasqueRx(t *testing.T) {
 	prevEp := activeResolvedEp
 	sess := &masqueSession{endpoint: "127.0.0.1:443"}
 	sess.connected.Store(true)
-	sess.lastRxNano.Store(time.Now().Add(-40 * time.Second).UnixNano())
-	sess.lastVerifiedLiveNano.Store(time.Now().Add(-40 * time.Second).UnixNano())
+	sess.lastRxNano.Store(monoNano() - int64(40*time.Second))
+	sess.lastVerifiedLiveNano.Store(monoNano() - int64(40*time.Second))
 	running = true
 	activeDev = nil
 	activeMasque = sess
@@ -291,7 +291,7 @@ func TestIsTunnelHotVerifiedRequiresRecentMasqueRx(t *testing.T) {
 		t.Fatalf("expected IsTunnelHotVerified=false when MASQUE session is idle >25s without RX/live verification")
 	}
 
-	sess.lastRxNano.Store(time.Now().UnixNano())
+	sess.lastRxNano.Store(monoNano())
 	if !IsTunnelHotVerified() {
 		t.Fatalf("expected IsTunnelHotVerified=true when MASQUE session has fresh RX and active route")
 	}
@@ -403,7 +403,7 @@ func TestDialHedgedSocksTcpTypedNilLoserSafety(t *testing.T) {
 func TestEnsureTunnelAliveBackgroundIdleSkipsTlsProbe(t *testing.T) {
 	sess := &masqueSession{endpoint: "162.159.198.2:443"}
 	sess.connected.Store(true)
-	sess.lastRxNano.Store(time.Now().Add(-10 * time.Minute).UnixNano())
+	sess.lastRxNano.Store(monoNano() - int64(10*time.Minute))
 	// Leave sess.tnet nil so probeSessionQuickLive would return false if called.
 
 	mu.Lock()

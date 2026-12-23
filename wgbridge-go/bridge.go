@@ -453,7 +453,7 @@ func maybeBackgroundAuxRewarm() {
 	if !need {
 		return
 	}
-	nowNano := time.Now().UnixNano()
+	nowNano := monoNano()
 	waitDur := auxRewarmBackoffDuration(auxRewarmFailures.Load())
 	lastNano := auxRewarmLastNano.Load()
 	if lastNano > 0 && (nowNano-lastNano) < int64(waitDur) {
@@ -1225,7 +1225,7 @@ func updateWorkerEwma(w *stripedWorker, rttMs int64) {
 	if w == nil || rttMs <= 0 {
 		return
 	}
-	w.lastSuccessNano.Store(time.Now().UnixNano())
+	w.lastSuccessNano.Store(monoNano())
 	prev := w.ewmaRttMs.Load()
 	if prev <= 0 {
 		w.ewmaRttMs.Store(rttMs)
@@ -1387,6 +1387,23 @@ func ensureMuxListenerLocked() (int, error) {
 	return muxPort, nil
 }
 
+func ensureMuxListenerEphemeralLocked() (int, error) {
+	if muxListener != nil && muxPort > 0 {
+		return muxPort, nil
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, fmt.Errorf("failed to bind ephemeral SOCKS5 kill-switch guard: %w", err)
+	}
+	muxListener = ln
+	muxPort = ln.Addr().(*net.TCPAddr).Port
+	if muxNotifyCh == nil {
+		muxNotifyCh = make(chan struct{})
+	}
+	go muxAcceptLoop(ln)
+	return muxPort, nil
+}
+
 // BeginStartupPending marks a specific connect epoch as negotiating so the unified SOCKS5 mux
 // holds incoming dials briefly without clobbering concurrent callers.
 func BeginStartupPending(epoch int64) {
@@ -1476,6 +1493,50 @@ func isLoopbackEndpoint(ep string) bool {
 		return ip.Unmap().IsLoopback()
 	}
 	return strings.EqualFold(h, "localhost")
+}
+
+// resolveFallbackWireGuardEndpoint guarantees startWireGuardWorker never receives a raw
+// hostname when Smart Auto mode skips upfront DoH resolution and both races fail (18/18 Win TUNNEL_START_FAILED).
+func resolveFallbackWireGuardEndpoint(ctx context.Context, rawEp string, rankedEps []string, isCfSmart bool, useDoH bool) (string, error) {
+	ep := strings.TrimSpace(rawEp)
+	if _, canon, err := parseValidatedEndpointAddrPort(ep); err == nil {
+		return canon, nil
+	}
+	if ep != "" && (ctx == nil || ctx.Err() == nil) {
+		rCtx := ctx
+		if rCtx == nil {
+			rCtx = context.Background()
+		}
+		if resolved, rErr := ResolveEndpointDoHContext(rCtx, ep, useDoH); rErr == nil {
+			if _, canon, vErr := parseValidatedEndpointAddrPort(resolved); vErr == nil {
+				return canon, nil
+			}
+		}
+	}
+	if isCfSmart {
+		for _, cand := range rankedEps {
+			if _, canon, err := parseValidatedEndpointAddrPort(cand); err == nil {
+				return canon, nil
+			}
+		}
+		port := "2408"
+		host := ep
+		if h, p, sErr := net.SplitHostPort(ep); sErr == nil {
+			host = h
+			if p != "" {
+				port = p
+			}
+		}
+		if ipStr, ok := getBuiltinEndpointIP(host); ok {
+			if _, canon, vErr := parseValidatedEndpointAddrPort(net.JoinHostPort(ipStr, port)); vErr == nil {
+				RecordDiag("DOH", "AUTO_FALLBACK_IP", host+"->"+canon)
+				return canon, nil
+			}
+		}
+		RecordDiag("DOH", "AUTO_FALLBACK_IP", "cloudflare_default->162.159.192.1:2408")
+		return "162.159.192.1:2408", nil
+	}
+	return "", fmt.Errorf("endpoint %q could not be resolved to an IP literal", ep)
 }
 
 func startWireGuardWorker(
@@ -1870,11 +1931,11 @@ func evaluateAndUpgradeMasqueToH2IfThrottled(
 	var score tunnelQualityScore
 	if precomputedScore != nil {
 		score = *precomputedScore
-	} else if h3Sess.lastScore.exitOk || h3Sess.lastScore.reachable > 0 || h3Sess.lastScore.udpOk {
-		score = h3Sess.lastScore
+	} else if cur := h3Sess.getLastScore(); cur.exitOk || cur.reachable > 0 || cur.udpOk {
+		score = cur
 	} else {
 		score = probeProtocolMultiMetric(ctx, h3Sess.tnet, 1600*time.Millisecond)
-		h3Sess.lastScore = score
+		h3Sess.setLastScore(score)
 	}
 	// Accept healthy HTTP/3 immediately; upgrade to H2 if exit failed or DC reachability/UDP collapsed.
 	h3Healthy := score.dataOk && (score.dcReachable >= 2 || score.reachable > 0) && !(score.dcReachable == 0 && !score.udpOk)
@@ -1887,10 +1948,10 @@ func evaluateAndUpgradeMasqueToH2IfThrottled(
 
 	h2Cands := buildMasqueH2EndpointList(creds)
 	if h2Sess, h2Err := raceMasqueSession(ctx, creds, h2Cands, true, clientAddrs, dnsAddrs, masqueH2InnerMTU); h2Err == nil && h2Sess != nil {
-		h2Score := h2Sess.lastScore
+		h2Score := h2Sess.getLastScore()
 		if !h2Score.exitOk && h2Score.reachable == 0 {
 			h2Score = probeProtocolMultiMetric(ctx, h2Sess.tnet, 1600*time.Millisecond)
-			h2Sess.lastScore = h2Score
+			h2Sess.setLastScore(h2Score)
 		}
 		if h2Score.dataOk || (h2Score.dcReachable >= 2 && h2Score.udpOk) {
 			RecordDiag("MASQUE", "UPGRADE_H3_TO_H2", fmt.Sprintf("h3Rtt=%d h2Rtt=%d ep=%s oldEp=%s", score.avgRttMs, h2Score.avgRttMs, h2Sess.endpoint, oldEp))
@@ -2159,12 +2220,13 @@ func StartTunnelAdvancedWithEpoch(
 			if hasCache && (cached.transport == "masque-h3" || cached.transport == "masque-h2") && masqueCreds.PrivKeyB64 != "" {
 				useH2 := cached.transport == "masque-h2"
 				if sess, mErr := raceMasqueSession(ctx, masqueCreds, cached.endpoints[:1], useH2, clientAddrs, dnsAddrs, initialMTU); mErr == nil {
-					if tier, _ := sess.lastScore.tierAndCompositeMs(); tier >= 3 {
+					sScore := sess.getLastScore()
+					if tier, _ := sScore.tierAndCompositeMs(); tier >= 3 {
 						primaryWorker = &stripedWorker{tnet: sess.tnet, tun: sess.tun, masque: sess, role: "primary", endpoint: sess.endpoint}
 						chosenTrans = cached.transport
 						chosenEp = sess.endpoint
 						rankedEps = cached.endpoints
-						recordArbiterDecision("auto", chosenTrans, 0, sess.lastScore.avgRttMs, "cached_masque")
+						recordArbiterDecision("auto", chosenTrans, 0, sScore.avgRttMs, "cached_masque")
 					} else {
 						sess.close()
 						invalidateArbiterCache()
@@ -2209,10 +2271,10 @@ func StartTunnelAdvancedWithEpoch(
 				}
 
 				if h3Sess != nil && h3Err == nil {
-					mScore := h3Sess.lastScore
+					mScore := h3Sess.getLastScore()
 					if !mScore.exitOk && mScore.reachable == 0 && !mScore.udpOk {
 						mScore = probeProtocolMultiMetric(ctx, h3Sess.tnet, 1600*time.Millisecond)
-						h3Sess.lastScore = mScore
+						h3Sess.setLastScore(mScore)
 					}
 					chooseWarp := false
 					if warpCandOk && warpCandWorker != nil {
@@ -2321,7 +2383,7 @@ func StartTunnelAdvancedWithEpoch(
 					if !warpScore.dataOk && masqueCreds.PrivKeyB64 != "" {
 						h2Cands := buildMasqueH2EndpointList(masqueCreds)
 						if sess2, mErr2 := raceMasqueSession(ctx, masqueCreds, h2Cands, true, clientAddrs, dnsAddrs, masqueH2InnerMTU); mErr2 == nil {
-							if preferMasqueOverWarp(sess2.lastScore, warpScore, sess2.handshakeRttMs, warpHsMs) {
+							if preferMasqueOverWarp(sess2.getLastScore(), warpScore, sess2.handshakeRttMs, warpHsMs) {
 								warpCandWorker.dev.Close()
 								primaryWorker = &stripedWorker{tnet: sess2.tnet, tun: sess2.tun, masque: sess2, role: "primary", endpoint: sess2.endpoint}
 								chosenTrans = "masque-h2"
@@ -2404,6 +2466,12 @@ func StartTunnelAdvancedWithEpoch(
 				cancel()
 				return 0, errTunnelCancelled
 			}
+			safeEp, rErr := resolveFallbackWireGuardEndpoint(ctx, chosenEp, rankedEps, isCfSmart, useDoH)
+			if rErr != nil {
+				cancel()
+				return 0, rErr
+			}
+			chosenEp = safeEp
 			w, wErr := startWireGuardWorker(clientAddrs, dnsAddrs, initialMTU, awgCfg, privHex, pubHex, pskHex, chosenEp, keepAlive)
 			if wErr != nil {
 				cancel()
@@ -2803,7 +2871,7 @@ func spawnStripedWorkersAndPrewarm(
 		useH2 := transport == "masque-h2"
 		buildMasqueStripedWorkersStream(ctx, masqueCreds, rankedEps, useH2, clientAddrs, dnsAddrs, initialMTU, targetTotal, func(s *masqueSession) {
 			w := &stripedWorker{tnet: s.tnet, tun: s.tun, masque: s, role: "aux", endpoint: s.endpoint}
-			w.lastRxNano.Store(time.Now().UnixNano())
+			w.lastRxNano.Store(monoNano())
 			attachStripedWorkerIfActive(ctx, primary, transport, w)
 		})
 	} else if transport == "warp-awg" {
@@ -2954,7 +3022,8 @@ func hasRecentSocksTraffic(window time.Duration) bool {
 		return true
 	}
 	lastRxAt := lastPeerRxAtNano.Load()
-	return lastRxAt > 0 && time.Since(time.Unix(0, lastRxAt)) < window
+	age := monoNano() - lastRxAt
+	return lastRxAt > 0 && age >= 0 && age < int64(window)
 }
 
 func shadowProbeAndMaybePromoteWarp(ctx context.Context, sess *masqueSession, tMode string, isRoam bool, confirmCount *int) bool {
@@ -3013,7 +3082,7 @@ func shadowProbeAndMaybePromoteWarp(ctx context.Context, sess *masqueSession, tM
 		return false
 	}
 	mIncScore := probeProtocolMultiMetric(probeCtx, sess.tnet, 1400*time.Millisecond)
-	sess.lastScore = mIncScore
+	sess.setLastScore(mIncScore)
 	if !shouldSwitchTransport(mIncScore, wScore) {
 		wCand.dev.Close()
 		if confirmCount != nil {
@@ -3250,8 +3319,9 @@ func masqueWatchdogLoop(ctx context.Context, sess *masqueSession, tMode string) 
 				}
 				if dcAlive {
 					dcDeadTicks = 0
-					sess.lastVerifiedLiveNano.Store(time.Now().UnixNano())
-					masqueDegraded := sess.useH2 || bestRtt > 250*time.Millisecond || (sess.lastScore.udpOk && sess.lastScore.udpRttMs > 250) || (!sess.lastScore.udpOk && sess.lastScore.dcReachable > 0)
+					sess.lastVerifiedLiveNano.Store(monoNano())
+					curScore := sess.getLastScore()
+					masqueDegraded := sess.useH2 || bestRtt > 250*time.Millisecond || (curScore.udpOk && curScore.udpRttMs > 250) || (!curScore.udpOk && curScore.dcReachable > 0)
 					if tMode == "auto" && masqueDegraded {
 						sinceChal := time.Since(lastWarpChallengeAt)
 						waitChal := warpChallengeBackoff
@@ -3608,8 +3678,7 @@ func UpdatePeerEndpoint(endpoint string) error {
 		if !masqueSess.closed.Load() && masqueSess.connected.Load() && probeSessionQuickLive(sessCtx, masqueSess) {
 			RecordDiag("ROAM", "MASQUE_KEEP_HOT", masqueSess.endpoint)
 			curSig := currentNetSig()
-			if curSig != "" && curSig != masqueSess.dialedNetSig {
-				masqueSess.dialedNetSig = curSig
+			if curSig != "" && masqueSess.swapDialedNetSigIfChanged(curSig) {
 				invalidateArbiterCache()
 				if tMode == "auto" && (!backgroundPowerMode.Load() || hasRecentSocksTraffic(60*time.Second)) {
 					if roamArbitrateInFlight.CompareAndSwap(false, true) {
@@ -3835,7 +3904,7 @@ func rebindMasqueTunnel() bool {
 			}()
 			wCand, warpEp, warpScore, warpOk := raceFastestWarpWorker(ctx, clientAddrs, dnsAddrs, wgMtu, awgCfg, privHex, pubHex, pskHex, warpBaseEp, keepAlive)
 			<-h2Done
-			if h2Sess != nil && h2Err == nil && (!warpOk || wCand == nil || preferMasqueOverWarp(h2Sess.lastScore, warpScore, h2Sess.handshakeRttMs, wCand.singleHandshakeRttMs)) {
+			if h2Sess != nil && h2Err == nil && (!warpOk || wCand == nil || preferMasqueOverWarp(h2Sess.getLastScore(), warpScore, h2Sess.handshakeRttMs, wCand.singleHandshakeRttMs)) {
 				if wCand != nil {
 					wCand.dev.Close()
 				}
@@ -3844,7 +3913,7 @@ func rebindMasqueTunnel() bool {
 				chosenEp = h2Sess.endpoint
 				mtu = masqueH2InnerMTU
 				rankedEps = append([]string{h2Sess.endpoint}, h2Cands...)
-				recordArbiterDecision("auto", chosenTrans, warpScore.avgRttMs, h2Sess.lastScore.avgRttMs, "rebind_h2_over_h3cooldown")
+				recordArbiterDecision("auto", chosenTrans, warpScore.avgRttMs, h2Sess.getLastScore().avgRttMs, "rebind_h2_over_h3cooldown")
 			} else if warpOk && wCand != nil {
 				if h2Sess != nil {
 					h2Sess.close()
@@ -3870,7 +3939,7 @@ func rebindMasqueTunnel() bool {
 
 			if h3Sess != nil && h3Err == nil {
 				chooseWarp := false
-				mScore := h3Sess.lastScore
+				mScore := h3Sess.getLastScore()
 				if warpOk && warpCand != nil {
 					if !preferMasqueOverWarp(mScore, warpScore, h3Sess.handshakeRttMs, warpHsMs) {
 						chooseWarp = true
@@ -4125,7 +4194,7 @@ func EnsureTunnelAlive(timeoutMs int) bool {
 			if lastLive > lastRx {
 				lastRx = lastLive
 			}
-			if lastRx > 0 && (time.Now().UnixNano()-lastRx) < int64(45*time.Second) {
+			if age := monoNano() - lastRx; lastRx > 0 && age >= 0 && age < int64(45*time.Second) {
 				return true
 			}
 			mu.Lock()
@@ -4550,7 +4619,7 @@ func updatePeerLivenessFromCounters(rx uint64, hsSec int64) {
 		if hsSec > prevHs {
 			lastTrackedHsSec.CompareAndSwap(prevHs, hsSec)
 		}
-		lastPeerRxAtNano.Store(time.Now().UnixNano())
+		lastPeerRxAtNano.Store(monoNano())
 	}
 }
 
@@ -4683,7 +4752,7 @@ func SetHostLinkMTU(linkMtu int, outerVpn bool) {
 		}
 	}
 	if outerToggled && IsRunning() {
-		nowNano := time.Now().UnixNano()
+		nowNano := monoNano()
 		prevNano := lastOuterVpnRebindNano.Load()
 		if nowNano-prevNano > int64(800*time.Millisecond) && lastOuterVpnRebindNano.CompareAndSwap(prevNano, nowNano) {
 			go func() {
@@ -4718,7 +4787,8 @@ func IsTunnelHotVerified() bool {
 		if lastLive > lastRx {
 			lastRx = lastLive
 		}
-		return lastRx > 0 && (time.Now().UnixNano()-lastRx) < int64(25*time.Second)
+		age := monoNano() - lastRx
+		return lastRx > 0 && age >= 0 && age < int64(25*time.Second)
 	}
 	rx, _, hsSec := readActiveTotalsForSession(dev, masqueSess)
 	if hsSec <= 0 {
@@ -4740,7 +4810,8 @@ func IsTunnelHotVerified() bool {
 		return true
 	}
 	lastRxAt := lastPeerRxAtNano.Load()
-	return lastRxAt > 0 && (now.UnixNano()-lastRxAt) < int64(45*time.Second)
+	age := monoNano() - lastRxAt
+	return lastRxAt > 0 && age >= 0 && age < int64(45*time.Second)
 }
 
 func setActiveTunnelMTUInternal(newMtu int, reason string) int {

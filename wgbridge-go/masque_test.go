@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -747,7 +748,7 @@ func TestBufferedH2MasqueConnRoundTrip(t *testing.T) {
 
 	seen := make([]bool, count)
 	for seq := 0; seq < count; seq++ {
-		got, rErr := conn.ReadPacketZeroCopy(true)
+		got, rErr := conn.ReadPacketZeroCopy()
 		if rErr != nil {
 			t.Fatalf("ReadPacketZeroCopy(%d): %v", seq, rErr)
 		}
@@ -900,7 +901,7 @@ func TestH2CapsulePipeBlockingBackpressure(t *testing.T) {
 	defer p.Close()
 
 	// Fill capacity cleanly without blocking.
-	for i := 0; i < cap(p.ch); i++ {
+	for i := 0; i < h2CapsuleDataCap; i++ {
 		if err := p.Enqueue(h2CapsuleFrame{data: []byte{byte(i)}}); err != nil {
 			t.Fatalf("Enqueue(%d) unexpected err: %v", i, err)
 		}
@@ -1214,4 +1215,111 @@ func TestGenerateWarpConfigJSONForEpochCancelledReturnsQuickly(t *testing.T) {
 	if time.Since(t0) > 100*time.Millisecond {
 		t.Fatalf("GenerateWarpConfigJSONForEpoch took too long on cancelled epoch: %v", time.Since(t0))
 	}
+}
+
+func TestMasqueHotPathZeroAllocs(t *testing.T) {
+	m := &masqueSession{useH2: false}
+	dgramErr := errTestMasqueDatagramTooLarge
+	otherErr := errTestMasqueOther
+
+	hotAllocs := testing.AllocsPerRun(100, func() {
+		recordMasqueHotEvent(m, masqueHotIcmpClamp, 1280)
+		recordMasqueHotEvent(m, masqueHotPktClamp, 1300)
+		recordMasqueHotEvent(m, masqueHotTxErr, 1180)
+		recordMasqueHotEvent(m, masqueHotRxErr, 0)
+		recordMasqueHotEvent(m, masqueHotTxAbort, 3)
+	})
+	if hotAllocs != 0 {
+		t.Fatalf("expected 0 allocs/run for recordMasqueHotEvent, got %.2f", hotAllocs)
+	}
+
+	errCheckAllocs := testing.AllocsPerRun(100, func() {
+		if !isMasqueDatagramSizeErr(dgramErr) {
+			panic("expected datagram size err match")
+		}
+		if isMasqueDatagramSizeErr(otherErr) {
+			panic("unexpected match on non-datagram err")
+		}
+	})
+	if errCheckAllocs != 0 {
+		t.Fatalf("expected 0 allocs/run for isMasqueDatagramSizeErr, got %.2f", errCheckAllocs)
+	}
+}
+
+var (
+	errTestMasqueDatagramTooLarge = &staticTestErr{"QUIC DATAGRAM frame TOO LARGE for path"}
+	errTestMasqueOther            = &staticTestErr{"connection reset by peer"}
+)
+
+type staticTestErr struct{ msg string }
+
+func (e *staticTestErr) Error() string { return e.msg }
+
+func TestH2CapsulePipeReaderConcurrentCloseNoDoublePut(t *testing.T) {
+	r := newH2CapsulePipeReader()
+	var wg sync.WaitGroup
+	wg.Add(3)
+
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 400; i++ {
+			bp := h2CapsuleBufPool.Get().(*[]byte)
+			*bp = append((*bp)[:0], byte(i), 0x42, 0x99)
+			if err := r.Enqueue(h2CapsuleFrame{data: *bp, poolBuf: bp, prio: i%5 == 0}); err != nil {
+				return
+			}
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		buf := make([]byte, 64)
+		for {
+			if _, err := r.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		time.Sleep(2 * time.Millisecond)
+		_ = r.Close()
+		_ = r.Close()
+	}()
+
+	wg.Wait()
+	// Verify post-close enqueue returns ErrClosed and drains cleanly without panic.
+	bp := h2CapsuleBufPool.Get().(*[]byte)
+	*bp = append((*bp)[:0], 0xAA)
+	if err := r.Enqueue(h2CapsuleFrame{data: *bp, poolBuf: bp}); err == nil {
+		t.Fatal("expected Enqueue after Close to return error")
+	}
+}
+
+func TestMasqueSessionMetaRaceFree(t *testing.T) {
+	m := &masqueSession{}
+	var wg sync.WaitGroup
+	wg.Add(4)
+	for i := 0; i < 2; i++ {
+		id := i
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				m.setLastScore(tunnelQualityScore{reachable: id + j, avgRttMs: int64(j + 1), dataOk: j%2 == 0})
+				m.setDialedNetSig("sig-" + string(rune('a'+(j%26))))
+			}
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				_ = m.getLastScore()
+				_ = m.getDialedNetSig()
+				_ = m.swapDialedNetSigIfChanged("sig-x")
+			}
+		}()
+	}
+	wg.Wait()
 }

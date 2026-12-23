@@ -38,8 +38,9 @@ const (
 	desktopTunQueueDepth = 4096
 	desktopTunBatchSize  = 32
 
-	minTunnelDnsCacheTTL = 15 * time.Second
-	maxTunnelDnsCacheTTL = 300 * time.Second
+	minTunnelDnsCacheTTL     = 15 * time.Second
+	maxTunnelDnsCacheTTL     = 300 * time.Second
+	maxTunnelDnsCacheEntries = 256
 )
 
 var (
@@ -96,8 +97,8 @@ func activeNetstackProfile() netstackProfile {
 }
 
 type tunnelDnsEntry struct {
-	addrs     []netip.Addr
-	expiresAt time.Time
+	addrs       []netip.Addr
+	expiresNano int64
 }
 
 type fastNetTun struct {
@@ -907,9 +908,9 @@ func (fnet *fastNet) LookupContextHost(ctx context.Context, host string) ([]neti
 		cacheKey += "|v4"
 	}
 
-	now := time.Now()
+	nowNano := monoNano()
 	fnet.dnsMu.Lock()
-	if ent, ok := fnet.dnsCache[cacheKey]; ok && now.Before(ent.expiresAt) && len(ent.addrs) > 0 {
+	if ent, ok := fnet.dnsCache[cacheKey]; ok && nowNano < ent.expiresNano && len(ent.addrs) > 0 {
 		copied := make([]netip.Addr, len(ent.addrs))
 		copy(copied, ent.addrs)
 		fnet.dnsMu.Unlock()
@@ -942,32 +943,55 @@ func (fnet *fastNet) LookupContextHost(ctx context.Context, host string) ([]neti
 	}
 
 	if resA, ok := fnet.queryServersParallel(ctx, usable, dn, dnsmessage.TypeA); ok {
+		expNano := monoNano() + resA.ttl.Nanoseconds()
 		fnet.dnsMu.Lock()
-		if fnet.dnsCache != nil {
-			fnet.dnsCache[cacheKey] = tunnelDnsEntry{
-				addrs:     append([]netip.Addr(nil), resA.addrs...),
-				expiresAt: time.Now().Add(resA.ttl),
-			}
-		}
+		putTunnelDnsCacheLocked(fnet.dnsCache, cacheKey, resA.addrs, expNano, monoNano())
 		fnet.dnsMu.Unlock()
 		return resA.addrs, nil
 	}
 
 	if allowV6 {
 		if resAAAA, ok := fnet.queryServersParallel(ctx, usable, dn, dnsmessage.TypeAAAA); ok {
+			expNano := monoNano() + resAAAA.ttl.Nanoseconds()
 			fnet.dnsMu.Lock()
-			if fnet.dnsCache != nil {
-				fnet.dnsCache[cacheKey] = tunnelDnsEntry{
-					addrs:     append([]netip.Addr(nil), resAAAA.addrs...),
-					expiresAt: time.Now().Add(resAAAA.ttl),
-				}
-			}
+			putTunnelDnsCacheLocked(fnet.dnsCache, cacheKey, resAAAA.addrs, expNano, monoNano())
 			fnet.dnsMu.Unlock()
 			return resAAAA.addrs, nil
 		}
 	}
 
 	return nil, errors.New("tunnel DNS lookup failed")
+}
+
+func putTunnelDnsCacheLocked(cache map[string]tunnelDnsEntry, key string, addrs []netip.Addr, expiresNano, nowNano int64) {
+	if cache == nil {
+		return
+	}
+	if _, exists := cache[key]; !exists && len(cache) >= maxTunnelDnsCacheEntries {
+		for k, ent := range cache {
+			if nowNano >= ent.expiresNano {
+				delete(cache, k)
+			}
+		}
+		for len(cache) >= maxTunnelDnsCacheEntries {
+			var oldestKey string
+			var oldestExp int64
+			for k, ent := range cache {
+				if oldestKey == "" || ent.expiresNano < oldestExp {
+					oldestKey = k
+					oldestExp = ent.expiresNano
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(cache, oldestKey)
+		}
+	}
+	cache[key] = tunnelDnsEntry{
+		addrs:       append([]netip.Addr(nil), addrs...),
+		expiresNano: expiresNano,
+	}
 }
 
 func (fnet *fastNet) DialContext(ctx context.Context, network, address string) (net.Conn, error) {

@@ -37,6 +37,7 @@ const (
 	voipTunRouteMetric   = 5
 	voipTunIdleTTL       = 90 * time.Second
 	maxVoipTunNatEntries = 256
+	voipTunWriteChanCap  = 512
 	voipTunClientLabel   = "voip-tun-win"
 	winErrObjExists      = windows.Errno(5010)
 )
@@ -44,6 +45,7 @@ const (
 var (
 	voipTunLocalIPv4   = [4]byte{10, 254, 254, 2}
 	voipTunGatewayIPv4 = [4]byte{10, 254, 254, 1}
+	voipTunLocalIPv6   = [16]byte{0xfd, 0x00, 0x02, 0x54, 0x02, 0x54, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2}
 )
 
 var telegramVoipCIDRStrings = []string{
@@ -58,9 +60,27 @@ var telegramVoipCIDRStrings = []string{
 	"185.76.151.0/24",
 }
 
+var telegramVoipCIDRv6Strings = []string{
+	"2001:b28:f23d::/48",
+	"2001:b28:f23f::/48",
+	"2001:67c:4e8::/48",
+	"2001:b28:f23c::/48",
+	"2a0a:f280::/32",
+}
+
 var telegramVoipPrefixes = func() []netip.Prefix {
 	out := make([]netip.Prefix, 0, len(telegramVoipCIDRStrings))
 	for _, raw := range telegramVoipCIDRStrings {
+		if p, err := netip.ParsePrefix(raw); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}()
+
+var telegramVoipPrefixesV6 = func() []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(telegramVoipCIDRv6Strings))
+	for _, raw := range telegramVoipCIDRv6Strings {
 		if p, err := netip.ParsePrefix(raw); err == nil {
 			out = append(out, p)
 		}
@@ -89,6 +109,22 @@ func isAllowedTelegramVoipDst(dstIP [4]byte, srcPort, dstPort uint16) bool {
 	}
 	addr := netip.AddrFrom4(dstIP)
 	for _, p := range telegramVoipPrefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAllowedTelegramVoipDstV6(dstIP [16]byte, srcPort, dstPort uint16) bool {
+	if isWindowsLanNoisePort(srcPort) || isWindowsLanNoisePort(dstPort) {
+		return false
+	}
+	addr := netip.AddrFrom16(dstIP)
+	if addr.IsUnspecified() || addr.IsLoopback() || addr.IsMulticast() || addr.IsLinkLocalUnicast() {
+		return false
+	}
+	for _, p := range telegramVoipPrefixesV6 {
 		if p.Contains(addr) {
 			return true
 		}
@@ -125,6 +161,13 @@ func (s *winRawSockaddrInet) setIPv4(ip [4]byte) {
 	addr4.Addr = ip
 }
 
+func (s *winRawSockaddrInet) setIPv6(ip [16]byte) {
+	*s = winRawSockaddrInet{}
+	addr6 := (*windows.RawSockaddrInet6)(unsafe.Pointer(s))
+	addr6.Family = windows.AF_INET6
+	addr6.Addr = ip
+}
+
 type winIPAddressPrefix struct {
 	RawPrefix    winRawSockaddrInet
 	PrefixLength uint8
@@ -137,6 +180,16 @@ func (p *winIPAddressPrefix) setPrefixIPv4(prefix netip.Prefix) error {
 		return errors.New("only IPv4 prefix supported")
 	}
 	p.RawPrefix.setIPv4(addr.As4())
+	p.PrefixLength = uint8(prefix.Bits())
+	return nil
+}
+
+func (p *winIPAddressPrefix) setPrefixIPv6(prefix netip.Prefix) error {
+	addr := prefix.Addr()
+	if !addr.Is6() {
+		return errors.New("only IPv6 prefix supported")
+	}
+	p.RawPrefix.setIPv6(addr.As16())
 	p.PrefixLength = uint8(prefix.Bits())
 	return nil
 }
@@ -223,13 +276,15 @@ type winMibIPInterfaceRow struct {
 }
 
 type voipTunNatKey struct {
-	clientIP [4]byte
+	clientIP [16]byte
 	srcPort  uint16
+	isV6     bool
 }
 
 type voipTunNatEntry struct {
-	clientIP   [4]byte
+	clientIP   [16]byte
 	clientPort uint16
+	isV6       bool
 	pConn      net.PacketConn
 	dialer     udpDialer
 	lastActive atomic.Int64
@@ -265,9 +320,11 @@ type winVoipTunSession struct {
 	luid      uint64
 	dialer    udpDialer
 	ctx       context.Context
-	cancel    context.CancelFunc
-	writeCh   chan voipTunWriteItem
-	statEnt   *clientStatEntry
+	cancel      context.CancelFunc
+	writeMu     sync.Mutex
+	writeClosed bool
+	writeCh     chan voipTunWriteItem
+	statEnt     *clientStatEntry
 	closed    atomic.Bool
 	closeOnce sync.Once
 	ipID      atomic.Uint32
@@ -319,14 +376,18 @@ func syncVoipTunMTU(mtu int) {
 }
 
 var (
-	voipTunMu     sync.Mutex
-	activeVoipTun *winVoipTunSession
+	voipTunStartMu sync.Mutex
+	voipTunMu      sync.Mutex
+	activeVoipTun  *winVoipTunSession
 )
 
 // StartWindowsVoipTun creates a scoped Wintun adapter that intercepts only Telegram
-// official IPv4 CIDRs and relays UDP call packets (TURN/Reflector/RTP) through the
+// official IPv4/IPv6 CIDRs and relays UDP call packets (TURN/Reflector/RTP) through the
 // active WireGuard tunnel netstack without modifying AyuGram/Telegram Desktop.
 func StartWindowsVoipTun(dllDir string) error {
+	voipTunStartMu.Lock()
+	defer voipTunStartMu.Unlock()
+
 	mu.Lock()
 	isUp := running
 	parentCtx := activeCtx
@@ -348,13 +409,11 @@ func StartWindowsVoipTun(dllDir string) error {
 		mu.Unlock()
 	}
 
-	StopWindowsVoipTun()
+	stopWindowsVoipTunLocked()
 
 	if trimmedDir := strings.TrimSpace(dllDir); trimmedDir != "" {
-		// Pre-load full DLL path so wintun's LoadLibraryEx(LOAD_LIBRARY_SEARCH_APPLICATION_DIR|SYSTEM32)
-		// reuses the already-mapped module handle even when exeDir is read-only.
+		// Pre-load full DLL path only (never call SetDllDirectory, which mutates process-wide DLL search order).
 		_, _ = windows.LoadLibrary(filepath.Join(trimmedDir, "wintun.dll"))
-		_ = windows.SetDllDirectory(trimmedDir)
 	}
 
 	tunDev, err := tun.CreateTUN(voipTunAdapterName, voipTunMTU)
@@ -372,12 +431,13 @@ func StartWindowsVoipTun(dllDir string) error {
 
 	epIP := parseEndpointIPAddr(rawEp)
 	routes := filterTelegramCidrsForEndpoint(epIP)
+	routesV6 := filterTelegramCidrsV6ForEndpoint(epIP)
 	initMtu := voipTunMTU
 	if cur := GetActiveMTU(); cur > 0 && cur < initMtu {
 		initMtu = clampVoipTunMTU(cur)
 	}
 
-	if err := configureVoipTunInterface(luid, routes, initMtu); err != nil {
+	if err := configureVoipTunInterface(luid, routes, routesV6, initMtu); err != nil {
 		recordVoipTunStartError("CFG_ERR", err)
 		_ = tunDev.Close()
 		return err
@@ -390,7 +450,7 @@ func StartWindowsVoipTun(dllDir string) error {
 		dialer:  dialer,
 		ctx:     tunCtx,
 		cancel:  tunCancel,
-		writeCh: make(chan voipTunWriteItem, 4096),
+		writeCh: make(chan voipTunWriteItem, voipTunWriteChanCap),
 		statEnt: trackClientConnStart(voipTunClientLabel),
 		nat:     make(map[voipTunNatKey]*voipTunNatEntry),
 	}
@@ -411,6 +471,12 @@ func StartWindowsVoipTun(dllDir string) error {
 
 // StopWindowsVoipTun tears down the scoped Wintun adapter, routes, and NAT sockets.
 func StopWindowsVoipTun() {
+	voipTunStartMu.Lock()
+	stopWindowsVoipTunLocked()
+	voipTunStartMu.Unlock()
+}
+
+func stopWindowsVoipTunLocked() {
 	voipTunMu.Lock()
 	sess := activeVoipTun
 	activeVoipTun = nil
@@ -482,8 +548,25 @@ func filterTelegramCidrsForEndpoint(endpointIP netip.Addr) []netip.Prefix {
 	return out
 }
 
-func configureVoipTunInterface(luid uint64, routes []netip.Prefix, mtu int) error {
+func filterTelegramCidrsV6ForEndpoint(endpointIP netip.Addr) []netip.Prefix {
+	unmapped := endpointIP.Unmap()
+	out := make([]netip.Prefix, 0, len(telegramVoipCIDRv6Strings))
+	for _, raw := range telegramVoipCIDRv6Strings {
+		p, err := netip.ParsePrefix(raw)
+		if err != nil {
+			continue
+		}
+		if unmapped.IsValid() && unmapped.Is6() && p.Contains(unmapped) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func configureVoipTunInterface(luid uint64, routes []netip.Prefix, routesV6 []netip.Prefix, mtu int) error {
 	flushVoipTunIPv4(luid)
+	flushVoipTunIPv6(luid)
 	clampedMtu := clampVoipTunMTU(mtu)
 
 	// Set interface MTU and low metric so scoped Telegram routes are preferred cleanly.
@@ -536,7 +619,75 @@ func configureVoipTunInterface(luid uint64, routes []netip.Prefix, mtu int) erro
 			}
 		}
 	}
+	// Best-effort scoped IPv6 address & Telegram IPv6 VoIP routes (UU-B5).
+	// Hosts with IPv6 disabled still keep full IPv4 VoIP operation.
+	configureVoipTunIPv6BestEffort(luid, routesV6, clampedMtu)
 	return nil
+}
+
+func configureVoipTunIPv6BestEffort(luid uint64, routesV6 []netip.Prefix, clampedMtu int) {
+	var ifRow6 winMibIPInterfaceRow
+	procInitIpInterfaceEntry.Call(uintptr(unsafe.Pointer(&ifRow6)))
+	ifRow6.Family = windows.AF_INET6
+	ifRow6.InterfaceLUID = luid
+	if r0, _, _ := procGetIpInterfaceEntry.Call(uintptr(unsafe.Pointer(&ifRow6))); r0 == 0 {
+		if ifRow6.SitePrefixLength > 128 {
+			ifRow6.SitePrefixLength = 0
+		}
+		ifRow6.UseAutomaticMetric = false
+		ifRow6.Metric = voipTunRouteMetric
+		ifRow6.NLMTU = uint32(clampedMtu)
+		_, _, _ = procSetIpInterfaceEntry.Call(uintptr(unsafe.Pointer(&ifRow6)))
+	}
+
+	var addrRow6 winMibUnicastIPAddressRow
+	procInitUnicastIpAddrEntry.Call(uintptr(unsafe.Pointer(&addrRow6)))
+	addrRow6.InterfaceLUID = luid
+	addrRow6.Address.setIPv6(voipTunLocalIPv6)
+	addrRow6.OnLinkPrefixLength = 126
+	addrRow6.DadState = 4 // IpDadStatePreferred
+	addrRow6.ValidLifetime = 0xffffffff
+	addrRow6.PreferredLifetime = 0xffffffff
+	_, _, _ = procCreateUnicastIpAddrEntry.Call(uintptr(unsafe.Pointer(&addrRow6)))
+
+	var zero6 [16]byte
+	for _, p := range routesV6 {
+		var rRow winMibIPForwardRow2
+		procInitIpForwardEntry.Call(uintptr(unsafe.Pointer(&rRow)))
+		rRow.InterfaceLUID = luid
+		if err := rRow.DestinationPrefix.setPrefixIPv6(p); err != nil {
+			continue
+		}
+		rRow.NextHop.setIPv6(zero6)
+		rRow.Metric = voipTunRouteMetric
+		rRow.ValidLifetime = 0xffffffff
+		rRow.PreferredLifetime = 0xffffffff
+		_, _, _ = procCreateIpForwardEntry2.Call(uintptr(unsafe.Pointer(&rRow)))
+	}
+}
+
+func flushVoipTunIPv6(luid uint64) {
+	var addrTab *winMibUnicastIPAddressTable
+	if r0, _, _ := procGetUnicastIpAddrTable.Call(uintptr(windows.AF_INET6), uintptr(unsafe.Pointer(&addrTab))); r0 == 0 && addrTab != nil {
+		rows := unsafe.Slice(&addrTab.Table[0], addrTab.NumEntries)
+		for i := range rows {
+			if rows[i].InterfaceLUID == luid {
+				_, _, _ = procDeleteUnicastIpAddrEntry.Call(uintptr(unsafe.Pointer(&rows[i])))
+			}
+		}
+		procFreeMibTable.Call(uintptr(unsafe.Pointer(addrTab)))
+	}
+
+	var fwdTab *winMibIPForwardTable2
+	if r0, _, _ := procGetIpForwardTable2.Call(uintptr(windows.AF_INET6), uintptr(unsafe.Pointer(&fwdTab))); r0 == 0 && fwdTab != nil {
+		rows := unsafe.Slice(&fwdTab.Table[0], fwdTab.NumEntries)
+		for i := range rows {
+			if rows[i].InterfaceLUID == luid {
+				_, _, _ = procDeleteIpForwardEntry2.Call(uintptr(unsafe.Pointer(&rows[i])))
+			}
+		}
+		procFreeMibTable.Call(uintptr(unsafe.Pointer(fwdTab)))
+	}
 }
 
 func flushVoipTunIPv4(luid uint64) {
@@ -586,8 +737,9 @@ func (s *winVoipTunSession) initTcpForwarder(mtu int) {
 	_ = st.SetTransportProtocolOption(tcp.ProtocolNumber, &sackOpt)
 	noDelayOpt := tcpip.TCPDelayEnabled(false)
 	_ = st.SetTransportProtocolOption(tcp.ProtocolNumber, &noDelayOpt)
-	rackOpt := tcpip.TCPRACKLossDetection
-	_ = st.SetTransportProtocolOption(tcp.ProtocolNumber, &rackOpt)
+	// Disable RACK loss detection (matching fast_netstack.go) to prevent UDP jitter false fast-retransmits (UU-A4).
+	recOpt := tcpip.TCPRecovery(0)
+	_ = st.SetTransportProtocolOption(tcp.ProtocolNumber, &recOpt)
 	ccOpt := tcpip.CongestionControlOption("reno")
 	_ = st.SetTransportProtocolOption(tcp.ProtocolNumber, &ccOpt)
 	modOpt := tcpip.TCPModerateReceiveBufferOption(true)
@@ -739,9 +891,36 @@ func (s *winVoipTunSession) close() {
 			delete(s.nat, k)
 		}
 		s.natMu.Unlock()
+		s.drainAndCloseWriteCh()
 		trackClientConnEnd(s.statEnt)
 		RecordDiag("VOIP_TUN", "STOPPED", "")
 	})
+}
+
+func (s *winVoipTunSession) drainWriteCh() {
+	for {
+		select {
+		case item, ok := <-s.writeCh:
+			if !ok {
+				return
+			}
+			if item.bufPtr != nil {
+				voipTunPktPool.Put(item.bufPtr)
+			}
+		default:
+			return
+		}
+	}
+}
+
+func (s *winVoipTunSession) drainAndCloseWriteCh() {
+	s.writeMu.Lock()
+	if !s.writeClosed {
+		s.writeClosed = true
+		close(s.writeCh)
+	}
+	s.writeMu.Unlock()
+	s.drainWriteCh()
 }
 
 func (s *winVoipTunSession) runIdleReaper() {
@@ -753,7 +932,7 @@ func (s *winVoipTunSession) runIdleReaper() {
 			return
 		case <-ticker.C:
 		}
-		cutoff := time.Now().Add(-voipTunIdleTTL).UnixNano()
+		cutoff := monoNano() - int64(voipTunIdleTTL)
 		s.natMu.Lock()
 		for k, e := range s.nat {
 			if e.lastActive.Load() < cutoff {
@@ -767,12 +946,16 @@ func (s *winVoipTunSession) runIdleReaper() {
 
 // runWriteLoop ensures strictly one goroutine ever calls NativeTun.Write (per wireguard/tun requirement).
 func (s *winVoipTunSession) runWriteLoop() {
+	defer s.drainWriteCh()
 	bufs := make([][]byte, 1)
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
-		case item := <-s.writeCh:
+		case item, ok := <-s.writeCh:
+			if !ok {
+				return
+			}
 			if item.bufPtr == nil {
 				continue
 			}
@@ -794,15 +977,17 @@ func (s *winVoipTunSession) enqueuePooledReplyPacket(bufPtr *[]byte, n int) {
 	if bufPtr == nil {
 		return
 	}
-	if s.closed.Load() || n <= 0 {
+	s.writeMu.Lock()
+	if s.writeClosed || s.closed.Load() || n <= 0 {
+		s.writeMu.Unlock()
 		voipTunPktPool.Put(bufPtr)
 		return
 	}
 	select {
 	case s.writeCh <- voipTunWriteItem{bufPtr: bufPtr, n: n}:
-	case <-s.ctx.Done():
-		voipTunPktPool.Put(bufPtr)
+		s.writeMu.Unlock()
 	default:
+		s.writeMu.Unlock()
 		// Drop packet rather than blocking NAT read pump on ring saturation.
 		voipTunPktPool.Put(bufPtr)
 	}
@@ -822,7 +1007,36 @@ func (s *winVoipTunSession) runReadLoop() {
 			continue
 		}
 		pkt := buf[:sizes[0]]
-		if len(pkt) < 20 || (pkt[0]>>4) != 4 {
+		if len(pkt) < 20 {
+			continue
+		}
+		ipVer := pkt[0] >> 4
+		if ipVer == 6 {
+			srcIP6, dstIP6, srcPort, dstPort, payload, ok := parseIPv6UDP(pkt)
+			if !ok || len(payload) == 0 || !isAllowedTelegramVoipDstV6(dstIP6, srcPort, dstPort) {
+				continue
+			}
+			_, liveDialer, _ := s.getLiveDialer()
+			if fnet, isFn := liveDialer.(*fastNet); !isFn || !fnet.SupportsIPv6() {
+				// Fail closed: never leak IPv6 VoIP onto clearnet when tunnel lacks IPv6.
+				continue
+			}
+			nowNano := monoNano()
+			entry, nErr := s.getOrCreateNatEntry(srcIP6, dstIP6, true, srcPort, dstPort, liveDialer, nowNano)
+			if nErr != nil {
+				udpSendErrors.Add(1)
+				continue
+			}
+			dstAddr := &net.UDPAddr{IP: net.IP(dstIP6[:]), Port: int(dstPort)}
+			if nw, wErr := entry.pConn.WriteTo(payload, dstAddr); wErr != nil {
+				udpSendErrors.Add(1)
+			} else {
+				udpPacketsTx.Add(1)
+				recordClientTx(s.statEnt, nw)
+			}
+			continue
+		}
+		if ipVer != 4 {
 			continue
 		}
 
@@ -852,9 +1066,12 @@ func (s *winVoipTunSession) runReadLoop() {
 			continue
 		}
 
+		var srcKeyIP, dstKeyIP [16]byte
+		copy(srcKeyIP[:4], srcIP[:])
+		copy(dstKeyIP[:4], dstIP[:])
 		_, liveDialer, _ := s.getLiveDialer()
-		nowNano := time.Now().UnixNano()
-		entry, nErr := s.getOrCreateNatEntry(srcIP, dstIP, srcPort, dstPort, liveDialer, nowNano)
+		nowNano := monoNano()
+		entry, nErr := s.getOrCreateNatEntry(srcKeyIP, dstKeyIP, false, srcPort, dstPort, liveDialer, nowNano)
 		if nErr != nil {
 			udpSendErrors.Add(1)
 			continue
@@ -865,7 +1082,7 @@ func (s *winVoipTunSession) runReadLoop() {
 			Port: int(dstPort),
 		}
 		if nw, wErr := entry.pConn.WriteTo(payload, dstAddr); wErr != nil {
-			key := voipTunNatKey{clientIP: srcIP, srcPort: srcPort}
+			key := voipTunNatKey{clientIP: srcKeyIP, srcPort: srcPort, isV6: false}
 			s.natMu.Lock()
 			if cur, ok := s.nat[key]; ok && cur == entry {
 				cur.close()
@@ -873,7 +1090,7 @@ func (s *winVoipTunSession) runReadLoop() {
 			}
 			s.natMu.Unlock()
 			_, liveDialer, _ = s.getLiveDialer()
-			if fresh, fErr := s.getOrCreateNatEntry(srcIP, dstIP, srcPort, dstPort, liveDialer, nowNano); fErr == nil {
+			if fresh, fErr := s.getOrCreateNatEntry(srcKeyIP, dstKeyIP, false, srcPort, dstPort, liveDialer, nowNano); fErr == nil {
 				if nw2, wErr2 := fresh.pConn.WriteTo(payload, dstAddr); wErr2 == nil {
 					udpPacketsTx.Add(1)
 					recordClientTx(s.statEnt, nw2)
@@ -889,14 +1106,15 @@ func (s *winVoipTunSession) runReadLoop() {
 }
 
 func (s *winVoipTunSession) getOrCreateNatEntry(
-	clientIP [4]byte,
-	dstIP [4]byte,
+	clientIP [16]byte,
+	dstIP [16]byte,
+	isV6 bool,
 	srcPort uint16,
 	dstPort uint16,
 	dialer udpDialer,
 	nowNano int64,
 ) (*voipTunNatEntry, error) {
-	key := voipTunNatKey{clientIP: clientIP, srcPort: srcPort}
+	key := voipTunNatKey{clientIP: clientIP, srcPort: srcPort, isV6: isV6}
 
 	s.natMu.RLock()
 	entry, exists := s.nat[key]
@@ -939,7 +1157,7 @@ func (s *winVoipTunSession) getOrCreateNatEntry(
 		stale.close()
 	}
 
-	pConn, err := openFullConePacketConn(dialer, false)
+	pConn, err := openFullConePacketConn(dialer, isV6)
 	if err != nil {
 		return nil, err
 	}
@@ -947,6 +1165,7 @@ func (s *winVoipTunSession) getOrCreateNatEntry(
 	newEntry := &voipTunNatEntry{
 		clientIP:   clientIP,
 		clientPort: srcPort,
+		isV6:       isV6,
 		pConn:      pConn,
 		dialer:     dialer,
 	}
@@ -970,7 +1189,11 @@ func (s *winVoipTunSession) getOrCreateNatEntry(
 	s.natMu.Unlock()
 
 	udpSocketsOpened.Add(1)
-	RecordDiag("VOIP_TUN", "NAT_OPEN", fmt.Sprintf("srcPort=%d dst=%d.%d.%d.%d:%d", srcPort, dstIP[0], dstIP[1], dstIP[2], dstIP[3], dstPort))
+	if isV6 {
+		RecordDiag("VOIP_TUN", "NAT_OPEN_V6", fmt.Sprintf("srcPort=%d dstPort=%d", srcPort, dstPort))
+	} else {
+		RecordDiag("VOIP_TUN", "NAT_OPEN", fmt.Sprintf("srcPort=%d dst=%d.%d.%d.%d:%d", srcPort, dstIP[0], dstIP[1], dstIP[2], dstIP[3], dstPort))
+	}
 	go s.runNatReturnPump(newEntry)
 	return newEntry, nil
 }
@@ -989,23 +1212,38 @@ func (s *winVoipTunSession) runNatReturnPump(e *voipTunNatEntry) {
 			continue
 		}
 		udpAddr, ok := rAddr.(*net.UDPAddr)
-		if !ok || udpAddr == nil {
-			continue
-		}
-		remoteIP4 := udpAddr.IP.To4()
-		if len(remoteIP4) != 4 || udpAddr.Port <= 0 || udpAddr.Port > 65535 {
+		if !ok || udpAddr == nil || udpAddr.Port <= 0 || udpAddr.Port > 65535 {
 			continue
 		}
 
-		var srcIP4 [4]byte
-		copy(srcIP4[:], remoteIP4)
 		pktPtr := voipTunPktPool.Get().(*[]byte)
-		n, bErr := buildIPv4UDPPacket(*pktPtr, srcIP4, e.clientIP, uint16(udpAddr.Port), e.clientPort, respBuf[:rn], uint16(s.ipID.Add(1)))
+		var n int
+		var bErr error
+		if e.isV6 {
+			remoteIP16 := udpAddr.IP.To16()
+			if len(remoteIP16) != 16 {
+				voipTunPktPool.Put(pktPtr)
+				continue
+			}
+			var srcIP16 [16]byte
+			copy(srcIP16[:], remoteIP16)
+			n, bErr = buildIPv6UDPPacket(*pktPtr, srcIP16, e.clientIP, uint16(udpAddr.Port), e.clientPort, respBuf[:rn])
+		} else {
+			remoteIP4 := udpAddr.IP.To4()
+			if len(remoteIP4) != 4 {
+				voipTunPktPool.Put(pktPtr)
+				continue
+			}
+			var srcIP4, dstIP4 [4]byte
+			copy(srcIP4[:], remoteIP4)
+			copy(dstIP4[:], e.clientIP[:4])
+			n, bErr = buildIPv4UDPPacket(*pktPtr, srcIP4, dstIP4, uint16(udpAddr.Port), e.clientPort, respBuf[:rn], uint16(s.ipID.Add(1)))
+		}
 		if bErr != nil {
 			voipTunPktPool.Put(pktPtr)
 			continue
 		}
-		e.lastActive.Store(time.Now().UnixNano())
+		e.lastActive.Store(monoNano())
 		udpPacketsRx.Add(1)
 		recordClientRx(s.statEnt, rn)
 		s.enqueuePooledReplyPacket(pktPtr, n)
@@ -1111,4 +1349,73 @@ func internetChecksum(acc uint32, b []byte) uint16 {
 		acc = (acc & 0xffff) + (acc >> 16)
 	}
 	return ^uint16(acc)
+}
+
+func parseIPv6UDP(pkt []byte) (srcIP [16]byte, dstIP [16]byte, srcPort uint16, dstPort uint16, payload []byte, ok bool) {
+	if len(pkt) < 48 || (pkt[0]>>4) != 6 {
+		return srcIP, dstIP, 0, 0, nil, false
+	}
+	if pkt[6] != 17 {
+		return srcIP, dstIP, 0, 0, nil, false
+	}
+	payloadLen := int(binary.BigEndian.Uint16(pkt[4:6]))
+	if payloadLen < 8 || 40+payloadLen > len(pkt) {
+		return srcIP, dstIP, 0, 0, nil, false
+	}
+	copy(srcIP[:], pkt[8:24])
+	copy(dstIP[:], pkt[24:40])
+	srcPort = binary.BigEndian.Uint16(pkt[40:42])
+	dstPort = binary.BigEndian.Uint16(pkt[42:44])
+	udpLen := int(binary.BigEndian.Uint16(pkt[44:46]))
+	if srcPort == 0 || dstPort == 0 || udpLen < 8 || udpLen > payloadLen {
+		return srcIP, dstIP, 0, 0, nil, false
+	}
+	return srcIP, dstIP, srcPort, dstPort, pkt[48 : 40+udpLen], true
+}
+
+func buildIPv6UDPPacket(
+	dstBuf []byte,
+	srcIP [16]byte,
+	dstIP [16]byte,
+	srcPort uint16,
+	dstPort uint16,
+	payload []byte,
+) (int, error) {
+	udpLen := 8 + len(payload)
+	totalLen := 40 + udpLen
+	if udpLen > 65535 || len(dstBuf) < totalLen {
+		return 0, errors.New("buffer too small for IPv6+UDP packet")
+	}
+	// IPv6 Header (40 bytes)
+	dstBuf[0] = 0x60
+	dstBuf[1] = 0
+	dstBuf[2] = 0
+	dstBuf[3] = 0
+	binary.BigEndian.PutUint16(dstBuf[4:6], uint16(udpLen))
+	dstBuf[6] = 17 // UDP
+	dstBuf[7] = 64 // Hop Limit
+	copy(dstBuf[8:24], srcIP[:])
+	copy(dstBuf[24:40], dstIP[:])
+
+	// UDP Header (8 bytes) + Payload
+	binary.BigEndian.PutUint16(dstBuf[40:42], srcPort)
+	binary.BigEndian.PutUint16(dstBuf[42:44], dstPort)
+	binary.BigEndian.PutUint16(dstBuf[44:46], uint16(udpLen))
+	dstBuf[46] = 0
+	dstBuf[47] = 0
+	copy(dstBuf[48:totalLen], payload)
+
+	var pseudoAcc uint32
+	for i := 0; i < 16; i += 2 {
+		pseudoAcc += uint32(binary.BigEndian.Uint16(srcIP[i : i+2]))
+		pseudoAcc += uint32(binary.BigEndian.Uint16(dstIP[i : i+2]))
+	}
+	pseudoAcc += uint32(uint16(udpLen))
+	pseudoAcc += uint32(17)
+	udpCS := internetChecksum(pseudoAcc, dstBuf[40:totalLen])
+	if udpCS == 0 {
+		udpCS = 0xffff
+	}
+	binary.BigEndian.PutUint16(dstBuf[46:48], udpCS)
+	return totalLen, nil
 }

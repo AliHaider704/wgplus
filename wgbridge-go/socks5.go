@@ -215,7 +215,7 @@ func awaitHandshakeReadyOrFail(ctx context.Context, dialer udpDialer, maxWait ti
 	nowSec := time.Now().Unix()
 	if hsSec > 0 && (nowSec-hsSec) < 180 {
 		if (nowSec-hsSec) >= 115 && hasOutboundSystemRoute(resolvedEp) {
-			nowNano := time.Now().UnixNano()
+			nowNano := monoNano()
 			prevRekey := lastProactiveRekeyNano.Load()
 			if nowNano-prevRekey >= int64(10*time.Second) && lastProactiveRekeyNano.CompareAndSwap(prevRekey, nowNano) {
 				triggerPeerHandshakeDirect(dev, pubHex, true)
@@ -300,7 +300,7 @@ func recordSocksAuthReject(reason string) {
 	}
 	socksAuthLogsMu.Unlock()
 	if shouldLog {
-		lastSocksAuthDiagNano.Store(now.UnixNano())
+		lastSocksAuthDiagNano.Store(monoNano())
 		RecordDiag("SOCKS_AUTH", "REJECT", msg)
 	}
 }
@@ -357,7 +357,7 @@ func readSocks5HandshakeAndReqWithLabel(client net.Conn) (cmd byte, host string,
 			_, _ = client.Write([]byte{0x05, 0xFF})
 			socksMissingMethodCount.Add(1)
 			recordSocksAuthReject("client omitted user/pass method 0x02")
-			tarpitBadAuthAttempt(client)
+			tarpitBadAuthAttemptScoped(client, "socks:nomethod")
 			return 0, "", 0, "", false
 		}
 		if _, err := client.Write([]byte{0x05, 0x02}); err != nil {
@@ -374,7 +374,7 @@ func readSocks5HandshakeAndReqWithLabel(client net.Conn) (cmd byte, host string,
 			_, _ = client.Write([]byte{0x01, 0x01})
 			socksBadPasswordCount.Add(1)
 			recordSocksAuthReject("invalid rfc1929 subnegotiation header")
-			tarpitBadAuthAttempt(client)
+			tarpitBadAuthAttemptScoped(client, "socks:badhdr")
 			return 0, "", 0, "", false
 		}
 		uBuf := make([]byte, int(subHdr[1]))
@@ -406,15 +406,19 @@ func readSocks5HandshakeAndReqWithLabel(client net.Conn) (cmd byte, host string,
 				authSubLabel = sanitizeAuthSubLabel(string(uBuf[expLen+1:]))
 			}
 		}
+		authScope := "socks:" + string(uBuf)
+		if authSubLabel != "" {
+			authScope = "socks:" + authSubLabel
+		}
 		pOk := verifySocksPassBytes(pBuf)
 		if (uOk & pOk) != 1 {
 			_, _ = client.Write([]byte{0x01, 0x01})
 			socksBadPasswordCount.Add(1)
 			recordSocksAuthReject("username/password mismatch")
-			tarpitBadAuthAttempt(client)
+			tarpitBadAuthAttemptScoped(client, authScope)
 			return 0, "", 0, "", false
 		}
-		recordAuthSuccess(client.RemoteAddr())
+		recordAuthSuccessScoped(client.RemoteAddr(), authScope)
 		if _, err := client.Write([]byte{0x01, 0x00}); err != nil {
 			return 0, "", 0, "", false
 		}
@@ -585,7 +589,7 @@ func (c *ttfbTrackingConn) Read(p []byte) (int, error) {
 			c.stopTimer()
 		}
 		if c.worker != nil {
-			c.worker.lastRxNano.Store(time.Now().UnixNano())
+			c.worker.lastRxNano.Store(monoNano())
 		}
 	}
 	return n, err
@@ -896,7 +900,7 @@ type udpClientSession struct {
 	clientAddr *net.UDPAddr
 	v4Conn     net.PacketConn
 	v6Conn     net.PacketConn
-	lastActive atomic.Int64 // UnixNano
+	lastActive atomic.Int64 // monoNano
 	closeOnce  sync.Once
 }
 
@@ -999,7 +1003,7 @@ func resolveUdpTargetIP(
 		return unmapped, nil
 	}
 
-	nowNano := time.Now().UnixNano()
+	nowNano := monoNano()
 	dnsMu.Lock()
 	ent, ok := dnsCache[host]
 	dnsMu.Unlock()
@@ -1040,16 +1044,42 @@ func resolveUdpTargetIP(
 		chosen = ips[0].Unmap()
 	}
 
+	expNano := monoNano() + int64(30*time.Second)
 	dnsMu.Lock()
-	if len(dnsCache) > 256 {
-		clear(dnsCache)
-	}
-	dnsCache[host] = udpDnsCacheEntry{
-		ip:          chosen,
-		expiresNano: time.Now().Add(30 * time.Second).UnixNano(),
-	}
+	putBoundedUdpDnsCacheLocked(dnsCache, host, chosen, expNano, monoNano(), 256)
 	dnsMu.Unlock()
 	return chosen, nil
+}
+
+func putBoundedUdpDnsCacheLocked(cache map[string]udpDnsCacheEntry, host string, ip netip.Addr, expiresNano, nowNano int64, maxEntries int) {
+	if cache == nil || maxEntries <= 0 {
+		return
+	}
+	if _, exists := cache[host]; !exists && len(cache) >= maxEntries {
+		for k, v := range cache {
+			if nowNano >= v.expiresNano {
+				delete(cache, k)
+			}
+		}
+		for len(cache) >= maxEntries {
+			var oldestKey string
+			var oldestExp int64
+			for k, v := range cache {
+				if oldestKey == "" || v.expiresNano < oldestExp {
+					oldestKey = k
+					oldestExp = v.expiresNano
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(cache, oldestKey)
+		}
+	}
+	cache[host] = udpDnsCacheEntry{
+		ip:          ip,
+		expiresNano: expiresNano,
+	}
 }
 
 func openFullConePacketConn(dialer udpDialer, isV6 bool) (net.PacketConn, error) {
@@ -1146,7 +1176,7 @@ func handleUdpAssociateTracked(ctx context.Context, tcpControl net.Conn, dialer 
 				return
 			case <-ticker.C:
 			}
-			cutoff := time.Now().Add(-120 * time.Second).UnixNano()
+			cutoff := monoNano() - int64(120*time.Second)
 			sessMu.Lock()
 			for k, s := range sessions {
 				if s.lastActive.Load() < cutoff {
@@ -1179,7 +1209,7 @@ func handleUdpAssociateTracked(ctx context.Context, tcpControl net.Conn, dialer 
 				}
 				copy(outPkt[hdrLen:hdrLen+rn], respBuf[:rn])
 				if _, wErr := udpLn.WriteToUDP(outPkt[:hdrLen+rn], s.clientAddr); wErr == nil {
-					s.lastActive.Store(time.Now().UnixNano())
+					s.lastActive.Store(monoNano())
 					udpPacketsRx.Add(1)
 					recordClientRx(statEnt, rn)
 				}
@@ -1204,7 +1234,7 @@ func handleUdpAssociateTracked(ctx context.Context, tcpControl net.Conn, dialer 
 				continue
 			}
 
-			nowNano := time.Now().UnixNano()
+			nowNano := monoNano()
 			dec, hasDec := guardCache[srcAddr.Port]
 			var allowed bool
 			if hasDec && dec.allowed && nowNano < dec.expiresNano {

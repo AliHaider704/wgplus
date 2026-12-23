@@ -280,3 +280,83 @@ func TestIsAllowedTelegramVoipDstBlocksWindowsLanNoise(t *testing.T) {
 		t.Fatalf("expected official Telegram DC/VoIP IP+port to be allowed")
 	}
 }
+
+func TestVoipTunIPv6UDPBuildParseAndFilter(t *testing.T) {
+	srcAddr := netip.MustParseAddr("2001:b28:f23d:f001::a").As16()
+	dstAddr := netip.MustParseAddr("fd10:254:254::2").As16()
+	payload := []byte{0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03}
+
+	buf := make([]byte, 48+len(payload))
+	n, err := buildIPv6UDPPacket(buf, srcAddr, dstAddr, 1400, 54321, payload)
+	if err != nil {
+		t.Fatalf("buildIPv6UDPPacket failed: %v", err)
+	}
+	if n != len(buf) {
+		t.Fatalf("expected length %d, got %d", len(buf), n)
+	}
+
+	gotSrc, gotDst, gotSP, gotDP, gotPayload, ok := parseIPv6UDP(buf[:n])
+	if !ok {
+		t.Fatal("parseIPv6UDP failed on valid IPv6 UDP packet")
+	}
+	if gotSrc != srcAddr || gotDst != dstAddr || gotSP != 1400 || gotDP != 54321 || !bytes.Equal(gotPayload, payload) {
+		t.Fatalf("IPv6 parse mismatch: sp=%d dp=%d payload=%x", gotSP, gotDP, gotPayload)
+	}
+
+	// Non-UDP Next Header (TCP=6) must be ignored.
+	tcpPkt := append([]byte(nil), buf[:n]...)
+	tcpPkt[6] = 6
+	if _, _, _, _, _, ok := parseIPv6UDP(tcpPkt); ok {
+		t.Fatal("expected parseIPv6UDP to reject NextHeader=6 TCP packet")
+	}
+
+	if !isAllowedTelegramVoipDstV6(srcAddr, 50123, 599) {
+		t.Fatal("expected official Telegram IPv6 DC/VoIP prefix to be allowed")
+	}
+	if isAllowedTelegramVoipDstV6(netip.MustParseAddr("2606:4700:4700::1111").As16(), 50123, 53) {
+		t.Fatal("must reject non-Telegram IPv6 destination on WireGuardPlusCalls")
+	}
+	if isAllowedTelegramVoipDstV6(srcAddr, 5353, 5353) {
+		t.Fatal("must reject Windows mDNS noise port 5353 on IPv6")
+	}
+}
+
+func TestVoipTunTcpForwarderDisablesRackRecovery(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sess := &winVoipTunSession{
+		ctx:     ctx,
+		cancel:  cancel,
+		writeCh: make(chan voipTunWriteItem, voipTunWriteChanCap),
+		statEnt: trackClientConnStart(voipTunClientLabel),
+		nat:     make(map[voipTunNatKey]*voipTunNatEntry),
+	}
+	defer trackClientConnEnd(sess.statEnt)
+	sess.initTcpForwarder(voipTunMTU)
+	if sess.tcpStack == nil {
+		t.Fatal("initTcpForwarder did not initialize tcpStack")
+	}
+	defer func() {
+		sess.closed.Store(true)
+		sess.tcpStack.Close()
+		if sess.tcpEp != nil {
+			sess.tcpEp.Close()
+		}
+	}()
+
+	var rec tcpip.TCPRecovery
+	if err := sess.tcpStack.TransportProtocolOption(tcp.ProtocolNumber, &rec); err != nil {
+		t.Fatalf("failed reading TCPRecovery option: %v", err)
+	}
+	if rec != 0 {
+		t.Fatalf("expected TCPRecovery=0 (RACK disabled per UU-A4), got %v", rec)
+	}
+	var cc tcpip.CongestionControlOption
+	if err := sess.tcpStack.TransportProtocolOption(tcp.ProtocolNumber, &cc); err != nil {
+		t.Fatalf("failed reading CongestionControlOption: %v", err)
+	}
+	if string(cc) != "reno" {
+		t.Fatalf("expected Sacred Invariant #7 CongestionControlOption=reno, got %q", cc)
+	}
+}

@@ -22,13 +22,18 @@ import (
 )
 
 const (
-	dnsMimeType = "application/dns-message"
-	dohCacheTTL = 90 * time.Second
+	dnsMimeType        = "application/dns-message"
+	dohCacheTTL        = 90 * time.Second
+	maxDohCacheEntries = 128
+	maxDohStaleEntries = 64
+	dohParallelTimeout = 1800 * time.Millisecond
+	dohRaceWaitTimeout = 1500 * time.Millisecond
+	dohFallbackTimeout = 1500 * time.Millisecond
 )
 
 type dohCacheEntry struct {
-	ip        string
-	expiresAt time.Time
+	ip          string
+	expiresNano int64
 }
 
 type dohUpstream struct {
@@ -76,6 +81,7 @@ var (
 	dohMu         sync.Mutex
 	dohCache      = make(map[string]dohCacheEntry)
 	dohStaleCache = make(map[string]string) // Last-Known-Good IP fallback across network blackouts
+	dohStaleOrder []string
 	customDohUp   *dohUpstream
 
 	dohBuiltinEndpoints = map[string]string{
@@ -212,17 +218,39 @@ func RegisterEndpointIpHint(host string, ip string) {
 	}
 	if parsed, err := netip.ParseAddr(ipClean); err == nil && parsed.Is4() && !isSinkholeIPv4(parsed, false) {
 		dohMu.Lock()
-		dohStaleCache[hKey] = parsed.String()
+		putStaleCachedIPLocked(hKey, parsed.String())
 		dohMu.Unlock()
 	}
 }
 
+func putStaleCachedIPLocked(key, ip string) {
+	if key == "" || ip == "" {
+		return
+	}
+	if _, exists := dohStaleCache[key]; !exists {
+		for len(dohStaleCache) >= maxDohStaleEntries && len(dohStaleOrder) > 0 {
+			oldest := dohStaleOrder[0]
+			dohStaleOrder = dohStaleOrder[1:]
+			delete(dohStaleCache, oldest)
+		}
+		if len(dohStaleCache) >= maxDohStaleEntries {
+			for k := range dohStaleCache {
+				delete(dohStaleCache, k)
+				break
+			}
+		}
+		dohStaleOrder = append(dohStaleOrder, key)
+	}
+	dohStaleCache[key] = ip
+}
+
 func getCachedDoH(host string) (string, bool) {
 	key := strings.ToLower(strings.TrimSpace(host))
+	nowNano := monoNano()
 	dohMu.Lock()
 	defer dohMu.Unlock()
 	ent, ok := dohCache[key]
-	if !ok || time.Now().After(ent.expiresAt) {
+	if !ok || nowNano >= ent.expiresNano {
 		delete(dohCache, key)
 		return "", false
 	}
@@ -239,15 +267,41 @@ func getStaleCachedIP(host string) (string, bool) {
 
 func putCachedDoH(host, ip string) {
 	key := strings.ToLower(strings.TrimSpace(host))
+	nowNano := monoNano()
 	dohMu.Lock()
-	dohCache[key] = dohCacheEntry{
-		ip:        ip,
-		expiresAt: time.Now().Add(dohCacheTTL),
-	}
+	putBoundedDohCacheLocked(dohCache, key, ip, nowNano+dohCacheTTL.Nanoseconds(), nowNano)
 	if ip != "" {
-		dohStaleCache[key] = ip
+		putStaleCachedIPLocked(key, ip)
 	}
 	dohMu.Unlock()
+}
+
+func putBoundedDohCacheLocked(cache map[string]dohCacheEntry, key, ip string, expiresNano, nowNano int64) {
+	if _, exists := cache[key]; !exists && len(cache) >= maxDohCacheEntries {
+		for k, ent := range cache {
+			if nowNano >= ent.expiresNano {
+				delete(cache, k)
+			}
+		}
+		for len(cache) >= maxDohCacheEntries {
+			var oldestKey string
+			var oldestExp int64
+			for k, ent := range cache {
+				if oldestKey == "" || ent.expiresNano < oldestExp {
+					oldestKey = k
+					oldestExp = ent.expiresNano
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(cache, oldestKey)
+		}
+	}
+	cache[key] = dohCacheEntry{
+		ip:          ip,
+		expiresNano: expiresNano,
+	}
 }
 
 func encodeDnsQueryA(host string) ([]byte, error) {
@@ -605,7 +659,7 @@ func ResolveEndpointDoHContext(ctx context.Context, rawEndpoint string, useDoH b
 		dohDone := make(chan struct{})
 		go func() {
 			defer close(dohDone)
-			if addr, dohErr := resolveHostViaParallelDoH(ctx, host, 1200*time.Millisecond); dohErr == nil && addr.IsValid() {
+			if addr, dohErr := resolveHostViaParallelDoH(ctx, host, dohParallelTimeout); dohErr == nil && addr.IsValid() {
 				ipStr := addr.String()
 				putCachedDoH(host, ipStr)
 				select {
@@ -645,7 +699,7 @@ func ResolveEndpointDoHContext(ctx context.Context, rawEndpoint string, useDoH b
 					}
 				}
 			}()
-			waitTimer := time.NewTimer(1100 * time.Millisecond)
+			waitTimer := time.NewTimer(dohRaceWaitTimeout)
 			select {
 			case <-ctx.Done():
 				waitTimer.Stop()
@@ -665,7 +719,7 @@ func ResolveEndpointDoHContext(ctx context.Context, rawEndpoint string, useDoH b
 
 		// Emergency DoH fallback even when useDoH=false if carrier/system UDP DNS blackholed port 53.
 		if ctx.Err() == nil {
-			if addr, dohErr := resolveHostViaParallelDoH(ctx, host, 1200*time.Millisecond); dohErr == nil && addr.IsValid() {
+			if addr, dohErr := resolveHostViaParallelDoH(ctx, host, dohParallelTimeout); dohErr == nil && addr.IsValid() {
 				ipStr := addr.String()
 				putCachedDoH(host, ipStr)
 				RecordDiag("DOH", "EMERGENCY_DOH_FALLBACK", host+"->"+ipStr)
@@ -702,7 +756,7 @@ func resolveEndpointFastFallback(parentCtx context.Context, host string, portNum
 	if err := parentCtx.Err(); err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(parentCtx, 1000*time.Millisecond)
+	ctx, cancel := context.WithTimeout(parentCtx, dohFallbackTimeout)
 	defer cancel()
 
 	type fallbackAns struct {
@@ -836,9 +890,6 @@ func ImportDnsLkgCacheJSON(raw string) {
 	dohMu.Lock()
 	defer dohMu.Unlock()
 	for k, v := range parsed {
-		if len(dohStaleCache) >= 64 {
-			break
-		}
 		host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(k), "."))
 		if host == "" || len(host) > 253 {
 			continue
@@ -851,6 +902,6 @@ func ImportDnsLkgCacheJSON(raw string) {
 		if !u.IsValid() || !u.Is4() || isSinkholeIPv4(u, false) {
 			continue
 		}
-		dohStaleCache[host] = u.String()
+		putStaleCachedIPLocked(host, u.String())
 	}
 }

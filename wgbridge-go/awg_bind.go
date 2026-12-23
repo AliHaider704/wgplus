@@ -546,9 +546,40 @@ type awgBind struct {
 	cpsCounter  atomic.Uint32
 }
 
+type leaseGatedBind struct {
+	inner conn.Bind
+}
+
+func (g *leaseGatedBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
+	return g.inner.Open(port)
+}
+
+func (g *leaseGatedBind) Close() error {
+	return g.inner.Close()
+}
+
+func (g *leaseGatedBind) SetMark(mark uint32) error {
+	return g.inner.SetMark(mark)
+}
+
+func (g *leaseGatedBind) ParseEndpoint(s string) (conn.Endpoint, error) {
+	return g.inner.ParseEndpoint(s)
+}
+
+func (g *leaseGatedBind) BatchSize() int {
+	return g.inner.BatchSize()
+}
+
+func (g *leaseGatedBind) Send(bufs [][]byte, ep conn.Endpoint) error {
+	if !IsHubLeaseSendAllowed() {
+		return nil
+	}
+	return g.inner.Send(bufs, ep)
+}
+
 func newAwgBind(inner conn.Bind, cfg AwgConfig, privHex string, peerPubHex string) (conn.Bind, error) {
 	if !cfg.IsActive() {
-		return inner, nil
+		return &leaseGatedBind{inner: inner}, nil
 	}
 	localPub, err := derivePublicKeyFromHex(privHex)
 	if err != nil {
@@ -558,11 +589,13 @@ func newAwgBind(inner conn.Bind, cfg AwgConfig, privHex string, peerPubHex strin
 	if err != nil {
 		return nil, err
 	}
-	return &awgBind{
-		inner:       inner,
-		cfg:         cfg,
-		localMacKey: computeMac1Key(localPub),
-		peerMacKey:  computeMac1Key(peerPub),
+	return &leaseGatedBind{
+		inner: &awgBind{
+			inner:       inner,
+			cfg:         cfg,
+			localMacKey: computeMac1Key(localPub),
+			peerMacKey:  computeMac1Key(peerPub),
+		},
 	}, nil
 }
 

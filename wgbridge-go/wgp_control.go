@@ -178,6 +178,50 @@ func RequestRemoteTunnelYield(muxPort int, socksPass string) bool {
 	return true
 }
 
+// RequestRemoteLeaseStatusJSON queries the live local mux owner over WGP1 v2 for hub lease JSON.
+func RequestRemoteLeaseStatusJSON(muxPort int, socksPass string) string {
+	resp := sendLocalWgp1CommandLimit(muxPort, socksPass, "LEASE_STATUS", 800, 4096)
+	if !strings.HasPrefix(resp, "OK ") {
+		return ""
+	}
+	return strings.TrimSpace(resp[3:])
+}
+
+// RequestRemoteYieldStatus queries the live local mux owner over WGP1 v2 for yielded flag and leaderEpoch.
+func RequestRemoteYieldStatus(muxPort int, socksPass string) string {
+	resp := SendLocalWgp1Command(muxPort, socksPass, "YIELD_STATUS", 800)
+	if !strings.HasPrefix(resp, "OK ") {
+		return ""
+	}
+	return strings.TrimSpace(resp[3:])
+}
+
+// RequestRemoteTunnelYieldEpoch requests an epoch-fenced yield over WGP1 v2.
+func RequestRemoteTunnelYieldEpoch(muxPort int, socksPass string, epoch int64) bool {
+	if muxPort < 1 || muxPort > 65535 || epoch < 0 {
+		return false
+	}
+	resp := SendLocalWgp1Command(muxPort, socksPass, fmt.Sprintf("YIELD_EPOCH %d", epoch), 800)
+	if !strings.HasPrefix(resp, "OK YIELDED") {
+		return false
+	}
+	time.Sleep(25 * time.Millisecond)
+	return true
+}
+
+// RequestRemoteSetCorrelationContext stamps the correlation ID and opEpoch on the local mux owner over WGP1 v2.
+func RequestRemoteSetCorrelationContext(muxPort int, socksPass string, corrId string, opEpoch int64) bool {
+	if muxPort < 1 || muxPort > 65535 {
+		return false
+	}
+	cleanID := sanitizeCorrID(corrId)
+	if cleanID == "" {
+		cleanID = "-"
+	}
+	resp := SendLocalWgp1Command(muxPort, socksPass, fmt.Sprintf("SET_CORR %s %d", cleanID, opEpoch), 600)
+	return strings.HasPrefix(resp, "OK")
+}
+
 func handleWgpControlConn(client net.Conn, firstByte byte) {
 	_ = client.SetDeadline(time.Now().Add(2 * time.Second))
 	buf := make([]byte, 512)
@@ -216,17 +260,100 @@ func handleWgpControlConn(client net.Conn, firstByte byte) {
 	}
 
 	_, expectedPass := getSocksAuth()
-	if expectedPass != "" {
-		passMatch := verifySocksPassBytes([]byte(fields[1])) == 1
-		if !passMatch {
-			_, _ = client.Write([]byte("ERR AUTH\n"))
-			tarpitBadAuthAttempt(client)
-			return
-		}
-		recordAuthSuccess(client.RemoteAddr())
+	if expectedPass == "" {
+		// Fail closed for all sensitive/mutating commands before loopback auth is configured.
+		RecordDiag("WGP1", "AUTH_UNCONFIGURED", fields[2])
+		_, _ = client.Write([]byte("ERR AUTH\n"))
+		tarpitBadAuthAttemptScoped(client, "wgp1")
+		return
 	}
+	passMatch := verifySocksPassBytes([]byte(fields[1])) == 1
+	if !passMatch {
+		_, _ = client.Write([]byte("ERR AUTH\n"))
+		tarpitBadAuthAttemptScoped(client, "wgp1")
+		return
+	}
+	recordAuthSuccessScoped(client.RemoteAddr(), "wgp1")
 
 	switch fields[2] {
+	case "CAPABILITIES":
+		_, _ = client.Write([]byte("OK WGP1 v2\n"))
+	case "LEASE_STATUS":
+		_, _ = client.Write([]byte("OK " + GetHubLeaseStateJSON() + "\n"))
+	case "LEASE_CLAIM":
+		if len(fields) != 6 {
+			_, _ = client.Write([]byte("ERR ARGS\n"))
+			return
+		}
+		epoch, eErr := strconv.ParseInt(fields[3], 10, 64)
+		ttlMs, tErr := strconv.ParseInt(fields[4], 10, 64)
+		if eErr != nil || tErr != nil || epoch <= 0 || ttlMs <= 0 || ttlMs > MaxHubLeaseTTLMs {
+			_, _ = client.Write([]byte("ERR ARGS\n"))
+			return
+		}
+		if !ArmHubLease(fields[5], epoch, ttlMs) {
+			_, _ = client.Write([]byte("ERR STALE_EPOCH\n"))
+			return
+		}
+		_, _ = fmt.Fprintf(client, "OK %d %d\n", epoch, ttlMs)
+	case "LEASE_RENEW":
+		if len(fields) != 5 {
+			_, _ = client.Write([]byte("ERR ARGS\n"))
+			return
+		}
+		epoch, eErr := strconv.ParseInt(fields[3], 10, 64)
+		ttlMs, tErr := strconv.ParseInt(fields[4], 10, 64)
+		if eErr != nil || tErr != nil || epoch <= 0 || ttlMs <= 0 || ttlMs > MaxHubLeaseTTLMs {
+			_, _ = client.Write([]byte("ERR ARGS\n"))
+			return
+		}
+		if !RenewHubLease(epoch, ttlMs) {
+			_, _ = client.Write([]byte("ERR LEASE_MISMATCH\n"))
+			return
+		}
+		_, _ = fmt.Fprintf(client, "OK %d %d\n", epoch, ttlMs)
+	case "YIELD_STATUS":
+		_, _ = fmt.Fprintf(client, "OK %t %d\n", WasTunnelYieldedExternally(), GetHubLeaseEpoch())
+	case "YIELD_EPOCH":
+		if len(fields) != 4 {
+			_, _ = client.Write([]byte("ERR ARGS\n"))
+			return
+		}
+		epoch, eErr := strconv.ParseInt(fields[3], 10, 64)
+		if eErr != nil || epoch < 0 {
+			_, _ = client.Write([]byte("ERR ARGS\n"))
+			return
+		}
+		if epoch > 0 && epoch < GetHubLeaseEpoch() {
+			_, _ = client.Write([]byte("ERR STALE_EPOCH\n"))
+			return
+		}
+		if !RevokeHubLease(epoch) {
+			_, _ = client.Write([]byte("ERR STALE_EPOCH\n"))
+			return
+		}
+		SetKillSwitchArmed(false)
+		StopKillSwitchGuard()
+		StopTunnel()
+		yieldedExternal.Store(true)
+		RecordDiag("TUNNEL", "YIELDED", fmt.Sprintf("released local mux on authenticated YIELD_EPOCH epoch=%d", epoch))
+		_, _ = fmt.Fprintf(client, "OK YIELDED %d\n", epoch)
+	case "SET_CORR":
+		if len(fields) != 5 {
+			_, _ = client.Write([]byte("ERR ARGS\n"))
+			return
+		}
+		corrID := fields[3]
+		if corrID == "-" {
+			corrID = ""
+		}
+		opEpoch, eErr := strconv.ParseInt(fields[4], 10, 64)
+		if eErr != nil || opEpoch < 0 {
+			_, _ = client.Write([]byte("ERR ARGS\n"))
+			return
+		}
+		SetCorrelationContext(corrID, opEpoch)
+		_, _ = client.Write([]byte("OK\n"))
 	case "VOIP_RELAY":
 		if len(fields) != 5 {
 			_, _ = client.Write([]byte("ERR ARGS\n"))

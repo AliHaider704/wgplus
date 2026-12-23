@@ -2,9 +2,12 @@ package wgbridge
 
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -243,5 +246,170 @@ func TestIsTunnelHotVerifiedTracksRxAndStallState(t *testing.T) {
 	}
 	if IsTunnelHotVerified() {
 		t.Fatalf("expected IsTunnelHotVerified false when tunnel stopped (ep=%s)", origEp)
+	}
+}
+
+func TestAutoModeCloudflareFallbackNeverPassesRawHostnameToUapi(t *testing.T) {
+	// Pre-cancelled ctx forces DoH lookup to fail immediately, mirroring offline/blocked Windows start.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	got, err := resolveFallbackWireGuardEndpoint(ctx, "engage.cloudflareclient.com:2408", nil, true, true)
+	if err != nil {
+		t.Fatalf("expected Cloudflare smart auto fallback to succeed, got err=%v", err)
+	}
+	ap, err := netip.ParseAddrPort(got)
+	if err != nil {
+		t.Fatalf("expected numeric IP:port literal from fallback, got %q (%v)", got, err)
+	}
+	if ap.Addr().String() != "162.159.192.1" || ap.Port() != 2408 {
+		t.Fatalf("expected builtin IP 162.159.192.1:2408, got %s", got)
+	}
+
+	// Verify ranked IP candidate is preferred over builtin default when present.
+	gotRanked, err := resolveFallbackWireGuardEndpoint(ctx, "engage.cloudflareclient.com:2408", []string{"162.159.193.5:500"}, true, true)
+	if err != nil {
+		t.Fatalf("expected ranked IP fallback to succeed, got err=%v", err)
+	}
+	if gotRanked != "162.159.193.5:500" {
+		t.Fatalf("expected ranked IP 162.159.193.5:500, got %q", gotRanked)
+	}
+
+	// Non-Cloudflare unresolvable hostname must fail closed instead of leaking raw hostname to applyPeerUapi.
+	if bad, err := resolveFallbackWireGuardEndpoint(ctx, "custom.invalid:51820", nil, false, true); err == nil {
+		t.Fatalf("expected error for unresolved non-Cloudflare hostname, got %q", bad)
+	}
+}
+
+func TestBoundedDnsCachesEvictAndCapEntries(t *testing.T) {
+	nowNano := monoNano()
+
+	// fast_netstack tunnelDnsCache capped at maxTunnelDnsCacheEntries (256).
+	tunCache := make(map[string]tunnelDnsEntry)
+	sampleIP := []netip.Addr{netip.MustParseAddr("149.154.167.50")}
+	for i := 0; i < maxTunnelDnsCacheEntries+50; i++ {
+		putTunnelDnsCacheLocked(tunCache, fmt.Sprintf("host-%d.example", i), sampleIP, nowNano+int64(i+1)*int64(time.Second), nowNano)
+	}
+	if len(tunCache) > maxTunnelDnsCacheEntries {
+		t.Fatalf("tunnelDnsCache exceeded cap %d: got %d", maxTunnelDnsCacheEntries, len(tunCache))
+	}
+
+	// dohCache capped at maxDohCacheEntries (128).
+	localDoh := make(map[string]dohCacheEntry)
+	for i := 0; i < maxDohCacheEntries+40; i++ {
+		putBoundedDohCacheLocked(localDoh, fmt.Sprintf("doh-%d.example", i), "162.159.192.1", nowNano+int64(i+1)*int64(time.Second), nowNano)
+	}
+	if len(localDoh) > maxDohCacheEntries {
+		t.Fatalf("dohCache exceeded cap %d: got %d", maxDohCacheEntries, len(localDoh))
+	}
+
+	// dohStaleCache capped at maxDohStaleEntries (64).
+	dohMu.Lock()
+	prevStale := dohStaleCache
+	prevOrder := dohStaleOrder
+	dohStaleCache = make(map[string]string)
+	dohStaleOrder = nil
+	for i := 0; i < maxDohStaleEntries+25; i++ {
+		putStaleCachedIPLocked(fmt.Sprintf("stale-%d.example", i), "162.159.192.1")
+	}
+	staleLen := len(dohStaleCache)
+	dohStaleCache = prevStale
+	dohStaleOrder = prevOrder
+	dohMu.Unlock()
+	if staleLen > maxDohStaleEntries {
+		t.Fatalf("dohStaleCache exceeded cap %d: got %d", maxDohStaleEntries, staleLen)
+	}
+
+	// socks5 UDP DNS cache evicts oldest instead of clearing whole map.
+	udpCache := make(map[string]udpDnsCacheEntry)
+	for i := 0; i < 12; i++ {
+		putBoundedUdpDnsCacheLocked(udpCache, fmt.Sprintf("u-%d.example", i), netip.MustParseAddr("149.154.167.50"), nowNano+int64(i+1)*int64(time.Second), nowNano, 8)
+	}
+	if len(udpCache) != 8 {
+		t.Fatalf("expected UDP DNS cache capped at 8 (oldest evicted), got %d", len(udpCache))
+	}
+	if _, kept := udpCache["u-11.example"]; !kept {
+		t.Fatal("expected newest UDP DNS cache entry u-11.example to be retained")
+	}
+	if _, evicted := udpCache["u-0.example"]; evicted {
+		t.Fatal("expected oldest UDP DNS cache entry u-0.example to be evicted")
+	}
+}
+
+func TestDohTimeoutFloorsForWindowsIpv6Voip(t *testing.T) {
+	if dohParallelTimeout < 1500*time.Millisecond {
+		t.Fatalf("dohParallelTimeout too low: %v", dohParallelTimeout)
+	}
+	if dohRaceWaitTimeout < 1500*time.Millisecond {
+		t.Fatalf("dohRaceWaitTimeout too low: %v", dohRaceWaitTimeout)
+	}
+	if dohFallbackTimeout < 1500*time.Millisecond {
+		t.Fatalf("dohFallbackTimeout too low: %v", dohFallbackTimeout)
+	}
+}
+
+func TestHttpProxyConnectTrackedInResetActiveProxyConnections(t *testing.T) {
+	// Verify relayTcpBidirectional registers active proxy sockets and ResetActiveProxyConnections tears them down.
+	a1, a2 := net.Pipe()
+	b1, b2 := net.Pipe()
+	defer a2.Close()
+	defer b2.Close()
+
+	done := make(chan struct{})
+	statEnt := trackClientConnStart("http-test")
+	go func() {
+		defer close(done)
+		defer trackClientConnEnd(statEnt)
+		relayTcpBidirectional(context.Background(), a1, b1, statEnt)
+	}()
+
+	time.Sleep(15 * time.Millisecond)
+	ResetActiveProxyConnections("unit_test")
+
+	select {
+	case <-done:
+	case <-time.After(1 * time.Second):
+		t.Fatal("expected ResetActiveProxyConnections to interrupt active relayTcpBidirectional socket")
+	}
+}
+
+func TestVoipRelayClientGuardAndUdpPeerGuard(t *testing.T) {
+	SetClientGuard(func(addr net.Addr) (string, bool) {
+		if tcpAddr, ok := addr.(*net.TCPAddr); ok && tcpAddr.Port == 44444 {
+			return "blocked.app", false
+		}
+		return "telegram.desktop", true
+	})
+	SetUdpPeerGuard(func(addr *net.UDPAddr, _ string) bool {
+		return addr != nil && addr.Port != 55555
+	})
+	defer func() {
+		SetClientGuard(nil)
+		SetUdpPeerGuard(nil)
+	}()
+
+	if _, ok := invokeClientGuard(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 44444}); ok {
+		t.Fatal("expected invokeClientGuard to reject blocked port 44444")
+	}
+	if label, ok := invokeClientGuard(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 44445}); !ok || label != "telegram.desktop" {
+		t.Fatalf("expected invokeClientGuard to allow port 44445, got ok=%v label=%q", ok, label)
+	}
+	if invokeUdpPeerGuard(&net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 55555}, "tg") {
+		t.Fatal("expected invokeUdpPeerGuard to reject port 55555")
+	}
+	if !invokeUdpPeerGuard(&net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 55556}, "tg") {
+		t.Fatal("expected invokeUdpPeerGuard to allow port 55556")
+	}
+}
+
+func TestHasRecentSocksTrafficUsesMonoNano(t *testing.T) {
+	prev := lastPeerRxAtNano.Swap(monoNano())
+	defer lastPeerRxAtNano.Store(prev)
+	if !hasRecentSocksTraffic(60 * time.Second) {
+		t.Fatal("expected hasRecentSocksTraffic=true for fresh monoNano() timestamp")
+	}
+	lastPeerRxAtNano.Store(monoNano() + int64(30*time.Second))
+	if hasRecentSocksTraffic(60 * time.Second) && getActiveProxyStreamCount() == 0 {
+		t.Fatal("expected hasRecentSocksTraffic=false for bogus future timestamp")
 	}
 }

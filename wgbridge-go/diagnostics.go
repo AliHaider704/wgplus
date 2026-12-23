@@ -33,6 +33,23 @@ func StartKillSwitchGuard() (int, error) {
 	return port, nil
 }
 
+// StartKillSwitchGuardEphemeral binds Android's fail-closed kill-switch guard to an ephemeral
+// loopback port (127.0.0.1:0) when no mux listener is already active, so disconnected clients
+// never squat on canonical port 48729.
+func StartKillSwitchGuardEphemeral() (int, error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	muxKillSwitch = true
+	port, err := ensureMuxListenerEphemeralLocked()
+	if err != nil {
+		muxKillSwitch = false
+		return 0, err
+	}
+	notifyMuxWaitersLocked()
+	return port, nil
+}
+
 // StopKillSwitchGuard disables the kill-switch guard and closes the mux listener if the tunnel is down.
 func StopKillSwitchGuard() {
 	mu.Lock()

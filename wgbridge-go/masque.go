@@ -201,6 +201,7 @@ var (
 	masqueH2TxErrs       atomic.Uint64
 	masqueH2RxErrs       atomic.Uint64
 	masqueDgramClamps    atomic.Uint64
+	masqueTxAborts       atomic.Uint64
 	evictedAuxCount      atomic.Uint64
 	autoFailoverCount    atomic.Uint64
 	mtuStepDownCount     atomic.Uint64
@@ -1024,7 +1025,7 @@ func prepareMasqueTlsConfigForEndpoint(creds masqueCredentials, nextProtos []str
 
 type masquePacketConn interface {
 	WritePacketBuffer(buf []byte, packetOffset, packetLen int) ([]byte, error)
-	ReadPacketZeroCopy(allowAny bool) ([]byte, error)
+	ReadPacketZeroCopy() ([]byte, error)
 	Close() error
 }
 
@@ -1041,20 +1042,32 @@ type h2CapsuleFrame struct {
 	prio    bool
 }
 
+const (
+	h2CapsulePrioCap = 128
+	h2CapsuleDataCap = 384
+)
+
 type h2CapsulePipeReader struct {
-	prioCh     chan h2CapsuleFrame
-	ch         chan h2CapsuleFrame
-	closeCh    chan struct{}
-	closeOnce  sync.Once
+	mu         sync.Mutex
+	closed     bool
+	prioQueue  [h2CapsulePrioCap]h2CapsuleFrame
+	prioHead   int
+	prioCount  int
+	dataQueue  [h2CapsuleDataCap]h2CapsuleFrame
+	dataHead   int
+	dataCount  int
 	cur        []byte
 	curPoolBuf *[]byte
+	notifyCh   chan struct{}
+	spaceCh    chan struct{}
+	closeCh    chan struct{}
 }
 
 func newH2CapsulePipeReader() *h2CapsulePipeReader {
 	return &h2CapsulePipeReader{
-		prioCh:  make(chan h2CapsuleFrame, 128),
-		ch:      make(chan h2CapsuleFrame, 384),
-		closeCh: make(chan struct{}),
+		notifyCh: make(chan struct{}, 1),
+		spaceCh:  make(chan struct{}, 1),
+		closeCh:  make(chan struct{}),
 	}
 }
 
@@ -1076,117 +1089,140 @@ func recycleH2Frame(frame h2CapsuleFrame) {
 	}
 }
 
-func (r *h2CapsulePipeReader) Enqueue(frame h2CapsuleFrame) error {
+func signalNonBlocking(ch chan struct{}) {
 	select {
-	case <-r.closeCh:
-		recycleH2Frame(frame)
-		return net.ErrClosed
+	case ch <- struct{}{}:
 	default:
 	}
-	if frame.prio {
-		select {
-		case r.prioCh <- frame:
+}
+
+// Enqueue inserts a frame preserving priority ordering and blocking backpressure on dataQueue.
+// Safe under concurrent Read/Close with guaranteed single pool recycle per frame (UU-A2).
+func (r *h2CapsulePipeReader) Enqueue(frame h2CapsuleFrame) error {
+	for {
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			recycleH2Frame(frame)
+			return net.ErrClosed
+		}
+		if frame.prio && r.prioCount < h2CapsulePrioCap {
+			tail := (r.prioHead + r.prioCount) % h2CapsulePrioCap
+			r.prioQueue[tail] = frame
+			r.prioCount++
+			r.mu.Unlock()
+			signalNonBlocking(r.notifyCh)
 			return nil
+		}
+		if r.dataCount < h2CapsuleDataCap {
+			tail := (r.dataHead + r.dataCount) % h2CapsuleDataCap
+			r.dataQueue[tail] = frame
+			r.dataCount++
+			r.mu.Unlock()
+			signalNonBlocking(r.notifyCh)
+			return nil
+		}
+		r.mu.Unlock()
+
+		select {
 		case <-r.closeCh:
 			recycleH2Frame(frame)
 			return net.ErrClosed
-		default:
+		case <-r.spaceCh:
 		}
 	}
-	// Apply blocking backpressure to gVisor TUN instead of dropping TCP segments and triggering RTO collapse.
-	select {
-	case r.ch <- frame:
-		return nil
-	case <-r.closeCh:
-		recycleH2Frame(frame)
-		return net.ErrClosed
-	}
 }
 
-func (r *h2CapsulePipeReader) dequeueNextBlocking() (h2CapsuleFrame, bool) {
-	select {
-	case next, ok := <-r.prioCh:
-		return next, ok
-	default:
+func (r *h2CapsulePipeReader) dequeueLocked() (h2CapsuleFrame, bool) {
+	if r.prioCount > 0 {
+		f := r.prioQueue[r.prioHead]
+		r.prioQueue[r.prioHead] = h2CapsuleFrame{}
+		r.prioHead = (r.prioHead + 1) % h2CapsulePrioCap
+		r.prioCount--
+		return f, true
 	}
-	select {
-	case <-r.closeCh:
-		return h2CapsuleFrame{}, false
-	case next, ok := <-r.prioCh:
-		return next, ok
-	case next, ok := <-r.ch:
-		return next, ok
+	if r.dataCount > 0 {
+		f := r.dataQueue[r.dataHead]
+		r.dataQueue[r.dataHead] = h2CapsuleFrame{}
+		r.dataHead = (r.dataHead + 1) % h2CapsuleDataCap
+		r.dataCount--
+		signalNonBlocking(r.spaceCh)
+		return f, true
 	}
-}
-
-func (r *h2CapsulePipeReader) dequeueNextNonBlocking() (h2CapsuleFrame, bool) {
-	select {
-	case next, ok := <-r.prioCh:
-		return next, ok
-	default:
-	}
-	select {
-	case next, ok := <-r.prioCh:
-		return next, ok
-	case next, ok := <-r.ch:
-		return next, ok
-	default:
-		return h2CapsuleFrame{}, false
-	}
+	return h2CapsuleFrame{}, false
 }
 
 func (r *h2CapsulePipeReader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	for len(r.cur) == 0 {
-		r.recycleCurLocked()
-		next, ok := r.dequeueNextBlocking()
-		if !ok {
+	for {
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
 			return 0, io.EOF
 		}
-		r.cur = next.data
-		r.curPoolBuf = next.poolBuf
-	}
-	n := copy(p, r.cur)
-	r.cur = r.cur[n:]
-	if len(r.cur) == 0 {
-		r.recycleCurLocked()
-	}
-	for len(r.cur) == 0 && n < len(p) {
-		next, ok := r.dequeueNextNonBlocking()
-		if !ok {
-			return n, nil
-		}
-		k := copy(p[n:], next.data)
-		n += k
-		if k < len(next.data) {
-			r.cur = next.data[k:]
+		if len(r.cur) == 0 {
+			r.recycleCurLocked()
+			next, ok := r.dequeueLocked()
+			if !ok {
+				r.mu.Unlock()
+				select {
+				case <-r.closeCh:
+					return 0, io.EOF
+				case <-r.notifyCh:
+					continue
+				}
+			}
+			r.cur = next.data
 			r.curPoolBuf = next.poolBuf
-			return n, nil
 		}
-		recycleH2Frame(next)
-	}
-	return n, nil
-}
-
-func drainH2CapsuleChan(ch <-chan h2CapsuleFrame) {
-	for {
-		select {
-		case f := <-ch:
-			recycleH2Frame(f)
-		default:
-			return
+		n := copy(p, r.cur)
+		r.cur = r.cur[n:]
+		if len(r.cur) == 0 {
+			r.recycleCurLocked()
 		}
+		for len(r.cur) == 0 && n < len(p) {
+			next, ok := r.dequeueLocked()
+			if !ok {
+				break
+			}
+			k := copy(p[n:], next.data)
+			n += k
+			if k < len(next.data) {
+				r.cur = next.data[k:]
+				r.curPoolBuf = next.poolBuf
+				break
+			}
+			recycleH2Frame(next)
+		}
+		r.mu.Unlock()
+		return n, nil
 	}
 }
 
 func (r *h2CapsulePipeReader) Close() error {
-	r.closeOnce.Do(func() {
-		close(r.closeCh)
-		drainH2CapsuleChan(r.prioCh)
-		drainH2CapsuleChan(r.ch)
-	})
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil
+	}
+	r.closed = true
+	close(r.closeCh)
+	r.recycleCurLocked()
+	for r.prioCount > 0 {
+		recycleH2Frame(r.prioQueue[r.prioHead])
+		r.prioQueue[r.prioHead] = h2CapsuleFrame{}
+		r.prioHead = (r.prioHead + 1) % h2CapsulePrioCap
+		r.prioCount--
+	}
+	for r.dataCount > 0 {
+		recycleH2Frame(r.dataQueue[r.dataHead])
+		r.dataQueue[r.dataHead] = h2CapsuleFrame{}
+		r.dataHead = (r.dataHead + 1) % h2CapsuleDataCap
+		r.dataCount--
+	}
+	r.mu.Unlock()
 	return nil
 }
 
@@ -1322,7 +1358,7 @@ func (c *bufferedH2MasqueConn) WritePacketBuffer(buf []byte, packetOffset, packe
 	return nil, c.reqBody.Enqueue(h2CapsuleFrame{data: frame, poolBuf: bufPtr, prio: prio})
 }
 
-func (c *bufferedH2MasqueConn) ReadPacketZeroCopy(_ bool) ([]byte, error) {
+func (c *bufferedH2MasqueConn) ReadPacketZeroCopy() ([]byte, error) {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
 	for {
@@ -1385,6 +1421,95 @@ func (c *bufferedH2MasqueConn) Close() error {
 	return nil
 }
 
+type masqueHotEventKind uint8
+
+const (
+	masqueHotNone masqueHotEventKind = iota
+	masqueHotIcmpClamp
+	masqueHotPktClamp
+	masqueHotTxErr
+	masqueHotRxErr
+	masqueHotTxAbort
+)
+
+func recordMasqueHotEvent(m *masqueSession, kind masqueHotEventKind, pktLen int) {
+	if m == nil {
+		return
+	}
+	switch kind {
+	case masqueHotIcmpClamp:
+		masqueDgramClamps.Add(1)
+		m.pendingClampPktLen.Store(int32(pktLen))
+		m.pendingClampKind.Store(1)
+	case masqueHotPktClamp:
+		masqueDgramClamps.Add(1)
+		m.pendingClampPktLen.Store(int32(pktLen))
+		m.pendingClampKind.Store(2)
+	case masqueHotTxErr:
+		if m.useH2 {
+			masqueH2TxErrs.Add(1)
+		} else {
+			masqueH3TxErrs.Add(1)
+		}
+		if m.txErrLogged.CompareAndSwap(false, true) {
+			m.pendingTxErrPktLen.Store(int32(pktLen))
+			m.pendingTxErrDiag.Store(true)
+		}
+	case masqueHotRxErr:
+		if m.useH2 {
+			masqueH2RxErrs.Add(1)
+		} else {
+			masqueH3RxErrs.Add(1)
+		}
+		if m.rxErrLogged.CompareAndSwap(false, true) {
+			m.pendingRxErrDiag.Store(true)
+		}
+	case masqueHotTxAbort:
+		masqueTxAborts.Add(1)
+		m.pendingTxAbortCnt.Store(int32(pktLen))
+		m.pendingTxAbortDiag.Store(true)
+	}
+}
+
+func asciiContainsFold(s, sub string) bool {
+	if len(sub) == 0 {
+		return true
+	}
+	if len(sub) > len(s) {
+		return false
+	}
+	limit := len(s) - len(sub)
+	for i := 0; i <= limit; i++ {
+		matched := true
+		for j := 0; j < len(sub); j++ {
+			c1 := s[i+j]
+			if c1 >= 'A' && c1 <= 'Z' {
+				c1 += 'a' - 'A'
+			}
+			c2 := sub[j]
+			if c2 >= 'A' && c2 <= 'Z' {
+				c2 += 'a' - 'A'
+			}
+			if c1 != c2 {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+func isMasqueDatagramSizeErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return asciiContainsFold(msg, "too large") || asciiContainsFold(msg, "datagram")
+}
+
 type masqueSession struct {
 	ctx                  context.Context
 	cancel               context.CancelFunc
@@ -1412,8 +1537,98 @@ type masqueSession struct {
 	dgramClamped         atomic.Bool
 	txErrLogged          atomic.Bool
 	rxErrLogged          atomic.Bool
+	pendingClampKind     atomic.Int32
+	pendingClampPktLen   atomic.Int32
+	pendingTxErrDiag     atomic.Bool
+	pendingTxErrPktLen   atomic.Int32
+	pendingRxErrDiag     atomic.Bool
+	pendingTxAbortDiag   atomic.Bool
+	pendingTxAbortCnt    atomic.Int32
+	metaMu               sync.RWMutex
 	lastScore            tunnelQualityScore
 	dialedNetSig         string
+}
+
+func (m *masqueSession) getLastScore() tunnelQualityScore {
+	if m == nil {
+		return tunnelQualityScore{}
+	}
+	m.metaMu.RLock()
+	s := m.lastScore
+	m.metaMu.RUnlock()
+	return s
+}
+
+func (m *masqueSession) setLastScore(s tunnelQualityScore) {
+	if m == nil {
+		return
+	}
+	m.metaMu.Lock()
+	m.lastScore = s
+	m.metaMu.Unlock()
+}
+
+func (m *masqueSession) getDialedNetSig() string {
+	if m == nil {
+		return ""
+	}
+	m.metaMu.RLock()
+	sig := m.dialedNetSig
+	m.metaMu.RUnlock()
+	return sig
+}
+
+func (m *masqueSession) setDialedNetSig(sig string) {
+	if m == nil {
+		return
+	}
+	m.metaMu.Lock()
+	m.dialedNetSig = sig
+	m.metaMu.Unlock()
+}
+
+func (m *masqueSession) swapDialedNetSigIfChanged(newSig string) bool {
+	if m == nil || newSig == "" {
+		return false
+	}
+	m.metaMu.Lock()
+	changed := newSig != m.dialedNetSig
+	if changed {
+		m.dialedNetSig = newSig
+	}
+	m.metaMu.Unlock()
+	return changed
+}
+
+func (m *masqueSession) flushPendingHotDiag() {
+	if m == nil {
+		return
+	}
+	if kind := m.pendingClampKind.Swap(0); kind > 0 {
+		pkt := m.pendingClampPktLen.Load()
+		if kind == 1 {
+			RecordDiag("MASQUE", "DGRAM_MTU_CLAMP", fmt.Sprintf("icmp_pkt=%d->mtu=%d", pkt, masqueNestedInnerMTU))
+		} else {
+			RecordDiag("MASQUE", "DGRAM_MTU_CLAMP", fmt.Sprintf("pkt=%d->mtu=%d", pkt, masqueNestedInnerMTU))
+		}
+	}
+	if m.pendingTxErrDiag.Swap(false) {
+		tag := "H3_TX_ERR"
+		if m.useH2 {
+			tag = "H2_TX_ERR"
+		}
+		RecordDiag("MASQUE", tag, fmt.Sprintf("ep=%s pkt=%d", m.endpoint, m.pendingTxErrPktLen.Load()))
+	}
+	if m.pendingRxErrDiag.Swap(false) {
+		tag := "H3_RX_ERR"
+		if m.useH2 {
+			tag = "H2_RX_ERR"
+		}
+		RecordDiag("MASQUE", tag, fmt.Sprintf("ep=%s", m.endpoint))
+	}
+	if m.pendingTxAbortDiag.Swap(false) {
+		RecordDiag("MASQUE", "TX_ABORT", fmt.Sprintf("h2=%v ep=%s errs=%d", m.useH2, m.endpoint, m.pendingTxAbortCnt.Load()))
+	}
 }
 
 func (m *masqueSession) stats() (rx uint64, tx uint64, hsSec int64) {
@@ -1451,6 +1666,7 @@ func (m *masqueSession) close() {
 		if m.tun != nil {
 			_ = m.tun.Close()
 		}
+		m.flushPendingHotDiag()
 	})
 }
 
@@ -1702,9 +1918,19 @@ func dialMasqueSessionInternal(
 				cancel()
 			}
 		})
-		h3Hdr := extraHdr.Clone()
-		h3Hdr.Set("pq-enabled", "false")
-		c, _, dErr := connectip.Dial(sessCtx, hconn, template, "cf-connect-ip", h3Hdr, true)
+		cipReq, dErr := connectip.NewRequest(sessCtx, template)
+		var c *connectip.Conn
+		if dErr == nil {
+			cipReq.SetProtocol("cf-connect-ip")
+			cipReq.SetIgnoreExtendedConnect(true)
+			for k, vals := range extraHdr {
+				for _, v := range vals {
+					cipReq.Header().Add(k, v)
+				}
+			}
+			cipReq.Header().Set("pq-enabled", "false")
+			c, _, dErr = connectip.NewClientConn(hconn).Dial(cipReq)
+		}
 		connectDone.Store(true)
 		dialTimer.Stop()
 		if dErr != nil {
@@ -1715,6 +1941,7 @@ func dialMasqueSessionInternal(
 			_ = tunDev.Close()
 			return nil, dErr
 		}
+		c.SetAllowAnyRoute(true)
 		ipConn = c
 	}
 
@@ -1746,8 +1973,9 @@ func dialMasqueSessionInternal(
 	}
 	sess.connected.Store(true)
 	sess.lastHsSec.Store(now.Unix())
-	sess.lastRxNano.Store(now.UnixNano())
-	sess.lastVerifiedLiveNano.Store(now.UnixNano())
+	initMono := monoNano()
+	sess.lastRxNano.Store(initMono)
+	sess.lastVerifiedLiveNano.Store(initMono)
 
 	go sess.pumpTunToMasque()
 	go sess.pumpMasqueToTun()
@@ -1779,42 +2007,31 @@ func (m *masqueSession) pumpTunToMasque() {
 			if n <= 0 {
 				continue
 			}
+			if !IsHubLeaseSendAllowed() {
+				continue
+			}
 			icmpReply, wErr := m.ipConn.WritePacketBuffer(raw[i], headroom, n)
 			if len(icmpReply) > 0 {
 				_, _ = m.tun.Write([][]byte{icmpReply}, 0)
 				if !m.useH2 && n > masqueNestedInnerMTU && m.dgramClamped.CompareAndSwap(false, true) {
 					m.tun.SetDynamicMTU(masqueNestedInnerMTU)
-					masqueDgramClamps.Add(1)
-					RecordDiag("MASQUE", "DGRAM_MTU_CLAMP", fmt.Sprintf("icmp_pkt=%d->mtu=%d", n, masqueNestedInnerMTU))
+					recordMasqueHotEvent(m, masqueHotIcmpClamp, n)
 				}
 			}
 			if wErr != nil {
 				if errors.Is(wErr, context.Canceled) || errors.Is(wErr, net.ErrClosed) {
 					return
 				}
-				if m.useH2 {
-					masqueH2TxErrs.Add(1)
-				} else {
-					masqueH3TxErrs.Add(1)
-				}
-				if m.txErrLogged.CompareAndSwap(false, true) {
-					tag := "H3_TX_ERR"
-					if m.useH2 {
-						tag = "H2_TX_ERR"
-					}
-					RecordDiag("MASQUE", tag, fmt.Sprintf("ep=%s pkt=%d err=%v", m.endpoint, n, wErr))
-				}
-				errMsg := strings.ToLower(wErr.Error())
-				if !m.useH2 && (n > masqueNestedInnerMTU || strings.Contains(errMsg, "too large") || strings.Contains(errMsg, "datagram")) {
+				recordMasqueHotEvent(m, masqueHotTxErr, n)
+				if !m.useH2 && (n > masqueNestedInnerMTU || isMasqueDatagramSizeErr(wErr)) {
 					if m.dgramClamped.CompareAndSwap(false, true) {
 						m.tun.SetDynamicMTU(masqueNestedInnerMTU)
-						masqueDgramClamps.Add(1)
-						RecordDiag("MASQUE", "DGRAM_MTU_CLAMP", fmt.Sprintf("pkt=%d->mtu=%d", n, masqueNestedInnerMTU))
+						recordMasqueHotEvent(m, masqueHotPktClamp, n)
 					}
 				}
 				consecTxErrs++
 				if consecTxErrs >= 3 {
-					RecordDiag("MASQUE", "TX_ABORT", fmt.Sprintf("h2=%v ep=%s errs=%d err=%v", m.useH2, m.endpoint, consecTxErrs, wErr))
+					recordMasqueHotEvent(m, masqueHotTxAbort, consecTxErrs)
 					return
 				}
 				continue
@@ -1831,21 +2048,10 @@ func (m *masqueSession) pumpMasqueToTun() {
 		if m.closed.Load() || m.ctx.Err() != nil {
 			return
 		}
-		pkt, err := m.ipConn.ReadPacketZeroCopy(true)
+		pkt, err := m.ipConn.ReadPacketZeroCopy()
 		if err != nil {
 			if !m.closed.Load() && !errors.Is(err, context.Canceled) && !errors.Is(err, net.ErrClosed) {
-				if m.useH2 {
-					masqueH2RxErrs.Add(1)
-				} else {
-					masqueH3RxErrs.Add(1)
-				}
-				if m.rxErrLogged.CompareAndSwap(false, true) {
-					tag := "H3_RX_ERR"
-					if m.useH2 {
-						tag = "H2_RX_ERR"
-					}
-					RecordDiag("MASQUE", tag, fmt.Sprintf("ep=%s err=%v", m.endpoint, err))
-				}
+				recordMasqueHotEvent(m, masqueHotRxErr, 0)
 			}
 			return
 		}
@@ -1861,7 +2067,7 @@ func (m *masqueSession) pumpMasqueToTun() {
 		_ = m.tun.injectInboundView(v)
 		now := time.Now()
 		m.rxBytes.Add(uint64(n))
-		nowNano := now.UnixNano()
+		nowNano := monoNano()
 		m.lastRxNano.Store(nowNano)
 		m.lastVerifiedLiveNano.Store(nowNano)
 		m.lastHsSec.Store(now.Unix())
@@ -1933,9 +2139,9 @@ func probeMasqueSessionData(parentCtx context.Context, s *masqueSession, useH2 b
 		budget = 2000 * time.Millisecond
 	}
 	score := probeProtocolMultiMetric(parentCtx, s.tnet, budget)
-	s.lastScore = score
+	s.setLastScore(score)
 	if score.exitOk || (score.dcReachable >= 2 && score.udpOk) {
-		nowNano := time.Now().UnixNano()
+		nowNano := monoNano()
 		s.lastRxNano.Store(nowNano)
 		s.lastVerifiedLiveNano.Store(nowNano)
 		rtt := score.avgRttMs
@@ -1972,7 +2178,7 @@ func probeSessionQuickLive(parentCtx context.Context, s *masqueSession) bool {
 	if hErr != nil {
 		return false
 	}
-	nowNano := time.Now().UnixNano()
+	nowNano := monoNano()
 	s.lastRxNano.Store(nowNano)
 	s.lastVerifiedLiveNano.Store(nowNano)
 	return true
@@ -2028,7 +2234,7 @@ func dialMasqueH2Sequential(
 		if pErr == nil {
 			RecordEndpointScore("masque-h2", target, true, probeRtt, "")
 			recordLastGoodMasqueEndpoint(true, s.endpoint)
-			s.dialedNetSig = currentNetSig()
+			s.setDialedNetSig(currentNetSig())
 			return s, nil
 		}
 		clearLastGoodMasqueEndpoint(true, target)
@@ -2122,8 +2328,9 @@ func raceMasqueSessionWithBudget(
 			if pErr == nil {
 				RecordEndpointScore("masque-h3", target, true, probeRtt, "")
 				recordLastGoodMasqueEndpoint(false, s.endpoint)
-				s.dialedNetSig = currentNetSig()
-				clearH3Cooldown(s.dialedNetSig)
+				sig := currentNetSig()
+				s.setDialedNetSig(sig)
+				clearH3Cooldown(sig)
 				return s, nil
 			}
 			clearLastGoodMasqueEndpoint(false, target)
