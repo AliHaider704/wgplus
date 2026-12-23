@@ -135,6 +135,7 @@ public class ModuleLauncherActivity extends Activity {
         };
         renderScreen();
         UpdateGate.check(this);
+        WgSyncAndCreds.migrateLegacyPlaintextMirrorsIfDaemonAliveAsync(this);
     }
 
     @Override

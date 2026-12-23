@@ -1114,7 +1114,15 @@ final class WgSharedHubAndVoip {
                 && !daemonOrRootActive;
     }
 
+    static boolean shouldDisarmInsteadOfRevoke(long prevEpoch, long preFencedEpoch) {
+        return Math.max(prevEpoch, preFencedEpoch) <= 0L;
+    }
+
     static boolean yieldLocalTunnelForForegroundClient(Context context) {
+        return yieldLocalTunnelForForegroundClient(context, 0L);
+    }
+
+    static boolean yieldLocalTunnelForForegroundClient(Context context, long preFencedEpoch) {
         synchronized (WireGuardManager.class) {
             boolean wasActive = false;
             WgHealthAndContinuity.stopFailoverMonitor();
@@ -1128,10 +1136,11 @@ final class WgSharedHubAndVoip {
             WireGuardManager.sLocalHubLeaseEpoch = 0L;
             WireGuardManager.sLastHubLeaseRenewBootMs = 0L;
             WgHubLeaseStore.stopLeaseHeartbeat();
+            long effectiveFence = Math.max(prevEpoch, preFencedEpoch);
             try {
                 if (NativeBridgeLoader.isLoaded()) {
-                    if (prevEpoch > 0L) {
-                        Wgbridge.revokeHubLease(prevEpoch);
+                    if (!shouldDisarmInsteadOfRevoke(prevEpoch, preFencedEpoch)) {
+                        Wgbridge.revokeHubLease(effectiveFence);
                     } else {
                         Wgbridge.disarmHubLease();
                     }
@@ -1676,36 +1685,27 @@ final class WgSharedHubAndVoip {
                     b
             );
             if (res != null && res.getBoolean("ok", false)) {
-                long grantedEpoch = res.getLong("leaderEpoch", 0L);
-                if (grantedEpoch > 0L) {
-                    WireGuardManager.sLocalHubLeaseEpoch = grantedEpoch;
-                    WireGuardManager.sLastHubLeaseRenewBootMs = SystemClock.elapsedRealtime();
-                    try {
-                        if (NativeBridgeLoader.isLoaded()) {
-                            Wgbridge.armHubLease(context.getPackageName(), grantedEpoch, ttlMs);
+                synchronized (WireGuardManager.class) {
+                    long grantedEpoch = res.getLong("leaderEpoch", 0L);
+                    if (grantedEpoch > 0L) {
+                        WireGuardManager.sLocalHubLeaseEpoch = grantedEpoch;
+                        WireGuardManager.sLastHubLeaseRenewBootMs = SystemClock.elapsedRealtime();
+                        try {
+                            if (NativeBridgeLoader.isLoaded()) {
+                                Wgbridge.armHubLease(context.getPackageName(), grantedEpoch, ttlMs);
+                            }
+                        } catch (Throwable ignored) {
                         }
-                    } catch (Throwable ignored) {
+                        WgHubLeaseStore.ensureLeaseHeartbeatScheduled(context);
                     }
-                    WgHubLeaseStore.ensureLeaseHeartbeatScheduled(context);
+                    WireGuardManager.sLastSharedTunnelHeartbeatMs = SystemClock.elapsedRealtime();
                 }
-                WireGuardManager.sLastSharedTunnelHeartbeatMs = SystemClock.elapsedRealtime();
             } else if (res != null) {
-                long prevEp = WireGuardManager.sLocalHubLeaseEpoch;
-                long fenceEp = Math.max(prevEp, Math.max(res.getLong("revokedEpoch", 0L), res.getLong("leaderEpoch", 0L)));
-                WireGuardManager.sLocalHubLeaseEpoch = 0L;
-                WireGuardManager.sLastHubLeaseRenewBootMs = 0L;
-                WgHubLeaseStore.stopLeaseHeartbeat();
-                WireGuardManager.clearSharedHubState();
-                yieldLocalTunnelForForegroundClient(context);
-                try {
-                    if (NativeBridgeLoader.isLoaded()) {
-                        if (fenceEp > 0L) {
-                            Wgbridge.revokeHubLease(fenceEp);
-                        } else {
-                            Wgbridge.disarmHubLease();
-                        }
-                    }
-                } catch (Throwable ignored) {
+                synchronized (WireGuardManager.class) {
+                    long prevEp = WireGuardManager.sLocalHubLeaseEpoch;
+                    long fenceEp = Math.max(prevEp, Math.max(res.getLong("revokedEpoch", 0L), res.getLong("leaderEpoch", 0L)));
+                    // Pass fenceEp directly into yield so revokeHubLease(fenceEp) runs under the same lock with zero fail-open disarm window.
+                    yieldLocalTunnelForForegroundClient(context, fenceEp);
                 }
             }
         } catch (Throwable ignored) {

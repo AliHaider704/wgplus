@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import wgbridge.Wgbridge;
 
@@ -32,6 +33,7 @@ public final class ModuleHygieneManager {
     private static final long MANUAL_MIN_AGE_MS = 5L * 60L * 1000L;
     private static final long DESYNC_COOLDOWN_MS = 60L * 1000L;
     private static final long TRANSITION_COOLDOWN_MS = 3_000L;
+    private static final long CONFLICT_RESOLVED_TRANSITION_COOLDOWN_MS = 30_000L;
 
     private static final ExecutorService HYGIENE_EXEC = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(() -> {
@@ -49,7 +51,20 @@ public final class ModuleHygieneManager {
     private static final AtomicBoolean sVersionHygieneChecked = new AtomicBoolean(false);
     private static volatile long sLastAutoMemMs = 0L;
     private static volatile long sLastDesyncRecoveryMs = 0L;
-    private static volatile long sLastTransitionHygieneMs = 0L;
+    private static final AtomicLong sLastTransitionHygieneMs = new AtomicLong(0L);
+    private static final AtomicLong sLastConflictResolvedHygieneMs = new AtomicLong(0L);
+
+    static boolean tryAcquireTransitionCooldown(AtomicLong gate, long nowMs, long cooldownMs) {
+        while (true) {
+            long prev = gate.get();
+            if (prev > 0L && (nowMs - prev) < cooldownMs) {
+                return false;
+            }
+            if (gate.compareAndSet(prev, nowMs)) {
+                return true;
+            }
+        }
+    }
 
     public static final class HygieneReport {
         public final long freedBytes;
@@ -235,10 +250,12 @@ public final class ModuleHygieneManager {
             return;
         }
         long now = android.os.SystemClock.elapsedRealtime();
-        if (now - sLastTransitionHygieneMs < TRANSITION_COOLDOWN_MS) {
+        boolean isConflictResolved = "speed_conflict_resolved".equals(reason);
+        AtomicLong gate = isConflictResolved ? sLastConflictResolvedHygieneMs : sLastTransitionHygieneMs;
+        long cooldownMs = isConflictResolved ? CONFLICT_RESOLVED_TRANSITION_COOLDOWN_MS : TRANSITION_COOLDOWN_MS;
+        if (!tryAcquireTransitionCooldown(gate, now, cooldownMs)) {
             return;
         }
-        sLastTransitionHygieneMs = now;
         final Context appCtx = hostCtx.getApplicationContext() != null ? hostCtx.getApplicationContext() : hostCtx;
         HYGIENE_EXEC.execute(() -> {
             try {

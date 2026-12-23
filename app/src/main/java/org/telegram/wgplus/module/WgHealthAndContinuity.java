@@ -1398,7 +1398,8 @@ final class WgHealthAndContinuity {
             WgSyncAndCreds.scheduleHookHeartbeatThrottled(appCtx);
             boolean hsNow = WgSharedHubAndVoip.isHandshakeHealthyNow(appCtx, moduleApkPath);
             WgHubLeaseStore.ensureLeaseHeartbeatScheduled(appCtx);
-            if (WgHubLeaseStore.renewLocalOwnerLeaseIfDue(appCtx, moduleApkPath, WireGuardManager.sAppInForeground, hsNow) < 0L) {
+            if (WireGuardManager.sLocalHubLeaseEpoch > 0L
+                    && WgHubLeaseStore.renewLocalOwnerLeaseIfDue(appCtx, moduleApkPath, WireGuardManager.sAppInForeground, hsNow) < 0L) {
                 return;
             }
             if (hsNow && (!WireGuardManager.sLastReportedHsHealthy || Math.abs(SystemClock.elapsedRealtime() - WireGuardManager.sLastSharedTunnelHeartbeatMs) >= 60_000L)) {

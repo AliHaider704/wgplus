@@ -55,7 +55,8 @@ final class WgDiagRichSections {
 
             boolean boostPref = WgSpeedBooster.isEnabled(ctx);
             WgSpeedConflictScanner.ScanReport scan = WgSpeedConflictScanner.scan(ctx);
-            boolean conflictNow = WgSpeedBooster.isExternalConflictActive(ctx);
+            boolean conflictNow = scan.conflict || WgSpeedBooster.hasAnyExternalConflictFlag();
+            boolean snoozed = WgSpeedBooster.isCurrentConflictSnoozed(ctx);
             boolean lockedEngine = false;
             try {
                 if (NativeBridgeLoader.isLoaded()) {
@@ -63,11 +64,18 @@ final class WgDiagRichSections {
                 }
             } catch (Throwable ignored) {
             }
+            String auditSource = WgSpeedBooster.getConflictSourceLabel();
+            if (conflictNow && auditSource.isEmpty() && scan.conflict) {
+                auditSource = scan.sourceLabel;
+            }
             sb.append("- **Speed Booster & Conflict Audit**: prefEnabled=`").append(boostPref)
                     .append("`, conflictActive=`").append(conflictNow)
+                    .append("`, state=`").append(scan.state)
+                    .append("`, scopeMode=`").append(WgDiagnosticsLog.sanitize(scan.scopeMode))
+                    .append("`, snoozed=`").append(snoozed)
                     .append("`, engineStripingLocked=`").append(lockedEngine || conflictNow)
                     .append("`, source=`").append(WgDiagnosticsLog.sanitize(
-                            conflictNow ? WgSpeedBooster.getConflictSourceLabel() : "none"))
+                            conflictNow ? auditSource : "none"))
                     .append("`, canDisableInApp=`").append(scan.canDisableInApp)
                     .append("`, hooks=`").append(WgDiagnosticsLog.sanitize(scan.hookedExternalClasses))
                     .append("`, counts=`").append(WgSpeedBooster.getHookStatsSummary())

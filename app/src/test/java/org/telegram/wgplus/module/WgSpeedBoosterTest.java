@@ -178,6 +178,7 @@ public class WgSpeedBoosterTest {
                     WgSpeedBooster.conflictBannerBody(ar, "Neko Speed Boost"),
                     WgSpeedBooster.conflictModalPrimaryBtn(ar, true),
                     WgSpeedBooster.conflictModalPrimaryBtn(ar, false),
+                    WgSpeedBooster.conflictModalRecheckBtn(ar),
                     WgSpeedBooster.conflictModalLaterBtn(ar),
                     WgSpeedBooster.cloudflareProfileOnlyHint(ar),
                     WgSpeedBooster.speedBoostRowTitle(ar),
@@ -379,5 +380,428 @@ public class WgSpeedBoosterTest {
         assertFalse(WgSpeedBooster.shouldTriggerConflictResolved(0, true));
         assertFalse(WgSpeedBooster.shouldTriggerConflictResolved(1, true));
         assertTrue(WgSpeedBooster.shouldTriggerConflictResolved(1, false));
+    }
+
+    private Context createInMemoryPrefsContext(final Map<String, Map<String, Object>> store) {
+        return new ContextWrapper(null) {
+            @Override
+            public Context getApplicationContext() {
+                return this;
+            }
+
+            @Override
+            public String getPackageName() {
+                return "org.telegram.plus";
+            }
+
+            @Override
+            public ApplicationInfo getApplicationInfo() {
+                return new ApplicationInfo();
+            }
+
+            @Override
+            public SharedPreferences getSharedPreferences(final String name, int mode) {
+                final Map<String, Object> m = store.computeIfAbsent(name, k -> new HashMap<>());
+                final SharedPreferences.Editor editor = (SharedPreferences.Editor) Proxy.newProxyInstance(
+                        SharedPreferences.Editor.class.getClassLoader(),
+                        new Class<?>[]{SharedPreferences.Editor.class},
+                        (p, method, args) -> {
+                            String mn = method.getName();
+                            if ("putBoolean".equals(mn) || "putInt".equals(mn)
+                                    || "putLong".equals(mn) || "putString".equals(mn)) {
+                                m.put((String) args[0], args[1]);
+                                return p;
+                            }
+                            if ("remove".equals(mn)) {
+                                m.remove(args[0]);
+                                return p;
+                            }
+                            if ("commit".equals(mn)) {
+                                return Boolean.TRUE;
+                            }
+                            return p;
+                        }
+                );
+                return (SharedPreferences) Proxy.newProxyInstance(
+                        SharedPreferences.class.getClassLoader(),
+                        new Class<?>[]{SharedPreferences.class},
+                        (p, method, args) -> {
+                            String mn = method.getName();
+                            if ("getAll".equals(mn)) {
+                                return new HashMap<>(m);
+                            }
+                            if ("contains".equals(mn)) {
+                                return m.containsKey(args[0]);
+                            }
+                            if ("getString".equals(mn)) {
+                                Object v = m.get(args[0]);
+                                return v instanceof String ? v : args[1];
+                            }
+                            if ("getLong".equals(mn)) {
+                                Object v = m.get(args[0]);
+                                return v instanceof Long ? v : args[1];
+                            }
+                            if ("getBoolean".equals(mn)) {
+                                Object v = m.get(args[0]);
+                                return v instanceof Boolean ? v : args[1];
+                            }
+                            if ("getInt".equals(mn)) {
+                                Object v = m.get(args[0]);
+                                return v instanceof Integer ? v : args[1];
+                            }
+                            if ("edit".equals(mn)) {
+                                return editor;
+                            }
+                            return null;
+                        }
+                );
+            }
+        };
+    }
+
+    @Test
+    public void testFourStateTaxonomyTeleVipTeleSpeedAndScopeProbe() {
+        assertEquals(WgSpeedConflictScanner.ConflictState.CLEAN,
+                WgSpeedConflictScanner.classifyConflictState(false, false, false));
+        assertEquals(WgSpeedConflictScanner.ConflictState.INSTALLED_INACTIVE,
+                WgSpeedConflictScanner.classifyConflictState(false, false, true));
+        assertEquals(WgSpeedConflictScanner.ConflictState.ACTIVE_EXTERNAL,
+                WgSpeedConflictScanner.classifyConflictState(false, true, false));
+        assertEquals(WgSpeedConflictScanner.ConflictState.ACTIVE_DISABLEABLE,
+                WgSpeedConflictScanner.classifyConflictState(true, true, true));
+
+        // Signature is empty for CLEAN / INSTALLED_INACTIVE and deterministic for active states
+        assertEquals("", WgSpeedConflictScanner.computeSignature(
+                WgSpeedConflictScanner.ConflictState.CLEAN, "x", "p", "k", "pkg"));
+        assertEquals("", WgSpeedConflictScanner.computeSignature(
+                WgSpeedConflictScanner.ConflictState.INSTALLED_INACTIVE, "TeleVip (inactive)", "TeleVip", "DownloadSpeed", "com.my.televip"));
+        String sig1 = WgSpeedConflictScanner.computeSignature(
+                WgSpeedConflictScanner.ConflictState.ACTIVE_DISABLEABLE, "TeleVip DownloadSpeed", "TeleVip", "DownloadSpeed", "");
+        String sig2 = WgSpeedConflictScanner.computeSignature(
+                WgSpeedConflictScanner.ConflictState.ACTIVE_DISABLEABLE, " televip downloadspeed ", "televip", "downloadspeed", "");
+        assertEquals(sig1, sig2);
+        assertFalse(sig1.isEmpty());
+
+        // WgLspScopeProbe token matching covers TeleSpeed, Tehcneko, and TeleVip
+        assertEquals("televip", WgLspScopeProbe.findMatchingToken(new String[]{"com.my.televip.apk"}, "telespeed", "tehcneko", "televip"));
+        assertEquals("telespeed", WgLspScopeProbe.findMatchingToken(new String[]{"io.github.telespeed.apk"}, "telespeed", "tehcneko", "televip"));
+        assertEquals("lspatch", WgLspScopeProbe.probe(null, new String[]{"config.json"}).mode);
+
+        // Scan TeleVip inactive vs active + local premium cache
+        WgSpeedConflictScanner.invalidateCaches();
+        Map<String, Map<String, Object>> store = new HashMap<>();
+        Map<String, Object> televip = new HashMap<>();
+        televip.put("DownloadSpeed", Boolean.FALSE);
+        televip.put("Premium", Boolean.TRUE);
+        store.put("TeleVip", televip);
+        Context ctx = createInMemoryPrefsContext(store);
+
+        WgSpeedConflictScanner.ScanReport inactiveRep = WgSpeedConflictScanner.scan(ctx);
+        assertFalse(inactiveRep.conflict);
+        assertEquals(WgSpeedConflictScanner.ConflictState.INSTALLED_INACTIVE, inactiveRep.state);
+        assertEquals("TeleVip (inactive)", inactiveRep.sourceLabel);
+        assertEquals("", inactiveRep.signature);
+        assertTrue(WgSpeedConflictScanner.isLocalPremiumEnabled(ctx));
+        assertNotNull(inactiveRep.scopeMode);
+
+        televip.put("DownloadSpeed", Boolean.TRUE);
+        WgSpeedConflictScanner.invalidateCaches();
+        WgSpeedConflictScanner.ScanReport activeRep = WgSpeedConflictScanner.scan(ctx);
+        assertTrue(activeRep.conflict);
+        assertEquals(WgSpeedConflictScanner.ConflictState.ACTIVE_DISABLEABLE, activeRep.state);
+        assertFalse(activeRep.signature.isEmpty());
+
+        // Clean state when TeleVip removed
+        store.clear();
+        WgSpeedConflictScanner.invalidateCaches();
+        WgSpeedConflictScanner.ScanReport cleanRep = WgSpeedConflictScanner.scan(ctx);
+        assertFalse(cleanRep.conflict);
+        assertEquals(WgSpeedConflictScanner.ConflictState.CLEAN, cleanRep.state);
+        assertFalse(WgSpeedConflictScanner.isLocalPremiumEnabled(ctx));
+    }
+
+    @Test
+    public void testStampedBaselineRestoreAndReentrantUpdateParamsStack() {
+        Map<String, Integer> fields = new HashMap<>();
+        WgSpeedBooster.StampedBaseline b = new WgSpeedBooster.StampedBaseline(
+                32 * 1024, 128 * 1024, 128 * 1024,
+                4, 4, 4,
+                10 * 1024 * 1024, 8,
+                true, true
+        );
+        b.recordStamped(512 * 1024, 512 * 1024, 12, 24, 4);
+        assertEquals(512 * 1024, b.stampedChunkBig);
+        assertEquals(4, b.stampedConns);
+
+        // Simulate boosted fields written then restored
+        fields.put("downloadChunkSize", 512 * 1024);
+        fields.put("downloadChunkSizeBig", 512 * 1024);
+        fields.put("downloadConnectionsCount", 4);
+        b.restoreAll(new Object(), (target, field, value) -> fields.put(field, value));
+        assertEquals(Integer.valueOf(32 * 1024), fields.get("downloadChunkSize"));
+        assertEquals(Integer.valueOf(128 * 1024), fields.get("downloadChunkSizeBig"));
+        assertEquals(Integer.valueOf(4), fields.get("maxDownloadRequests"));
+        assertEquals(Integer.valueOf(4), fields.get("maxDownloadRequestsBig"));
+        assertEquals(Integer.valueOf(10 * 1024 * 1024), fields.get("bigFileSizeFrom"));
+        assertEquals(Integer.valueOf(8), fields.get("downloadConnectionsCount"));
+
+        fields.put("downloadConnectionsCount", 2);
+        b.restoreConnections(new Object(), (target, field, value) -> fields.put(field, value));
+        assertEquals(Integer.valueOf(8), fields.get("downloadConnectionsCount"));
+
+        // Nested updateParams frames must preserve independent entered flags and clean ThreadLocal at depth 0
+        assertEquals(0, WgSpeedBooster.getUpdateParamsDepthForTest());
+        WgSpeedBooster.pushUpdateParamsFrame();
+        WgSpeedBooster.markUpdateParamsEntered(); // outer entered
+        WgSpeedBooster.pushUpdateParamsFrame();   // inner NOT entered (blocked/replaced)
+        assertEquals(2, WgSpeedBooster.getUpdateParamsDepthForTest());
+        assertFalse(WgSpeedBooster.popUpdateParamsFrame());
+        assertEquals(1, WgSpeedBooster.getUpdateParamsDepthForTest());
+        assertTrue(WgSpeedBooster.popUpdateParamsFrame());
+        assertEquals(0, WgSpeedBooster.getUpdateParamsDepthForTest());
+
+        // Inspect re-entrancy guard blocks nested call and releases cleanly
+        assertTrue(WgSpeedBooster.enterInspectGuard());
+        assertFalse(WgSpeedBooster.enterInspectGuard());
+        WgSpeedBooster.exitInspectGuard();
+        assertTrue(WgSpeedBooster.enterInspectGuard());
+        WgSpeedBooster.exitInspectGuard();
+
+        // UpdateParamsStack overflow (>16) and empty underflow must remain bounded and safe
+        for (int i = 0; i < 20; i++) {
+            WgSpeedBooster.pushUpdateParamsFrame();
+            if (i < 16) {
+                WgSpeedBooster.markUpdateParamsEntered();
+            }
+        }
+        assertEquals(20, WgSpeedBooster.getUpdateParamsDepthForTest());
+        for (int i = 19; i >= 0; i--) {
+            boolean entered = WgSpeedBooster.popUpdateParamsFrame();
+            if (i >= 16) {
+                assertFalse("Overflow frames above MAX_DEPTH must return false", entered);
+            } else {
+                assertTrue("Frame " + i + " should retain entered=true", entered);
+            }
+        }
+        assertEquals(0, WgSpeedBooster.getUpdateParamsDepthForTest());
+        assertFalse("Empty underflow pop must return false", WgSpeedBooster.popUpdateParamsFrame());
+    }
+
+    @Test
+    public void testScannerJoinNoApi26AndInactiveTeleSpeedDoesNotMaskActiveTeleVip() throws Exception {
+        // StringBuilder join helper works cleanly without String.join (API 26+)
+        java.util.Set<String> hooks = new java.util.LinkedHashSet<>();
+        hooks.add("com.example.HookA");
+        hooks.add("com.example.HookB");
+        assertEquals("com.example.HookA, com.example.HookB", WgSpeedConflictScanner.joinStrings(hooks, ", "));
+        assertEquals("none", WgSpeedConflictScanner.joinStrings(new java.util.LinkedHashSet<>(), ", "));
+
+        // Speed token clamping rejects garbage/multiline payloads
+        assertEquals("extreme", WgSpeedConflictScanner.clampSpeedToken("extreme"));
+        assertEquals("custom", WgSpeedConflictScanner.clampSpeedToken("bad\ninjected value!!"));
+        assertEquals("custom", WgSpeedConflictScanner.clampSpeedToken("averylongtokennameexceeding24chars"));
+
+        // Source-level guard: WgSpeedConflictScanner must NOT use String.join (API 26+ NewApi)
+        Path scannerPath = Paths.get("src/main/java/org/telegram/wgplus/module/WgSpeedConflictScanner.java");
+        if (!Files.exists(scannerPath)) {
+            scannerPath = Paths.get("app/src/main/java/org/telegram/wgplus/module/WgSpeedConflictScanner.java");
+        }
+        String scannerSrc = new String(Files.readAllBytes(scannerPath), StandardCharsets.UTF_8);
+        assertFalse("WgSpeedConflictScanner must not call API 26+ String.join", scannerSrc.contains("String.join("));
+
+        // Inactive TeleSpeed XML must NOT mask an active TeleVip DownloadSpeed=true XML in shared_prefs dir
+        java.io.File tmpData = Files.createTempDirectory("wg_scan_mask_").toFile();
+        java.io.File prefsDir = new java.io.File(tmpData, "shared_prefs");
+        assertTrue(prefsDir.mkdirs());
+        java.io.File tsFile = new java.io.File(prefsDir, "a_telespeed.xml");
+        java.io.File tvFile = new java.io.File(prefsDir, "z_televip.xml");
+        try {
+            Files.write(tsFile.toPath(), "<map/>".getBytes(StandardCharsets.UTF_8));
+            Files.write(tvFile.toPath(), "<map/>".getBytes(StandardCharsets.UTF_8));
+            Map<String, Map<String, Object>> store = new HashMap<>();
+            Map<String, Object> tsMap = new HashMap<>();
+            tsMap.put("speed", "none");
+            store.put("a_telespeed", tsMap);
+            Map<String, Object> tvMap = new HashMap<>();
+            tvMap.put("DownloadSpeed", Boolean.TRUE);
+            store.put("z_televip", tvMap);
+            Context baseMem = createInMemoryPrefsContext(store);
+            Context dirCtx = new ContextWrapper(baseMem) {
+                @Override
+                public Context getApplicationContext() {
+                    return this;
+                }
+
+                @Override
+                public String getPackageName() {
+                    return "org.telegram.plus";
+                }
+
+                @Override
+                public ApplicationInfo getApplicationInfo() {
+                    ApplicationInfo ai = new ApplicationInfo();
+                    ai.dataDir = tmpData.getAbsolutePath();
+                    return ai;
+                }
+
+                @Override
+                public SharedPreferences getSharedPreferences(String name, int mode) {
+                    return baseMem.getSharedPreferences(name, mode);
+                }
+            };
+            WgSpeedConflictScanner.invalidateCaches();
+            WgSpeedConflictScanner.ScanReport rep = WgSpeedConflictScanner.scan(dirCtx);
+            assertTrue("Active TeleVip must NOT be masked by earlier inactive TeleSpeed XML", rep.conflict);
+            assertEquals(WgSpeedConflictScanner.ConflictState.ACTIVE_DISABLEABLE, rep.state);
+            assertTrue(rep.sourceLabel.contains("TeleVip"));
+
+            // Allowlist guard in disableConflictOptionInApp must reject unrelated / wg_plus prefs
+            WgSpeedConflictScanner.ScanReport bogus = new WgSpeedConflictScanner.ScanReport(
+                    true, "Bogus", true, "wg_plus_prefs", "enabled", false, "", "", "");
+            assertFalse(WgSpeedConflictScanner.disableConflictOptionInApp(dirCtx, bogus));
+            WgSpeedConflictScanner.ScanReport traversal = new WgSpeedConflictScanner.ScanReport(
+                    true, "Bogus", true, "../TeleVip", "DownloadSpeed", false, "", "", "");
+            assertFalse(WgSpeedConflictScanner.disableConflictOptionInApp(dirCtx, traversal));
+        } finally {
+            tsFile.delete();
+            tvFile.delete();
+            prefsDir.delete();
+            tmpData.delete();
+        }
+
+        // Field conflict generation counter advances on each recordExternalFieldConflict write
+        WgSpeedBooster.resetTestStateForUnitTest();
+        long g0 = WgSpeedBooster.getFieldConflictGenForTest();
+        WgSpeedBooster.recordExternalFieldConflict(new WgSpeedBooster.ConflictCheckResult(true, "External chunk boost"));
+        long g1 = WgSpeedBooster.getFieldConflictGenForTest();
+        assertTrue(g1 > g0);
+        WgSpeedBooster.recordExternalFieldConflict(new WgSpeedBooster.ConflictCheckResult(false, ""));
+        assertTrue(WgSpeedBooster.getFieldConflictGenForTest() > g1);
+    }
+
+    @Test
+    public void testLocalPremiumToleranceStillCatchesRealBoosters() {
+        // Non-premium account with local-premium mod active: stock Premium limits tolerated
+        assertFalse(WgSpeedBooster.evaluateExternalFieldConflict(
+                32 * 1024, 512 * 1024, 8, 8, 8, true, false, true, true
+        ).conflict);
+        assertFalse(WgSpeedBooster.evaluateExternalFieldConflict(
+                32 * 1024, 512 * 1024, 8, 8, 8, false, false, true, true
+        ).conflict);
+
+        // Real external boosters still caught even when local-premium is enabled
+        assertTrue(WgSpeedBooster.evaluateExternalFieldConflict(
+                64 * 1024, 512 * 1024, 8, 8, 8, true, false, true, true
+        ).conflict);
+        assertTrue(WgSpeedBooster.evaluateExternalFieldConflict(
+                32 * 1024, 1024 * 1024, 8, 8, 8, true, false, true, true
+        ).conflict);
+        assertTrue(WgSpeedBooster.evaluateExternalFieldConflict(
+                32 * 1024, 512 * 1024, 12, 8, 8, true, false, true, true
+        ).conflict);
+        assertTrue(WgSpeedBooster.evaluateExternalFieldConflict(
+                32 * 1024, 512 * 1024, 8, 8, 12, true, false, true, true
+        ).conflict);
+        assertTrue(WgSpeedBooster.evaluateExternalFieldConflict(
+                32 * 1024, 128 * 1024, 4, 4, 2, false, false, true, false
+        ).conflict);
+
+        // Without local-premium, non-budget >4 reqs still flagged
+        assertTrue(WgSpeedBooster.evaluateExternalFieldConflict(
+                32 * 1024, 512 * 1024, 8, 8, 2, false, false, false, true
+        ).conflict);
+    }
+
+    @Test
+    public void testStickyFieldLatchClearsAndSnoozeAndPriorityLadderAndCooldown() throws Exception {
+        WgSpeedBooster.resetTestStateForUnitTest();
+        WgSpeedConflictScanner.invalidateCaches();
+        Map<String, Map<String, Object>> store = new HashMap<>();
+        Context ctx = createInMemoryPrefsContext(store);
+
+        // Sticky field conflict clears on clean field evaluation + forced refresh
+        WgSpeedBooster.recordExternalFieldConflict(new WgSpeedBooster.ConflictCheckResult(true, "External chunk boost"));
+        WgSpeedBooster.sSkippedByConflict.incrementAndGet();
+        assertTrue(WgSpeedBooster.hasAnyExternalConflictFlag());
+        WgSpeedBooster.recordExternalFieldConflict(new WgSpeedBooster.ConflictCheckResult(false, ""));
+        assertFalse(WgSpeedBooster.hasAnyExternalConflictFlag());
+
+        // Also cleared via refreshHostPrefConflict(ctx, true) and resets skipped counter on 1->0 transition
+        Map<String, Object> televipTmp = new HashMap<>();
+        televipTmp.put("DownloadSpeed", Boolean.TRUE);
+        store.put("TeleVip", televipTmp);
+        WgSpeedConflictScanner.invalidateCaches();
+        WgSpeedBooster.refreshHostPrefConflict(ctx, false);
+        assertTrue(WgSpeedBooster.hasAnyExternalConflictFlag());
+        WgSpeedBooster.sSkippedByConflict.set(5L);
+        WgSpeedBooster.snoozeConflictSignature(ctx, "ACTIVE_DISABLEABLE|televip downloadspeed|televip|downloadspeed|", System.currentTimeMillis());
+        televipTmp.put("DownloadSpeed", Boolean.FALSE);
+        WgSpeedConflictScanner.invalidateCaches();
+        WgSpeedBooster.recordExternalFieldConflict(new WgSpeedBooster.ConflictCheckResult(true, "External chunk boost"));
+        WgSpeedBooster.refreshHostPrefConflict(ctx, true);
+        assertFalse(WgSpeedBooster.hasAnyExternalConflictFlag());
+        assertEquals(0L, WgSpeedBooster.sSkippedByConflict.get());
+        assertEquals("", WireGuardManager.getPrefs(ctx).getString(WgSpeedBooster.KEY_CONFLICT_SNOOZE_SIG, ""));
+
+        // Signature-based snooze: same sig snoozed within 24h, different sig or expired NOT snoozed
+        long nowWall = 1_700_000_000_000L;
+        String sigA = "ACTIVE_DISABLEABLE|televip downloadspeed|televip|downloadspeed|";
+        String sigB = "ACTIVE_EXTERNAL|telespeed (extreme)|||io.github.tehcneko.telespeed";
+        assertFalse(WgSpeedBooster.isSignatureSnoozed(sigA, "", nowWall + 1000L, nowWall));
+        assertTrue(WgSpeedBooster.isSignatureSnoozed(sigA, sigA, nowWall + 1000L, nowWall));
+        assertFalse(WgSpeedBooster.isSignatureSnoozed(sigB, sigA, nowWall + 1000L, nowWall));
+        assertFalse(WgSpeedBooster.isSignatureSnoozed(sigA, sigA, nowWall - 1L, nowWall));
+
+        WgSpeedBooster.snoozeConflictSignature(ctx, sigA, nowWall);
+        SharedPreferences sp = WireGuardManager.getPrefs(ctx);
+        assertEquals(sigA, sp.getString(WgSpeedBooster.KEY_CONFLICT_SNOOZE_SIG, ""));
+        assertEquals(nowWall + WgSpeedBooster.CONFLICT_SNOOZE_DURATION_MS,
+                sp.getLong(WgSpeedBooster.KEY_CONFLICT_SNOOZE_UNTIL_MS, 0L));
+        WgSpeedBooster.clearConflictSnooze(ctx);
+        assertEquals("", sp.getString(WgSpeedBooster.KEY_CONFLICT_SNOOZE_SIG, ""));
+
+        // P3 modal guard priority ladder: P1 UpdateGate > P2 PendingClientApproval > P3 SpeedConflict > dialog > snooze
+        assertTrue(WgSpeedBooster.canShowSpeedConflictModal(true, true, false, false, false, false));
+        assertFalse(WgSpeedBooster.canShowSpeedConflictModal(false, true, false, false, false, false));
+        assertFalse(WgSpeedBooster.canShowSpeedConflictModal(true, false, false, false, false, false));
+        assertFalse(WgSpeedBooster.canShowSpeedConflictModal(true, true, true, false, false, false));
+        assertFalse(WgSpeedBooster.canShowSpeedConflictModal(true, true, false, true, false, false));
+        assertFalse(WgSpeedBooster.canShowSpeedConflictModal(true, true, false, false, true, false));
+        assertFalse(WgSpeedBooster.canShowSpeedConflictModal(true, true, false, false, false, true));
+
+        // Anti-thrashing cooldowns (auto 30s vs userInitiated bypass + ModuleHygieneManager AtomicLong CAS)
+        assertTrue(WgSpeedBooster.canFireAutoConflictResolved(0L, 1_000L, false));
+        assertFalse(WgSpeedBooster.canFireAutoConflictResolved(1_000L, 10_000L, false));
+        assertTrue(WgSpeedBooster.canFireAutoConflictResolved(1_000L, 31_000L, false));
+        assertTrue(WgSpeedBooster.canFireAutoConflictResolved(1_000L, 2_000L, true));
+
+        java.util.concurrent.atomic.AtomicLong gate = new java.util.concurrent.atomic.AtomicLong(0L);
+        assertTrue(ModuleHygieneManager.tryAcquireTransitionCooldown(gate, 1_000L, 30_000L));
+        assertFalse(ModuleHygieneManager.tryAcquireTransitionCooldown(gate, 5_000L, 30_000L));
+        assertFalse(ModuleHygieneManager.tryAcquireTransitionCooldown(gate, 30_999L, 30_000L));
+        assertTrue(ModuleHygieneManager.tryAcquireTransitionCooldown(gate, 31_000L, 30_000L));
+
+        // Verify WgHealthAndContinuity stays <= 1910 LOC and all touched files contain zero em dash / XC_MethodReplacement
+        for (String relName : new String[]{
+                "ModuleHygieneManager.java",
+                "WgHubLeaseStore.java",
+                "KeepaliveStatusProvider.java",
+                "WgSharedHubAndVoip.java",
+                "WgHealthAndContinuity.java",
+                "WgSyncAndCreds.java"
+        }) {
+            Path p = Paths.get("src/main/java/org/telegram/wgplus/module/" + relName);
+            if (!Files.exists(p)) {
+                p = Paths.get("app/src/main/java/org/telegram/wgplus/module/" + relName);
+            }
+            List<String> lines = Files.readAllLines(p, StandardCharsets.UTF_8);
+            assertTrue(relName + " must remain < 2000 lines", lines.size() < 2000);
+            if ("WgHealthAndContinuity.java".equals(relName)) {
+                assertTrue("WgHealthAndContinuity must remain <= 1910 lines", lines.size() <= 1910);
+            }
+            String full = String.join("\n", lines);
+            assertFalse(relName + " must not contain XC_MethodReplacement", full.contains("XC_MethodReplacement"));
+            assertFalse(relName + " must not contain em dash", full.contains("\u2014"));
+        }
     }
 }

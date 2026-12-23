@@ -28,6 +28,25 @@ final class WgHubLeaseStore {
     static final String PREF_PROFILE_SIG = "leaseProfileSig";
     static final String PREF_HS_HEALTHY = "leaseHsHealthy";
     static final String PREF_UPDATED_BOOT_MS = "leaseUpdatedBootMs";
+    static final String PREF_SOCKS_PASS_HASH = "socksPassHash";
+
+    static String computeSocksPassHash(String plainPass) {
+        if (plainPass == null || plainPass.isEmpty()) {
+            return "";
+        }
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] d = md.digest(plainPass.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(d.length * 2);
+            for (byte b : d) {
+                hex.append(Character.forDigit((b >>> 4) & 0x0f, 16));
+                hex.append(Character.forDigit(b & 0x0f, 16));
+            }
+            return hex.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
 
     private static final Object LOCK = new Object();
     private static final Object HEARTBEAT_LOCK = new Object();
@@ -297,6 +316,7 @@ final class WgHubLeaseStore {
                 .remove("profileName")
                 .remove("socksUser")
                 .remove("socksPass")
+                .remove(PREF_SOCKS_PASS_HASH)
                 .remove("lastHsSec")
                 .remove("hsHealthy")
                 .remove("updatedAt")
@@ -324,6 +344,29 @@ final class WgHubLeaseStore {
             boolean allowPreempt,
             BootClock clock
     ) {
+        return claimOrRegisterAtomic(
+                sp, ownerPkg, port, reqEpoch, ttlMs, sig, profileId, profileName,
+                socksUser, encSocksPass, "", lastHsSec, hsHealthy, allowPreempt, clock
+        );
+    }
+
+    static ClaimResult claimOrRegisterAtomic(
+            SharedPreferences sp,
+            String ownerPkg,
+            int port,
+            long reqEpoch,
+            long ttlMs,
+            String sig,
+            String profileId,
+            String profileName,
+            String socksUser,
+            String encSocksPass,
+            String socksPassHash,
+            long lastHsSec,
+            boolean hsHealthy,
+            boolean allowPreempt,
+            BootClock clock
+    ) {
         if (sp == null || ttlMs <= 0L || ttlMs > MAX_HUB_LEASE_TTL_MS
                 || (port != 0 && (port < 1 || port > 65535))
                 || !DaemonProcessHelper.isSafeToken(ownerPkg)) {
@@ -336,6 +379,7 @@ final class WgHubLeaseStore {
         String safeProfName = profileName != null ? profileName : "";
         String safeUser = socksUser != null ? socksUser : "";
         String safeEncPass = encSocksPass != null ? encSocksPass : "";
+        String safePassHash = socksPassHash != null ? socksPassHash : "";
         synchronized (LOCK) {
             LeaseSnapshot snap = readSnapshotLocked(sp);
             long high = Math.max(snap.leaderEpoch, snap.revokedEpoch);
@@ -364,14 +408,24 @@ final class WgHubLeaseStore {
                 }
                 effEpoch = reqEpoch;
             }
+            boolean passChanged;
+            if (!safePassHash.isEmpty()) {
+                String storedHash = sp.getString(PREF_SOCKS_PASS_HASH, "");
+                passChanged = !java.security.MessageDigest.isEqual(
+                        safePassHash.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        (storedHash != null ? storedHash : "").getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                );
+            } else {
+                passChanged = !safeEncPass.equals(sp.getString("socksPass", ""));
+            }
             boolean changed = sp.getInt("port", -1) != port
                     || !safeSig.equals(sp.getString("sig", ""))
                     || !ownerPkg.equals(sp.getString("owner", ""))
                     || !safeProfId.equals(sp.getString("profileId", ""))
                     || !safeUser.equals(sp.getString("socksUser", ""))
-                    || !safeEncPass.equals(sp.getString("socksPass", ""))
+                    || passChanged
                     || sp.getBoolean("hsHealthy", false) != hsHealthy;
-            sp.edit()
+            SharedPreferences.Editor ed = sp.edit()
                     .putString(PREF_OWNER_PKG, ownerPkg)
                     .putInt(PREF_PORT, Math.max(0, port))
                     .putLong(PREF_LEADER_EPOCH, effEpoch)
@@ -390,8 +444,13 @@ final class WgHubLeaseStore {
                     .putLong("lastHsSec", lastHsSec)
                     .putBoolean("hsHealthy", hsHealthy)
                     .putLong("updatedAt", System.currentTimeMillis())
-                    .putLong("updatedBootMs", now)
-                    .apply();
+                    .putLong("updatedBootMs", now);
+            if (!safePassHash.isEmpty()) {
+                ed.putString(PREF_SOCKS_PASS_HASH, safePassHash);
+            } else {
+                ed.remove(PREF_SOCKS_PASS_HASH);
+            }
+            ed.apply();
             return new ClaimResult(true, changed, effEpoch, snap.revokedEpoch, expiresAt, "");
         }
     }
@@ -651,16 +710,7 @@ final class WgHubLeaseStore {
         }
         if (!ok) {
             long revokeTarget = Math.max(revokedEpoch, epoch);
-            try {
-                if (NativeBridgeLoader.isLoaded()) {
-                    Wgbridge.revokeHubLease(revokeTarget);
-                }
-            } catch (Throwable ignored) {
-            }
-            WireGuardManager.sLocalHubLeaseEpoch = 0L;
-            WireGuardManager.sLastHubLeaseRenewBootMs = 0L;
-            stopLeaseHeartbeat();
-            WgSharedHubAndVoip.yieldLocalTunnelForForegroundClient(appCtx);
+            WgSharedHubAndVoip.yieldLocalTunnelForForegroundClient(appCtx, revokeTarget);
             return -1L;
         }
         try {

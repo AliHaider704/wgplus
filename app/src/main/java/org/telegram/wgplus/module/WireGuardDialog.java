@@ -76,6 +76,10 @@ public final class WireGuardDialog {
         return d != null && d.isShowing();
     }
 
+    static boolean isDialogShowing() {
+        return hasActiveDialog();
+    }
+
     private WireGuardDialog() {
     }
 
@@ -361,6 +365,8 @@ public final class WireGuardDialog {
             });
         });
 
+        WgSpeedBooster.refreshConflictForDialogAsync(activityContext, mainHandler, dialog, renderRef[0]);
+
         final android.database.ContentObserver syncObserver = WgDialogWidgets.registerDebouncedSyncObserver(
                 activityContext,
                 mainHandler,
@@ -541,7 +547,7 @@ public final class WireGuardDialog {
             body.addView(approvalBanner, createCardMarginParams(ctx, 10));
         }
 
-        LinearLayout conflictBanner = WgSpeedBooster.createConflictBannerIfNeeded(ctx, isAr, theme);
+        LinearLayout conflictBanner = WgSpeedBooster.createConflictBannerIfNeeded(ctx, isAr, theme, rebuildUi);
         if (conflictBanner != null) {
             body.addView(conflictBanner, createCardMarginParams(ctx, 10));
         }

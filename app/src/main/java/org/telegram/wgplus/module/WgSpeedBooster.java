@@ -131,13 +131,210 @@ final class WgSpeedBooster {
         }
     }
 
+    interface IntFieldWriter {
+        void setInt(Object target, String field, int value);
+    }
+
+    /**
+     * Captures pre-boost FileLoadOperation field baseline and our last stamped values so
+     * re-entrant updateParams / updateDownloadByteBudget hooks restore exact original state.
+     */
+    static final class StampedBaseline {
+        final int chunkSmall;
+        final int chunkBig;
+        final int chunkAnim;
+        final int maxReqs;
+        final int maxReqsBig;
+        final int maxReqsAnim;
+        final int bigFileSizeFrom;
+        final int downloadConnectionsCount;
+        final boolean hasBigFields;
+        final boolean hasConnsField;
+
+        volatile int stampedChunkSmall;
+        volatile int stampedChunkBig;
+        volatile int stampedMaxReqs;
+        volatile int stampedMaxReqsBig;
+        volatile int stampedConns;
+
+        StampedBaseline(
+                int chunkSmall,
+                int chunkBig,
+                int chunkAnim,
+                int maxReqs,
+                int maxReqsBig,
+                int maxReqsAnim,
+                int bigFileSizeFrom,
+                int downloadConnectionsCount,
+                boolean hasBigFields,
+                boolean hasConnsField
+        ) {
+            this.chunkSmall = chunkSmall;
+            this.chunkBig = chunkBig;
+            this.chunkAnim = chunkAnim;
+            this.maxReqs = maxReqs;
+            this.maxReqsBig = maxReqsBig;
+            this.maxReqsAnim = maxReqsAnim;
+            this.bigFileSizeFrom = bigFileSizeFrom;
+            this.downloadConnectionsCount = downloadConnectionsCount;
+            this.hasBigFields = hasBigFields;
+            this.hasConnsField = hasConnsField;
+        }
+
+        void recordStamped(int chunkSmall, int chunkBig, int maxReqs, int maxReqsBig, int conns) {
+            this.stampedChunkSmall = chunkSmall;
+            this.stampedChunkBig = chunkBig;
+            this.stampedMaxReqs = maxReqs;
+            this.stampedMaxReqsBig = maxReqsBig;
+            this.stampedConns = conns;
+        }
+
+        void restoreAll(Object op, IntFieldWriter writer) {
+            if (op == null || writer == null) {
+                return;
+            }
+            writer.setInt(op, "downloadChunkSize", chunkSmall);
+            writer.setInt(op, "maxDownloadRequests", maxReqs);
+            writer.setInt(op, "bigFileSizeFrom", bigFileSizeFrom);
+            if (hasBigFields) {
+                writer.setInt(op, "downloadChunkSizeBig", chunkBig);
+                writer.setInt(op, "downloadChunkSizeAnimation", chunkAnim);
+                writer.setInt(op, "maxDownloadRequestsBig", maxReqsBig);
+                writer.setInt(op, "maxDownloadRequestsAnimation", maxReqsAnim);
+            }
+            if (hasConnsField) {
+                writer.setInt(op, "downloadConnectionsCount", downloadConnectionsCount);
+            }
+        }
+
+        void restoreConnections(Object op, IntFieldWriter writer) {
+            if (op == null || writer == null || !hasConnsField) {
+                return;
+            }
+            writer.setInt(op, "downloadConnectionsCount", downloadConnectionsCount);
+        }
+    }
+
+    /**
+     * Bounded per-thread depth stack tracking whether stock updateParams executed per frame.
+     */
+    static final class UpdateParamsStack {
+        static final int MAX_DEPTH = 16;
+        int depth = 0;
+        final boolean[] entered = new boolean[MAX_DEPTH];
+
+        void push() {
+            int idx = depth;
+            depth = idx + 1;
+            if (idx < MAX_DEPTH) {
+                entered[idx] = false;
+            }
+        }
+
+        void markEntered() {
+            int idx = depth - 1;
+            if (idx >= 0 && idx < MAX_DEPTH) {
+                entered[idx] = true;
+            }
+        }
+
+        boolean pop() {
+            if (depth <= 0) {
+                return false;
+            }
+            int idx = --depth;
+            if (idx < MAX_DEPTH) {
+                boolean val = entered[idx];
+                entered[idx] = false;
+                return val;
+            }
+            return false;
+        }
+
+        boolean isEmpty() {
+            return depth <= 0;
+        }
+    }
+
+    private static final ThreadLocal<UpdateParamsStack> sUpdateParamsStack = new ThreadLocal<>();
+    private static final ThreadLocal<Integer> sInspectDepth = new ThreadLocal<>();
+
+    static void pushUpdateParamsFrame() {
+        UpdateParamsStack stack = sUpdateParamsStack.get();
+        if (stack == null) {
+            stack = new UpdateParamsStack();
+            sUpdateParamsStack.set(stack);
+        }
+        stack.push();
+    }
+
+    static void markUpdateParamsEntered() {
+        UpdateParamsStack stack = sUpdateParamsStack.get();
+        if (stack != null) {
+            stack.markEntered();
+        }
+    }
+
+    static boolean popUpdateParamsFrame() {
+        UpdateParamsStack stack = sUpdateParamsStack.get();
+        if (stack == null) {
+            return false;
+        }
+        boolean entered = stack.pop();
+        if (stack.isEmpty()) {
+            sUpdateParamsStack.remove();
+        }
+        return entered;
+    }
+
+    static int getUpdateParamsDepthForTest() {
+        UpdateParamsStack stack = sUpdateParamsStack.get();
+        return stack != null ? stack.depth : 0;
+    }
+
+    static boolean enterInspectGuard() {
+        Integer cur = sInspectDepth.get();
+        if (cur != null && cur > 0) {
+            return false;
+        }
+        sInspectDepth.set(1);
+        return true;
+    }
+
+    static void exitInspectGuard() {
+        sInspectDepth.remove();
+    }
+
     private static volatile boolean sAppInForeground = false;
     private static volatile boolean sExternalFieldConflict = false;
     private static volatile boolean sExternalPrefConflict = false;
     private static volatile String sExternalConflictSource = "";
     private static final String KEY_LAST_CONFLICT_ACTIVE = "wg_last_speed_conflict_active";
+    static final String KEY_CONFLICT_SNOOZE_SIG = "wg_speed_conflict_snooze_sig";
+    static final String KEY_CONFLICT_SNOOZE_UNTIL_MS = "wg_speed_conflict_snooze_until_ms";
+    static final long CONFLICT_SNOOZE_DURATION_MS = 24L * 60L * 60L * 1000L;
     private static final long CONFLICT_PREF_TTL_MS = 60_000L;
+    private static final long FIELD_CONFLICT_CLEAR_MS = 5_000L;
+    static final long AUTO_CONFLICT_RESOLVED_COOLDOWN_MS = 30_000L;
+    private static final class SnoozeSnapshot {
+        final String sig;
+        final long untilMs;
+
+        SnoozeSnapshot(String sig, long untilMs) {
+            this.sig = sig != null ? sig : "";
+            this.untilMs = untilMs;
+        }
+    }
+
+    private static final Object CONFLICT_STATE_LOCK = new Object();
+    private static final Object SNOOZE_LOCK = new Object();
+    private static long sFieldConflictGen = 0L;
+    private static long sSnoozeGen = 0L;
     private static volatile long sLastPrefScanElapsedMs = 0L;
+    private static volatile long sLastFieldConflictElapsedMs = 0L;
+    private static volatile long sLastAutoResolvedElapsedMs = 0L;
+    private static volatile int sLastSyncedEngineLock = -1;
+    private static volatile SnoozeSnapshot sCachedSnooze = new SnoozeSnapshot("", 0L);
     private static volatile boolean sCachedSingleChannelCloudflare = false;
     private static volatile int sLastConflictState = -1;
     private static volatile long sLastReminderShownMs = 0L;
@@ -163,6 +360,131 @@ final class WgSpeedBooster {
     private WgSpeedBooster() {
     }
 
+    private static long safeElapsedRealtimeMs() {
+        try {
+            return SystemClock.elapsedRealtime();
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    static boolean isSignatureSnoozed(
+            String currentSig,
+            String snoozedSig,
+            long snoozeUntilWallMs,
+            long nowWallMs
+    ) {
+        return currentSig != null
+                && !currentSig.isEmpty()
+                && currentSig.equals(snoozedSig)
+                && nowWallMs < snoozeUntilWallMs;
+    }
+
+    static void snoozeConflictSignature(Context ctx, String sig, long nowWallMs) {
+        if (sig == null || sig.isEmpty()) {
+            return;
+        }
+        long until = nowWallMs + CONFLICT_SNOOZE_DURATION_MS;
+        synchronized (SNOOZE_LOCK) {
+            sSnoozeGen++;
+            sCachedSnooze = new SnoozeSnapshot(sig, until);
+            if (ctx != null) {
+                WireGuardManager.getPrefs(ctx).edit()
+                        .putString(KEY_CONFLICT_SNOOZE_SIG, sig)
+                        .putLong(KEY_CONFLICT_SNOOZE_UNTIL_MS, until)
+                        .apply();
+            }
+        }
+    }
+
+    static void clearConflictSnooze(Context ctx) {
+        synchronized (SNOOZE_LOCK) {
+            sSnoozeGen++;
+            sCachedSnooze = new SnoozeSnapshot("", 0L);
+            if (ctx != null) {
+                WireGuardManager.getPrefs(ctx).edit()
+                        .remove(KEY_CONFLICT_SNOOZE_SIG)
+                        .remove(KEY_CONFLICT_SNOOZE_UNTIL_MS)
+                        .apply();
+            }
+        }
+    }
+
+    static boolean isCurrentConflictSnoozed(Context ctx) {
+        String curSig = WgSpeedConflictScanner.getLastScanReport().signature;
+        if (curSig == null || curSig.isEmpty()) {
+            return false;
+        }
+        long nowWall = System.currentTimeMillis();
+        SnoozeSnapshot snap = sCachedSnooze;
+        if (ctx != null && !WgLspScopeProbe.isMainThread()) {
+            synchronized (SNOOZE_LOCK) {
+                try {
+                    android.content.SharedPreferences sp = WireGuardManager.getPrefs(ctx);
+                    snap = new SnoozeSnapshot(
+                            sp.getString(KEY_CONFLICT_SNOOZE_SIG, ""),
+                            sp.getLong(KEY_CONFLICT_SNOOZE_UNTIL_MS, 0L)
+                    );
+                    sCachedSnooze = snap;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return isSignatureSnoozed(curSig, snap.sig, snap.untilMs, nowWall);
+    }
+
+    static boolean canShowSpeedConflictModal(
+            boolean appInForeground,
+            boolean conflictActive,
+            boolean updateBlocked,
+            boolean pendingApproval,
+            boolean mainDialogShowing,
+            boolean snoozed
+    ) {
+        return appInForeground
+                && conflictActive
+                && !updateBlocked
+                && !pendingApproval
+                && !mainDialogShowing
+                && !snoozed;
+    }
+
+    static boolean canFireAutoConflictResolved(
+            long lastFiredElapsedMs,
+            long nowElapsedMs,
+            boolean userInitiated
+    ) {
+        if (userInitiated || lastFiredElapsedMs <= 0L) {
+            return true;
+        }
+        return (nowElapsedMs - lastFiredElapsedMs) >= AUTO_CONFLICT_RESOLVED_COOLDOWN_MS;
+    }
+
+    static void resetTestStateForUnitTest() {
+        synchronized (CONFLICT_STATE_LOCK) {
+            sExternalFieldConflict = false;
+            sExternalPrefConflict = false;
+            sExternalConflictSource = "";
+            sLastFieldConflictElapsedMs = 0L;
+            sFieldConflictGen = 0L;
+        }
+        synchronized (SNOOZE_LOCK) {
+            sSnoozeGen = 0L;
+            sCachedSnooze = new SnoozeSnapshot("", 0L);
+        }
+        sLastPrefScanElapsedMs = 0L;
+        sLastAutoResolvedElapsedMs = 0L;
+        sLastSyncedEngineLock = -1;
+        sLastConflictState = -1;
+        sSkippedByConflict.set(0L);
+    }
+
+    static long getFieldConflictGenForTest() {
+        synchronized (CONFLICT_STATE_LOCK) {
+            return sFieldConflictGen;
+        }
+    }
+
     static void setAppContext(Context hostCtx) {
         if (hostCtx != null) {
             sAppContext = hostCtx.getApplicationContext() != null ? hostCtx.getApplicationContext() : hostCtx;
@@ -177,16 +499,22 @@ final class WgSpeedBooster {
         if (fieldCheck == null) {
             return;
         }
-        sExternalFieldConflict = fieldCheck.conflict;
-        if (fieldCheck.conflict) {
-            sExternalConflictSource = fieldCheck.sourceLabel;
-        } else if (!sExternalPrefConflict) {
-            sExternalConflictSource = "";
+        synchronized (CONFLICT_STATE_LOCK) {
+            sFieldConflictGen++;
+            sExternalFieldConflict = fieldCheck.conflict;
+            if (fieldCheck.conflict) {
+                sLastFieldConflictElapsedMs = safeElapsedRealtimeMs();
+                sExternalConflictSource = fieldCheck.sourceLabel;
+            } else if (!sExternalPrefConflict) {
+                sExternalConflictSource = "";
+            }
         }
     }
 
     static boolean hasAnyExternalConflictFlag() {
-        return sExternalFieldConflict || sExternalPrefConflict;
+        synchronized (CONFLICT_STATE_LOCK) {
+            return sExternalFieldConflict || sExternalPrefConflict;
+        }
     }
 
     static boolean isEnabled(Context ctx) {
@@ -205,17 +533,25 @@ final class WgSpeedBooster {
     }
 
     static boolean isExternalConflictActive(Context ctx) {
-        refreshHostPrefConflict(ctx);
+        if (WgLspScopeProbe.isMainThread()) {
+            refreshHostPrefConflictIfStale(ctx);
+            return sExternalFieldConflict || sExternalPrefConflict;
+        }
+        refreshHostPrefConflict(ctx, false);
         boolean active = sExternalFieldConflict || sExternalPrefConflict;
-        syncConflictStateAndHandleTransition(ctx, active);
+        syncConflictStateAndHandleTransition(ctx, active, false);
         return active;
     }
 
     static boolean isExternalConflictActiveIfStale(Context ctx) {
-        long now = SystemClock.elapsedRealtime();
+        if (WgLspScopeProbe.isMainThread()) {
+            refreshHostPrefConflictIfStale(ctx);
+            return sExternalFieldConflict || sExternalPrefConflict;
+        }
+        long now = safeElapsedRealtimeMs();
         long prev = sLastPrefScanElapsedMs;
         if (prev <= 0L || (now - prev) >= CONFLICT_PREF_TTL_MS) {
-            refreshHostPrefConflict(ctx);
+            refreshHostPrefConflict(ctx, false);
             updateCachedSingleChannelCloudflare(ctx);
         }
         return sExternalFieldConflict || sExternalPrefConflict;
@@ -225,7 +561,12 @@ final class WgSpeedBooster {
         return prevState == 1 && !nowActive;
     }
 
-    private static synchronized void syncConflictStateAndHandleTransition(Context ctx, boolean active) {
+    private static synchronized void syncConflictStateAndHandleTransition(
+            Context ctx,
+            boolean active,
+            boolean userInitiated
+    ) {
+        active = hasAnyExternalConflictFlag();
         syncConflictLockToEngine(active);
         if (ctx == null) {
             sLastConflictState = active ? 1 : 0;
@@ -244,15 +585,23 @@ final class WgSpeedBooster {
         sLastConflictState = nextState;
         WireGuardManager.getPrefs(appCtx).edit().putBoolean(KEY_LAST_CONFLICT_ACTIVE, active).apply();
         if (shouldTriggerConflictResolved(prevState, active)) {
-            onExternalConflictResolved(appCtx, "speed_conflict_resolved");
+            onExternalConflictResolved(appCtx, "speed_conflict_resolved", userInitiated);
         }
     }
 
-    private static void onExternalConflictResolved(Context appCtx, String reason) {
+    private static void onExternalConflictResolved(Context appCtx, String reason, boolean userInitiated) {
         dismissReminderDialog();
         resetSkippedConflictCounter();
-        setEnabled(appCtx, true);
+        clearConflictSnooze(appCtx);
+        if (!isEnabled(appCtx)) {
+            setEnabled(appCtx, true);
+        }
         syncConflictLockToEngine(false);
+        long now = safeElapsedRealtimeMs();
+        if (!canFireAutoConflictResolved(sLastAutoResolvedElapsedMs, now, userInitiated)) {
+            return;
+        }
+        sLastAutoResolvedElapsedMs = now;
         String pkg = appCtx.getPackageName();
         if ("org.telegram.wgplus.module".equals(pkg)) {
             KeepaliveStatusProvider.invalidateExternalSpeedConflictCache();
@@ -280,9 +629,14 @@ final class WgSpeedBooster {
     }
 
     private static void syncConflictLockToEngine(boolean conflictActive) {
+        int next = conflictActive ? 1 : 0;
+        if (sLastSyncedEngineLock == next) {
+            return;
+        }
         try {
             if (NativeBridgeLoader.isLoaded()) {
                 Wgbridge.setExternalSpeedConflictLock(conflictActive);
+                sLastSyncedEngineLock = next;
             }
         } catch (Throwable ignored) {
         }
@@ -406,6 +760,40 @@ final class WgSpeedBooster {
     }
 
     /**
+     * 9-arg overload tolerating stock Telegram Premium download limits when a local-premium
+     * mod toggle (e.g. TeleVip Premium) is active, while still catching real external boosters.
+     */
+    static ConflictCheckResult evaluateExternalFieldConflict(
+            int chunkSmall,
+            int chunkBig,
+            int maxReqs,
+            int maxReqsBig,
+            int downloadConns,
+            boolean useByteBudget,
+            boolean isPremium,
+            boolean localPremiumActive,
+            boolean stockMethodEntered
+    ) {
+        boolean effectivePremium = isPremium || localPremiumActive;
+        if (!stockMethodEntered) {
+            return new ConflictCheckResult(true, "External Xposed speed hook");
+        }
+        if (chunkBig > STOCK_MAX_CHUNK_BIG || chunkSmall > STOCK_CHUNK_SMALL) {
+            return new ConflictCheckResult(true, "External chunk boost");
+        }
+        if (maxReqs > STOCK_MAX_REQS || maxReqsBig > STOCK_MAX_REQS) {
+            return new ConflictCheckResult(true, "External request boost");
+        }
+        if (!effectivePremium && !useByteBudget && (maxReqs > 4 || maxReqsBig > 4)) {
+            return new ConflictCheckResult(true, "External speed hook");
+        }
+        if (downloadConns > STOCK_CONN_MAX || (!effectivePremium && useByteBudget && downloadConns > 2)) {
+            return new ConflictCheckResult(true, "External connection boost");
+        }
+        return new ConflictCheckResult(false, "");
+    }
+
+    /**
      * Scans host preferences, dynamic shared_prefs XMLs, and Xposed hook tables strictly for
      * explicitly enabled speed-boosting toggles (e.g. TeleVip DownloadSpeed=true or active TeleSpeed hooks).
      */
@@ -418,7 +806,7 @@ final class WgSpeedBooster {
     }
 
     static void refreshHostPrefConflictIfStale(Context ctx) {
-        long now = SystemClock.elapsedRealtime();
+        long now = safeElapsedRealtimeMs();
         long prev = sLastPrefScanElapsedMs;
         if (prev > 0L && (now - prev) < CONFLICT_PREF_TTL_MS) {
             return;
@@ -476,19 +864,67 @@ final class WgSpeedBooster {
     }
 
     static void refreshHostPrefConflict(Context ctx) {
-        sLastPrefScanElapsedMs = SystemClock.elapsedRealtime();
-        boolean wasPrefConflict = sExternalPrefConflict;
+        refreshHostPrefConflict(ctx, false);
+    }
+
+    static void refreshHostPrefConflict(Context ctx, boolean forceClearFieldLatch) {
+        if (WgLspScopeProbe.isMainThread()) {
+            final Context appCtx = ctx != null ? ctx : sAppContext;
+            WireGuardManager.getGuardianExecutor().execute(() -> refreshHostPrefConflict(appCtx, forceClearFieldLatch));
+            return;
+        }
+        long now = safeElapsedRealtimeMs();
+        sLastPrefScanElapsedMs = now;
+        final boolean wasPrefConflict;
+        final long genBefore;
+        synchronized (CONFLICT_STATE_LOCK) {
+            wasPrefConflict = sExternalPrefConflict;
+            genBefore = sFieldConflictGen;
+        }
         ConflictCheckResult res = evaluateHostPreferences(ctx);
-        sExternalPrefConflict = res.conflict;
-        if (wasPrefConflict && !res.conflict) {
-            sExternalFieldConflict = false;
+        final boolean effectiveActive;
+        synchronized (CONFLICT_STATE_LOCK) {
+            sExternalPrefConflict = res.conflict;
+            // Only clear sExternalFieldConflict if no newer field-conflict observation raced with evaluateHostPreferences().
+            if (!res.conflict && sFieldConflictGen == genBefore && (forceClearFieldLatch || wasPrefConflict
+                    || (sExternalFieldConflict && (now - sLastFieldConflictElapsedMs) >= FIELD_CONFLICT_CLEAR_MS))) {
+                sExternalFieldConflict = false;
+            }
+            if (res.conflict) {
+                sExternalConflictSource = res.sourceLabel;
+            } else if (!sExternalFieldConflict) {
+                sExternalConflictSource = "";
+            }
+            effectiveActive = sExternalFieldConflict || sExternalPrefConflict;
         }
-        if (res.conflict) {
-            sExternalConflictSource = res.sourceLabel;
-        } else if (!sExternalFieldConflict) {
-            sExternalConflictSource = "";
+        syncConflictStateAndHandleTransition(ctx, effectiveActive, false);
+    }
+
+    static void refreshConflictForDialogAsync(
+            final Context ctx,
+            final Handler mainHandler,
+            final AlertDialog dialog,
+            final Runnable onChangedMain
+    ) {
+        if (ctx == null || mainHandler == null || onChangedMain == null) {
+            return;
         }
-        syncConflictStateAndHandleTransition(ctx, sExternalFieldConflict || sExternalPrefConflict);
+        final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        final boolean beforeActive = sExternalFieldConflict || sExternalPrefConflict;
+        final String beforeSig = WgSpeedConflictScanner.getLastScanReport().signature;
+        WireGuardManager.getGuardianExecutor().execute(() -> {
+            refreshHostPrefConflict(appCtx, false);
+            boolean afterActive = sExternalFieldConflict || sExternalPrefConflict;
+            String afterSig = WgSpeedConflictScanner.getLastScanReport().signature;
+            if (beforeActive != afterActive || !beforeSig.equals(afterSig)) {
+                mainHandler.post(() -> {
+                    if (dialog != null && !dialog.isShowing()) {
+                        return;
+                    }
+                    onChangedMain.run();
+                });
+            }
+        });
     }
 
     static void onActivityResumed(Activity activity) {
@@ -499,7 +935,9 @@ final class WgSpeedBooster {
         sCurrentActivity = new WeakReference<>(activity);
         setAppContext(activity);
         WireGuardManager.getGuardianExecutor().execute(() -> {
-            if (isExternalConflictActive(sAppContext)) {
+            WgSpeedConflictScanner.invalidateCaches();
+            refreshHostPrefConflict(sAppContext, true);
+            if (sExternalFieldConflict || sExternalPrefConflict) {
                 scheduleReminderIfDue();
             } else {
                 dismissReminderDialog();
@@ -523,10 +961,18 @@ final class WgSpeedBooster {
     }
 
     static void scheduleReminderIfDue() {
-        if (!sAppInForeground) {
+        boolean conflictActive = sExternalFieldConflict || sExternalPrefConflict;
+        if (!canShowSpeedConflictModal(
+                sAppInForeground,
+                conflictActive,
+                UpdateGate.isUpdateBlocked(),
+                WgSyncAndCreds.isProviderApprovalRequired(),
+                WireGuardDialog.isDialogShowing(),
+                isCurrentConflictSnoozed(sAppContext)
+        )) {
             return;
         }
-        long now = SystemClock.elapsedRealtime();
+        long now = safeElapsedRealtimeMs();
         if (sLastReminderShownMs != 0L && (now - sLastReminderShownMs) < REMINDER_INTERVAL_MS) {
             scheduleNextForegroundCheckLocked();
             return;
@@ -539,9 +985,11 @@ final class WgSpeedBooster {
         if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
             return;
         }
-        sLastReminderShownMs = now;
+        final WgSpeedConflictScanner.ScanReport preScanned = WgLspScopeProbe.isMainThread()
+                ? WgSpeedConflictScanner.getLastScanReport()
+                : WgSpeedConflictScanner.scan(sAppContext != null ? sAppContext : act);
         if (sMainHandler != null) {
-            sMainHandler.post(() -> showConflictReminderModal(act));
+            sMainHandler.post(() -> showConflictReminderModal(act, preScanned));
         }
     }
 
@@ -561,11 +1009,65 @@ final class WgSpeedBooster {
         });
     }
 
-    private static void showConflictReminderModal(Activity act) {
+    private static void recheckConflictAsync(Context ctx, boolean isAr, Runnable onDismissOrDoneMain) {
+        if (ctx == null) {
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        WireGuardManager.getGuardianExecutor().execute(() -> {
+            WgSpeedConflictScanner.invalidateCaches();
+            if ("org.telegram.wgplus.module".equals(appCtx.getPackageName())) {
+                KeepaliveStatusProvider.invalidateExternalSpeedConflictCache();
+            }
+            final long genBefore;
+            synchronized (CONFLICT_STATE_LOCK) {
+                sExternalFieldConflict = false;
+                genBefore = sFieldConflictGen;
+            }
+            resetSkippedConflictCounter();
+            WgSpeedConflictScanner.ScanReport fresh = WgSpeedConflictScanner.scan(appCtx);
+            final boolean effectiveActive;
+            synchronized (CONFLICT_STATE_LOCK) {
+                sExternalPrefConflict = fresh.conflict;
+                if (fresh.conflict) {
+                    sExternalConflictSource = fresh.sourceLabel;
+                } else if (!sExternalFieldConflict || sFieldConflictGen == genBefore) {
+                    sExternalFieldConflict = false;
+                    sExternalConflictSource = "";
+                }
+                effectiveActive = sExternalFieldConflict || sExternalPrefConflict;
+            }
+            sLastPrefScanElapsedMs = safeElapsedRealtimeMs();
+            syncConflictStateAndHandleTransition(appCtx, effectiveActive, true);
+            if (sMainHandler != null) {
+                sMainHandler.post(() -> {
+                    Toast.makeText(
+                            appCtx,
+                            effectiveActive
+                                    ? (isAr ? "لا يزال خيار التسريع الخارجي مفعل\u064B\u0627." : "External speed option is still active.")
+                                    : (isAr ? "تم التحقق: لا يوجد تعارض في التسريع." : "Verified: no speed conflict detected."),
+                            Toast.LENGTH_SHORT
+                    ).show();
+                    if (onDismissOrDoneMain != null) {
+                        onDismissOrDoneMain.run();
+                    }
+                });
+            }
+        });
+    }
+
+    private static void showConflictReminderModal(Activity act, WgSpeedConflictScanner.ScanReport preScanned) {
         if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
             return;
         }
-        if (!sExternalFieldConflict && !sExternalPrefConflict) {
+        if (!canShowSpeedConflictModal(
+                sAppInForeground,
+                sExternalFieldConflict || sExternalPrefConflict,
+                UpdateGate.isUpdateBlocked(),
+                WgSyncAndCreds.isProviderApprovalRequired(),
+                WireGuardDialog.isDialogShowing(),
+                isCurrentConflictSnoozed(sAppContext)
+        )) {
             return;
         }
         AlertDialog existing = sActiveReminderDialog.get();
@@ -574,7 +1076,9 @@ final class WgSpeedBooster {
         }
         final boolean isAr = WireGuardManager.isArabic(act);
         final WgTheme theme = WgTheme.of(WireGuardManager.isDarkTheme(act));
-        final WgSpeedConflictScanner.ScanReport scan = WgSpeedConflictScanner.scan(act);
+        final WgSpeedConflictScanner.ScanReport scan = preScanned != null
+                ? preScanned
+                : WgSpeedConflictScanner.getLastScanReport();
 
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -592,7 +1096,10 @@ final class WgSpeedBooster {
 
         TextView body = new TextView(act);
         WgDialogWidgets.applyProseTextStyle(body, isAr, theme.textSecondary, 13f, false);
-        body.setText(conflictBannerBody(isAr, getConflictSourceLabel()));
+        String modalSrc = (scan.sourceLabel != null && !scan.sourceLabel.isEmpty())
+                ? scan.sourceLabel
+                : getConflictSourceLabel();
+        body.setText(conflictBannerBody(isAr, modalSrc));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
@@ -615,25 +1122,76 @@ final class WgSpeedBooster {
         );
         pLp.topMargin = WgTheme.dp(act, 14);
         primaryBtn.setOnClickListener(v -> {
-            if (scan.canDisableInApp && WgSpeedConflictScanner.disableConflictOptionInApp(act, scan)) {
-                sExternalFieldConflict = false;
-                sExternalPrefConflict = false;
-                sExternalConflictSource = "";
-                setEnabled(act, true);
-                syncConflictStateAndHandleTransition(act, false);
-                modal.dismiss();
-                Toast.makeText(
-                        act,
-                        isAr ? "تم إيقاف خيار التسريع الخارجي واستعادة الوضع الافتراضي." : "External speed option turned off; built-in boost restored.",
-                        Toast.LENGTH_SHORT
-                ).show();
+            if (scan.canDisableInApp) {
+                primaryBtn.setEnabled(false);
+                final Context appCtx = act.getApplicationContext() != null ? act.getApplicationContext() : act;
+                WireGuardManager.getGuardianExecutor().execute(() -> {
+                    boolean disabled = WgSpeedConflictScanner.disableConflictOptionInApp(appCtx, scan);
+                    if (disabled) {
+                        synchronized (CONFLICT_STATE_LOCK) {
+                            sFieldConflictGen++;
+                            sExternalFieldConflict = false;
+                            sExternalPrefConflict = false;
+                            sExternalConflictSource = "";
+                        }
+                        syncConflictStateAndHandleTransition(appCtx, false, true);
+                    }
+                    if (sMainHandler != null) {
+                        sMainHandler.post(() -> {
+                            boolean actDead = act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed());
+                            primaryBtn.setEnabled(true);
+                            if (disabled) {
+                                if (!actDead) {
+                                    try {
+                                        modal.dismiss();
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                                Toast.makeText(
+                                        appCtx,
+                                        isAr ? "تم إيقاف خيار التسريع الخارجي واستعادة الوضع الافتراضي." : "External speed option turned off; built-in boost restored.",
+                                        Toast.LENGTH_SHORT
+                                ).show();
+                            } else {
+                                Toast.makeText(
+                                        appCtx,
+                                        isAr ? "تعذر إيقاف خيار التسريع الخارجي تلقائي\u064B\u0627." : "Could not turn off the external speed option automatically.",
+                                        Toast.LENGTH_SHORT
+                                ).show();
+                            }
+                        });
+                    }
+                });
             } else {
-                sLastReminderShownMs = SystemClock.elapsedRealtime();
-                modal.dismiss();
+                sLastReminderShownMs = safeElapsedRealtimeMs();
+                try {
+                    modal.dismiss();
+                } catch (Throwable ignored) {
+                }
                 WgSpeedConflictScanner.openExternalModuleOrAppSettings(act, scan);
             }
         });
         box.addView(primaryBtn, pLp);
+
+        Button recheckBtn = WgDialogWidgets.createSecondaryButton(act, conflictModalRecheckBtn(isAr), theme);
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        rLp.topMargin = WgTheme.dp(act, 8);
+        recheckBtn.setOnClickListener(v -> {
+            recheckBtn.setEnabled(false);
+            recheckConflictAsync(act, isAr, () -> {
+                boolean actDead = act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed());
+                recheckBtn.setEnabled(true);
+                if (!actDead && !hasAnyExternalConflictFlag()) {
+                    try {
+                        modal.dismiss();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        });
+        box.addView(recheckBtn, rLp);
 
         Button laterBtn = WgDialogWidgets.createSecondaryButton(act, conflictModalLaterBtn(isAr), theme);
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
@@ -641,8 +1199,26 @@ final class WgSpeedBooster {
         );
         lLp.topMargin = WgTheme.dp(act, 8);
         laterBtn.setOnClickListener(v -> {
-            sLastReminderShownMs = SystemClock.elapsedRealtime();
-            modal.dismiss();
+            sLastReminderShownMs = safeElapsedRealtimeMs();
+            final String sigToSnooze = scan.signature;
+            final Context appCtx = act.getApplicationContext() != null ? act.getApplicationContext() : act;
+            final long nowWall = System.currentTimeMillis();
+            final long genAtClick;
+            synchronized (SNOOZE_LOCK) {
+                genAtClick = sSnoozeGen;
+            }
+            WireGuardManager.getGuardianExecutor().execute(() -> {
+                synchronized (SNOOZE_LOCK) {
+                    if (sSnoozeGen != genAtClick) {
+                        return;
+                    }
+                    snoozeConflictSignature(appCtx, sigToSnooze, nowWall);
+                }
+            });
+            try {
+                modal.dismiss();
+            } catch (Throwable ignored) {
+            }
         });
         box.addView(laterBtn, lLp);
 
@@ -656,18 +1232,28 @@ final class WgSpeedBooster {
         if (w != null) {
             w.setBackgroundDrawableResource(android.R.color.transparent);
         }
-        sActiveReminderDialog = new WeakReference<>(modal);
         try {
             modal.show();
+            sLastReminderShownMs = safeElapsedRealtimeMs();
+            sActiveReminderDialog = new WeakReference<>(modal);
         } catch (Throwable ignored) {
         }
     }
 
     static LinearLayout createConflictBannerIfNeeded(Context ctx, boolean isAr, WgTheme theme) {
-        if (!isExternalConflictActive(ctx)) {
+        return createConflictBannerIfNeeded(ctx, isAr, theme, null);
+    }
+
+    static LinearLayout createConflictBannerIfNeeded(
+            Context ctx,
+            boolean isAr,
+            WgTheme theme,
+            final Runnable onConflictChangedMain
+    ) {
+        if (!(sExternalFieldConflict || sExternalPrefConflict)) {
             return null;
         }
-        final WgSpeedConflictScanner.ScanReport scan = WgSpeedConflictScanner.scan(ctx);
+        final WgSpeedConflictScanner.ScanReport scan = WgSpeedConflictScanner.getLastScanReport();
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
@@ -684,7 +1270,10 @@ final class WgSpeedBooster {
 
         TextView body = new TextView(ctx);
         WgDialogWidgets.applyProseTextStyle(body, isAr, theme.textSecondary, 12.2f, false);
-        body.setText(conflictBannerBody(isAr, getConflictSourceLabel()));
+        String bannerSrc = (scan.sourceLabel != null && !scan.sourceLabel.isEmpty())
+                ? scan.sourceLabel
+                : getConflictSourceLabel();
+        body.setText(conflictBannerBody(isAr, bannerSrc));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
@@ -701,23 +1290,67 @@ final class WgSpeedBooster {
         );
         fLp.topMargin = WgTheme.dp(ctx, 8);
         fixBtn.setOnClickListener(v -> {
-            if (scan.canDisableInApp && WgSpeedConflictScanner.disableConflictOptionInApp(ctx, scan)) {
-                sExternalFieldConflict = false;
-                sExternalPrefConflict = false;
-                sExternalConflictSource = "";
-                setEnabled(ctx, true);
-                syncConflictStateAndHandleTransition(ctx, false);
-                card.setVisibility(View.GONE);
-                Toast.makeText(
-                        ctx,
-                        isAr ? "تم إيقاف خيار التسريع الخارجي واستعادة الوضع الافتراضي." : "External speed option turned off; built-in boost restored.",
-                        Toast.LENGTH_SHORT
-                ).show();
+            if (scan.canDisableInApp) {
+                fixBtn.setEnabled(false);
+                final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+                WireGuardManager.getGuardianExecutor().execute(() -> {
+                    boolean disabled = WgSpeedConflictScanner.disableConflictOptionInApp(appCtx, scan);
+                    if (disabled) {
+                        synchronized (CONFLICT_STATE_LOCK) {
+                            sFieldConflictGen++;
+                            sExternalFieldConflict = false;
+                            sExternalPrefConflict = false;
+                            sExternalConflictSource = "";
+                        }
+                        syncConflictStateAndHandleTransition(appCtx, false, true);
+                    }
+                    if (sMainHandler != null) {
+                        sMainHandler.post(() -> {
+                            fixBtn.setEnabled(true);
+                            if (disabled) {
+                                card.setVisibility(View.GONE);
+                                Toast.makeText(
+                                        appCtx,
+                                        isAr ? "تم إيقاف خيار التسريع الخارجي واستعادة الوضع الافتراضي." : "External speed option turned off; built-in boost restored.",
+                                        Toast.LENGTH_SHORT
+                                ).show();
+                                if (onConflictChangedMain != null) {
+                                    onConflictChangedMain.run();
+                                }
+                            } else {
+                                Toast.makeText(
+                                        appCtx,
+                                        isAr ? "تعذر إيقاف خيار التسريع الخارجي تلقائي\u064B\u0627." : "Could not turn off the external speed option automatically.",
+                                        Toast.LENGTH_SHORT
+                                ).show();
+                            }
+                        });
+                    }
+                });
             } else {
                 WgSpeedConflictScanner.openExternalModuleOrAppSettings(ctx, scan);
             }
         });
         card.addView(fixBtn, fLp);
+
+        Button recheckBtn = WgDialogWidgets.createSecondaryButton(ctx, conflictModalRecheckBtn(isAr), theme);
+        LinearLayout.LayoutParams rcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        rcLp.topMargin = WgTheme.dp(ctx, 6);
+        recheckBtn.setOnClickListener(v -> {
+            recheckBtn.setEnabled(false);
+            recheckConflictAsync(ctx, isAr, () -> {
+                recheckBtn.setEnabled(true);
+                if (!sExternalFieldConflict && !sExternalPrefConflict) {
+                    card.setVisibility(View.GONE);
+                    if (onConflictChangedMain != null) {
+                        onConflictChangedMain.run();
+                    }
+                }
+            });
+        });
+        card.addView(recheckBtn, rcLp);
         return card;
     }
 
@@ -1074,7 +1707,11 @@ final class WgSpeedBooster {
     }
 
     static String conflictModalLaterBtn(boolean ar) {
-        return ar ? "تذكيري لاحقًا" : "Remind Me Later";
+        return ar ? "تذكيري لاحق\u064B\u0627" : "Remind Me Later";
+    }
+
+    static String conflictModalRecheckBtn(boolean ar) {
+        return ar ? "إعادة الفحص" : "Re-check";
     }
 
     static String cloudflareProfileOnlyHint(boolean ar) {

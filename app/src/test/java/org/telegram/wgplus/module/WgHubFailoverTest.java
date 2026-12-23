@@ -703,4 +703,61 @@ public class WgHubFailoverTest {
         assertTrue("WgKeystoreCrypto must explicitly close raw fd", wkc.contains("Os.close(fd)"));
         assertTrue("WgKeystoreCrypto must pass O_NOFOLLOW", wkc.contains("OsConstants.O_NOFOLLOW"));
     }
+
+    @Test
+    public void testSocksPassHashDeduplicatesRandomIvCiphertexts() {
+        InMemoryPrefs sp = new InMemoryPrefs();
+        AtomicLong clockMs = new AtomicLong(10_000L);
+        WgHubLeaseStore.BootClock clock = clockMs::get;
+
+        String plainPass = "s3cr3t-socks-pass";
+        String hash = WgHubLeaseStore.computeSocksPassHash(plainPass);
+        assertEquals(64, hash.length());
+        assertEquals(hash, WgHubLeaseStore.computeSocksPassHash(plainPass));
+        assertFalse(hash.contains(plainPass));
+
+        WgHubLeaseStore.ClaimResult first = WgHubLeaseStore.claimOrRegisterAtomic(
+                sp, "org.telegram.plus", 48729, 0L, 10_000L, "sig1", "p1", "Main", "wg",
+                "enc:v1:randomIvA", hash, 100L, true, false, clock);
+        assertTrue(first.ok);
+        assertTrue(first.changed);
+        assertEquals(hash, sp.getString(WgHubLeaseStore.PREF_SOCKS_PASS_HASH, ""));
+        assertFalse(plainPass.equals(sp.getString(WgHubLeaseStore.PREF_SOCKS_PASS_HASH, "")));
+
+        // Same plaintext hash with different random-IV AES-GCM ciphertext MUST return changed == false
+        WgHubLeaseStore.ClaimResult repeat = WgHubLeaseStore.claimOrRegisterAtomic(
+                sp, "org.telegram.plus", 48729, first.leaderEpoch, 10_000L, "sig1", "p1", "Main", "wg",
+                "enc:v1:randomIvB", hash, 105L, true, false, clock);
+        assertTrue(repeat.ok);
+        assertFalse("Same socksPassHash with different ciphertext must not trigger changed=true", repeat.changed);
+
+        // Actually changing the password hash MUST return changed == true
+        String hash2 = WgHubLeaseStore.computeSocksPassHash("rotated-pass");
+        WgHubLeaseStore.ClaimResult rotated = WgHubLeaseStore.claimOrRegisterAtomic(
+                sp, "org.telegram.plus", 48729, first.leaderEpoch, 10_000L, "sig1", "p1", "Main", "wg",
+                "enc:v1:randomIvC", hash2, 110L, true, false, clock);
+        assertTrue(rotated.ok);
+        assertTrue(rotated.changed);
+        assertEquals(hash2, sp.getString(WgHubLeaseStore.PREF_SOCKS_PASS_HASH, ""));
+
+        // Empty socksPassHash must unconditionally remove stale PREF_SOCKS_PASS_HASH even when encPass is non-empty
+        WgHubLeaseStore.ClaimResult clearedHash = WgHubLeaseStore.claimOrRegisterAtomic(
+                sp, "org.telegram.plus", 48729, first.leaderEpoch, 10_000L, "sig1", "p1", "Main", "wg",
+                "enc:v1:legacyOnly", "", 112L, true, false, clock);
+        assertTrue(clearedHash.ok);
+        assertFalse("Empty socksPassHash must remove stale stored hash", sp.contains(WgHubLeaseStore.PREF_SOCKS_PASS_HASH));
+
+        // Clearing owner fields removes socksPassHash too
+        assertTrue(WgHubLeaseStore.clearIfOwnerAndPortMatches(sp, "org.telegram.plus", 48729));
+        assertFalse(sp.contains(WgHubLeaseStore.PREF_SOCKS_PASS_HASH));
+    }
+
+    @Test
+    public void testYieldNeverDisarmsWhenPreFencedEpochPositive() {
+        assertTrue(WgSharedHubAndVoip.shouldDisarmInsteadOfRevoke(0L, 0L));
+        assertFalse("preFencedEpoch > 0 must revoke instead of disarming even when prevEpoch == 0",
+                WgSharedHubAndVoip.shouldDisarmInsteadOfRevoke(0L, 7L));
+        assertFalse(WgSharedHubAndVoip.shouldDisarmInsteadOfRevoke(5L, 0L));
+        assertFalse(WgSharedHubAndVoip.shouldDisarmInsteadOfRevoke(5L, 9L));
+    }
 }

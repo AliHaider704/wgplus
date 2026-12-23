@@ -22,11 +22,10 @@ import de.robv.android.xposed.callbacks.XCallback;
  */
 final class WgSpeedHooks {
 
-    private static final Map<Object, Boolean> sOwnBoostedOps =
+    private static final Map<Object, WgSpeedBooster.StampedBaseline> sOwnBoostedOps =
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<Object, Boolean> sOwnBoostedUploads =
             Collections.synchronizedMap(new WeakHashMap<>());
-    private static final ThreadLocal<Boolean> sStockUpdateParamsEntered = new ThreadLocal<>();
     private static final SecureRandom sSecureRandom = new SecureRandom();
     private static final AtomicBoolean sLoggedLoadBoost = new AtomicBoolean(false);
     private static final AtomicBoolean sLoggedUploadBoost = new AtomicBoolean(false);
@@ -80,58 +79,54 @@ final class WgSpeedHooks {
 
     private static void hookFileLoadOperation(Class<?> floCls, ClassLoader cl) {
         final boolean hasBigFields = hasField(floCls, "downloadChunkSizeBig");
+        final boolean hasConnsField = hasField(floCls, "downloadConnectionsCount");
 
         // 1. Reset our own previously stamped values before stock updateParams + any external module runs.
+        // Pair push/pop/inspect in the SAME PRIORITY_HIGHEST hook so an early setResult() cannot leak a frame.
         XposedBridge.hookAllMethods(floCls, "updateParams", new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
+                WgSpeedBooster.pushUpdateParamsFrame();
                 Object op = param.thisObject;
-                if (op != null && Boolean.TRUE.equals(sOwnBoostedOps.get(op))) {
-                    setIntFieldSafe(op, "downloadChunkSize", WgSpeedBooster.STOCK_CHUNK_SMALL);
-                    setIntFieldSafe(op, "maxDownloadRequests", 4);
-                    setIntFieldSafe(op, "bigFileSizeFrom", 10 * 1024 * 1024);
-                    if (hasBigFields) {
-                        setIntFieldSafe(op, "downloadChunkSizeBig", WgSpeedBooster.STOCK_CHUNK_BIG);
-                        setIntFieldSafe(op, "downloadChunkSizeAnimation", WgSpeedBooster.STOCK_CHUNK_BIG);
-                        setIntFieldSafe(op, "maxDownloadRequestsBig", 4);
-                        setIntFieldSafe(op, "maxDownloadRequestsAnimation", 4);
+                if (op != null) {
+                    WgSpeedBooster.StampedBaseline b = sOwnBoostedOps.get(op);
+                    if (b != null) {
+                        b.restoreAll(op, WgSpeedHooks::setIntFieldSafe);
                     }
                 }
+            }
+
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                WgSpeedBooster.sUpdateParamsHookCount.incrementAndGet();
+                boolean entered = WgSpeedBooster.popUpdateParamsFrame();
+                inspectAndBoostLoadOp(param.thisObject, cl, entered, false, true, hasBigFields, hasConnsField);
             }
         });
 
         XposedBridge.hookAllMethods(floCls, "updateParams", new XC_MethodHook(XCallback.PRIORITY_DEFAULT) {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
-                sStockUpdateParamsEntered.set(Boolean.TRUE);
+                WgSpeedBooster.markUpdateParamsEntered();
             }
         });
 
-        // PRIORITY_HIGHEST afterHookedMethod runs LAST after all stock/external hooks so we see external field writes and stamp safely.
-        XposedBridge.hookAllMethods(floCls, "updateParams", new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) {
-                WgSpeedBooster.sUpdateParamsHookCount.incrementAndGet();
-                boolean entered = Boolean.TRUE.equals(sStockUpdateParamsEntered.get());
-                sStockUpdateParamsEntered.remove();
-                inspectAndBoostLoadOp(param.thisObject, cl, entered, false, true, hasBigFields);
-            }
-        });
-
-        if (hasField(floCls, "downloadConnectionsCount")) {
+        if (hasConnsField) {
             XposedBridge.hookAllMethods(floCls, "updateDownloadByteBudget", new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     Object op = param.thisObject;
-                    if (op != null && Boolean.TRUE.equals(sOwnBoostedOps.get(op))) {
-                        boolean isPrem = isOperationAccountPremium(op, cl);
-                        setIntFieldSafe(op, "downloadConnectionsCount", isPrem ? 8 : 2);
+                    if (op != null) {
+                        WgSpeedBooster.StampedBaseline b = sOwnBoostedOps.get(op);
+                        if (b != null) {
+                            b.restoreConnections(op, WgSpeedHooks::setIntFieldSafe);
+                        }
                     }
                 }
 
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
-                    inspectAndBoostLoadOp(param.thisObject, cl, true, true, true, hasBigFields);
+                    inspectAndBoostLoadOp(param.thisObject, cl, true, true, true, hasBigFields, hasConnsField);
                 }
             });
         }
@@ -141,12 +136,12 @@ final class WgSpeedHooks {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
                 WgSpeedBooster.sStartHookCount.incrementAndGet();
-                inspectAndBoostLoadOp(param.thisObject, cl, true, true, true, hasBigFields);
+                inspectAndBoostLoadOp(param.thisObject, cl, true, true, true, hasBigFields, hasConnsField);
             }
 
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
-                inspectAndBoostLoadOp(param.thisObject, cl, true, true, false, hasBigFields);
+                inspectAndBoostLoadOp(param.thisObject, cl, true, true, false, hasBigFields, hasConnsField);
                 if (WgSpeedBooster.isExternalConflictActive(WgSpeedBooster.getAppContext())) {
                     WgSpeedBooster.scheduleReminderIfDue();
                 }
@@ -160,109 +155,148 @@ final class WgSpeedHooks {
             boolean stockEntered,
             boolean fromBudgetOrStart,
             boolean beforeStart,
-            boolean hasBigFields
+            boolean hasBigFields,
+            boolean hasConnsField
     ) {
-        if (op == null) {
+        if (op == null || !WgSpeedBooster.enterInspectGuard()) {
             return;
         }
-        Context ctx = WgSpeedBooster.getAppContext();
-        WgSpeedBooster.refreshHostPrefConflictIfStale(ctx);
-        boolean isPrem = isOperationAccountPremium(op, cl);
+        try {
+            Context ctx = WgSpeedBooster.getAppContext();
+            WgSpeedBooster.refreshHostPrefConflictIfStale(ctx);
+            boolean isPrem = isOperationAccountPremium(op, cl);
+            boolean localPrem = WgSpeedConflictScanner.isLocalPremiumEnabled(ctx);
+            WgSpeedBooster.StampedBaseline existingBaseline = sOwnBoostedOps.get(op);
 
-        if (!fromBudgetOrStart || !Boolean.TRUE.equals(sOwnBoostedOps.get(op))) {
-            int chunkSmall = getIntFieldSafe(op, "downloadChunkSize", WgSpeedBooster.STOCK_CHUNK_SMALL);
-            int chunkBig = hasBigFields
-                    ? getIntFieldSafe(op, "downloadChunkSizeBig", WgSpeedBooster.STOCK_CHUNK_BIG)
-                    : Math.min(chunkSmall, 512 * 1024);
-            int maxReqs = getIntFieldSafe(op, "maxDownloadRequests", 4);
-            int maxReqsBig = hasBigFields
-                    ? getIntFieldSafe(op, "maxDownloadRequestsBig", 4)
-                    : maxReqs;
-            int conns = getIntFieldSafe(op, "downloadConnectionsCount", isPrem ? 8 : 2);
-            boolean useBudget = getBooleanFieldSafe(op, "useDownloadByteBudget", false);
+            if (!fromBudgetOrStart || existingBaseline == null) {
+                int chunkSmall = getIntFieldSafe(op, "downloadChunkSize", WgSpeedBooster.STOCK_CHUNK_SMALL);
+                int chunkBig = hasBigFields
+                        ? getIntFieldSafe(op, "downloadChunkSizeBig", WgSpeedBooster.STOCK_CHUNK_BIG)
+                        : Math.min(chunkSmall, 512 * 1024);
+                int maxReqs = getIntFieldSafe(op, "maxDownloadRequests", 4);
+                int maxReqsBig = hasBigFields
+                        ? getIntFieldSafe(op, "maxDownloadRequestsBig", 4)
+                        : maxReqs;
+                int conns = getIntFieldSafe(op, "downloadConnectionsCount", isPrem ? 8 : 2);
+                boolean useBudget = getBooleanFieldSafe(op, "useDownloadByteBudget", false);
 
-            WgSpeedBooster.ConflictCheckResult fieldCheck = WgSpeedBooster.evaluateExternalFieldConflict(
-                    chunkSmall, chunkBig, maxReqs, maxReqsBig, conns, useBudget, isPrem, stockEntered
+                WgSpeedBooster.ConflictCheckResult fieldCheck = WgSpeedBooster.evaluateExternalFieldConflict(
+                        chunkSmall, chunkBig, maxReqs, maxReqsBig, conns, useBudget, isPrem, localPrem, stockEntered
+                );
+                WgSpeedBooster.recordExternalFieldConflict(fieldCheck);
+            }
+
+            if (WgSpeedBooster.hasAnyExternalConflictFlag()) {
+                WgSpeedBooster.sSkippedByConflict.incrementAndGet();
+                sOwnBoostedOps.remove(op);
+                return;
+            }
+            if (!WgSpeedBooster.isEnabled(ctx)) {
+                return;
+            }
+
+            // Capture pre-boost baseline immediately before stamping.
+            WgSpeedBooster.StampedBaseline baseline = existingBaseline;
+            if (baseline == null) {
+                baseline = new WgSpeedBooster.StampedBaseline(
+                        getIntFieldSafe(op, "downloadChunkSize", WgSpeedBooster.STOCK_CHUNK_SMALL),
+                        hasBigFields ? getIntFieldSafe(op, "downloadChunkSizeBig", WgSpeedBooster.STOCK_CHUNK_BIG) : WgSpeedBooster.STOCK_CHUNK_BIG,
+                        hasBigFields ? getIntFieldSafe(op, "downloadChunkSizeAnimation", WgSpeedBooster.STOCK_CHUNK_BIG) : WgSpeedBooster.STOCK_CHUNK_BIG,
+                        getIntFieldSafe(op, "maxDownloadRequests", 4),
+                        hasBigFields ? getIntFieldSafe(op, "maxDownloadRequestsBig", 4) : 4,
+                        hasBigFields ? getIntFieldSafe(op, "maxDownloadRequestsAnimation", 4) : 4,
+                        getIntFieldSafe(op, "bigFileSizeFrom", 10 * 1024 * 1024),
+                        hasConnsField ? getIntFieldSafe(op, "downloadConnectionsCount", isPrem ? 8 : 2) : (isPrem ? 8 : 2),
+                        hasBigFields,
+                        hasConnsField
+                );
+                sOwnBoostedOps.put(op, baseline);
+                WgSpeedBooster.sBoostedDownloads.incrementAndGet();
+            }
+            boolean flood = getBooleanFieldSafe(op, "caughtPremiumFloodWait", false);
+            WgSpeedBooster.SpeedTierProfile tier = WgSpeedBooster.resolveTierProfile(
+                    isPrem,
+                    flood,
+                    WgSpeedBooster.isSingleChannelCloudflareFast()
             );
-            WgSpeedBooster.recordExternalFieldConflict(fieldCheck);
-        }
-
-        if (WgSpeedBooster.hasAnyExternalConflictFlag()) {
-            WgSpeedBooster.sSkippedByConflict.incrementAndGet();
-            sOwnBoostedOps.remove(op);
-            return;
-        }
-        if (!WgSpeedBooster.isEnabled(ctx)) {
-            return;
-        }
-
-        boolean isNewOp = (sOwnBoostedOps.put(op, Boolean.TRUE) == null);
-        if (isNewOp) {
-            WgSpeedBooster.sBoostedDownloads.incrementAndGet();
-        }
-        boolean flood = getBooleanFieldSafe(op, "caughtPremiumFloodWait", false);
-        WgSpeedBooster.SpeedTierProfile tier = WgSpeedBooster.resolveTierProfile(
-                isPrem,
-                flood,
-                WgSpeedBooster.isSingleChannelCloudflareFast()
-        );
-        WgSpeedBooster.sLastSpeedProfile = (isPrem ? "prem:" : "free:")
-                + (tier.downloadChunkBig / 1024) + "K*" + tier.maxDownloadRequestsBig
-                + "x" + tier.downloadConnectionsCount;
-        if (sLoggedLoadBoost.compareAndSet(false, true)) {
-            WgDiagnosticsLog.record("SPEED", "BOOST_LOAD",
-                    "prem=" + isPrem + " bigFields=" + hasBigFields + " conns=" + tier.downloadConnectionsCount);
-        }
-
-        boolean transferAlreadyStarted = !beforeStart
-                && (getIntFieldSafe(op, "totalPartsCount", 0) > 0 || getLongFieldSafe(op, "totalBytesCount", 0L) > 0L);
-
-        if (!transferAlreadyStarted) {
-            if (hasBigFields) {
-                setIntFieldSafe(op, "downloadChunkSize", tier.downloadChunkSmall);
-                setIntFieldSafe(op, "downloadChunkSizeBig", tier.downloadChunkBig);
-                setIntFieldSafe(op, "bigFileSizeFrom", tier.bigFileSizeFrom);
-                setIntFieldSafe(op, "downloadChunkSizeAnimation", tier.downloadChunkAnimation);
-                setIntFieldSafe(op, "maxDownloadRequests", tier.maxDownloadRequests);
-                setIntFieldSafe(op, "maxDownloadRequestsBig", tier.maxDownloadRequestsBig);
-                setIntFieldSafe(op, "maxDownloadRequestsAnimation", tier.maxDownloadRequestsAnimation);
-            } else {
-                // Clients like Plus Messenger 12.x use single downloadChunkSize + maxDownloadRequests fields.
-                setIntFieldSafe(op, "downloadChunkSize", tier.downloadChunkBig);
-                setIntFieldSafe(op, "bigFileSizeFrom", tier.bigFileSizeFrom);
-                setIntFieldSafe(op, "maxDownloadRequests", tier.maxDownloadRequestsBig);
+            WgSpeedBooster.sLastSpeedProfile = (isPrem ? "prem:" : "free:")
+                    + (tier.downloadChunkBig / 1024) + "K*" + tier.maxDownloadRequestsBig
+                    + "x" + tier.downloadConnectionsCount;
+            if (sLoggedLoadBoost.compareAndSet(false, true)) {
+                WgDiagnosticsLog.record("SPEED", "BOOST_LOAD",
+                        "prem=" + isPrem + " bigFields=" + hasBigFields + " conns=" + tier.downloadConnectionsCount);
             }
-            int maxCdn = (int) ((2000L * 1024L * 1024L) / Math.max(1, tier.downloadChunkBig));
-            setIntFieldSafe(op, "maxCdnParts", maxCdn);
-        }
 
-        if (getBooleanFieldSafe(op, "useDownloadByteBudget", false)) {
-            setIntFieldSafe(op, "downloadConnectionsCount", tier.downloadConnectionsCount);
-            int curChunk = getIntFieldSafe(op, "currentDownloadChunkSize", tier.downloadChunkBig);
-            if (curChunk > 0) {
-                if (!transferAlreadyStarted && curChunk < tier.downloadChunkSmall && !getBooleanFieldSafe(op, "forceSmallChunk", false)) {
-                    curChunk = tier.downloadChunkSmall;
-                    setIntFieldSafe(op, "currentDownloadChunkSize", curChunk);
+            boolean transferAlreadyStarted = !beforeStart
+                    && (getIntFieldSafe(op, "totalPartsCount", 0) > 0 || getLongFieldSafe(op, "totalBytesCount", 0L) > 0L);
+
+            int stampedSmall = baseline.stampedChunkSmall;
+            int stampedBig = baseline.stampedChunkBig;
+            int stampedReqs = baseline.stampedMaxReqs;
+            int stampedReqsBig = baseline.stampedMaxReqsBig;
+            int stampedConns = baseline.stampedConns;
+
+            if (!transferAlreadyStarted) {
+                if (hasBigFields) {
+                    setIntFieldSafe(op, "downloadChunkSize", tier.downloadChunkSmall);
+                    setIntFieldSafe(op, "downloadChunkSizeBig", tier.downloadChunkBig);
+                    setIntFieldSafe(op, "bigFileSizeFrom", tier.bigFileSizeFrom);
+                    setIntFieldSafe(op, "downloadChunkSizeAnimation", tier.downloadChunkAnimation);
+                    setIntFieldSafe(op, "maxDownloadRequests", tier.maxDownloadRequests);
+                    setIntFieldSafe(op, "maxDownloadRequestsBig", tier.maxDownloadRequestsBig);
+                    setIntFieldSafe(op, "maxDownloadRequestsAnimation", tier.maxDownloadRequestsAnimation);
+                    stampedSmall = tier.downloadChunkSmall;
+                    stampedBig = tier.downloadChunkBig;
+                    stampedReqs = tier.maxDownloadRequests;
+                    stampedReqsBig = tier.maxDownloadRequestsBig;
+                } else {
+                    // Clients like Plus Messenger 12.x use single downloadChunkSize + maxDownloadRequests fields.
+                    setIntFieldSafe(op, "downloadChunkSize", tier.downloadChunkBig);
+                    setIntFieldSafe(op, "bigFileSizeFrom", tier.bigFileSizeFrom);
+                    setIntFieldSafe(op, "maxDownloadRequests", tier.maxDownloadRequestsBig);
+                    stampedSmall = tier.downloadChunkBig;
+                    stampedBig = tier.downloadChunkBig;
+                    stampedReqs = tier.maxDownloadRequestsBig;
+                    stampedReqsBig = tier.maxDownloadRequestsBig;
                 }
-                int reqCap = Math.max(4, tier.downloadByteBudgetBytes / curChunk);
-                setIntFieldSafe(op, "currentMaxDownloadRequests", reqCap);
+                int maxCdn = (int) ((2000L * 1024L * 1024L) / Math.max(1, tier.downloadChunkBig));
+                setIntFieldSafe(op, "maxCdnParts", maxCdn);
             }
-        } else if (!beforeStart) {
-            int curMaxReqs = getIntFieldSafe(op, "currentMaxDownloadRequests", 0);
-            long totalBytes = getLongFieldSafe(op, "totalBytesCount", 0L);
-            int desiredReqs = (!hasBigFields || totalBytes >= tier.bigFileSizeFrom)
-                    ? tier.maxDownloadRequestsBig
-                    : tier.maxDownloadRequests;
-            if (curMaxReqs > 0 && curMaxReqs < desiredReqs) {
-                setIntFieldSafe(op, "currentMaxDownloadRequests", desiredReqs);
-            }
-            if (hasBigFields) {
-                setIntFieldSafe(op, "downloadConnectionsCount", tier.downloadConnectionsCount);
-            }
-        }
 
-        if (tier.disablePacer && hasField(op.getClass(), "paceDocumentRequests")) {
-            setBooleanFieldSafe(op, "paceDocumentRequests", false);
+            if (getBooleanFieldSafe(op, "useDownloadByteBudget", false)) {
+                setIntFieldSafe(op, "downloadConnectionsCount", tier.downloadConnectionsCount);
+                stampedConns = tier.downloadConnectionsCount;
+                int curChunk = getIntFieldSafe(op, "currentDownloadChunkSize", tier.downloadChunkBig);
+                if (curChunk > 0) {
+                    if (!transferAlreadyStarted && curChunk < tier.downloadChunkSmall && !getBooleanFieldSafe(op, "forceSmallChunk", false)) {
+                        curChunk = tier.downloadChunkSmall;
+                        setIntFieldSafe(op, "currentDownloadChunkSize", curChunk);
+                    }
+                    int reqCap = Math.max(4, tier.downloadByteBudgetBytes / curChunk);
+                    setIntFieldSafe(op, "currentMaxDownloadRequests", reqCap);
+                }
+            } else if (!beforeStart) {
+                int curMaxReqs = getIntFieldSafe(op, "currentMaxDownloadRequests", 0);
+                long totalBytes = getLongFieldSafe(op, "totalBytesCount", 0L);
+                int desiredReqs = (!hasBigFields || totalBytes >= tier.bigFileSizeFrom)
+                        ? tier.maxDownloadRequestsBig
+                        : tier.maxDownloadRequests;
+                if (curMaxReqs > 0 && curMaxReqs < desiredReqs) {
+                    setIntFieldSafe(op, "currentMaxDownloadRequests", desiredReqs);
+                }
+                if (hasBigFields) {
+                    setIntFieldSafe(op, "downloadConnectionsCount", tier.downloadConnectionsCount);
+                    stampedConns = tier.downloadConnectionsCount;
+                }
+            }
+
+            baseline.recordStamped(stampedSmall, stampedBig, stampedReqs, stampedReqsBig, stampedConns);
+
+            if (tier.disablePacer && hasField(op.getClass(), "paceDocumentRequests")) {
+                setBooleanFieldSafe(op, "paceDocumentRequests", false);
+            }
+        } finally {
+            WgSpeedBooster.exitInspectGuard();
         }
     }
 

@@ -41,6 +41,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
@@ -80,6 +81,33 @@ final class WgSyncAndCreds {
     private static final long[] APPROVAL_BACKOFF_STEPS_MS = new long[]{30_000L, 60_000L, 120_000L, 300_000L};
     private static volatile boolean sSyncObserverRegistered = false;
     private static volatile long sLastObserverTakeoverCheckMs = 0L;
+    private static final AtomicBoolean sLegacyMirrorMigrated = new AtomicBoolean(false);
+
+    static void migrateLegacyPlaintextMirrorsIfDaemonAliveAsync(Context ctx) {
+        if (ctx == null) {
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        if (!"org.telegram.wgplus.module".equals(appCtx.getPackageName())) {
+            return;
+        }
+        if (sLegacyMirrorMigrated.get()) {
+            return;
+        }
+        WireGuardManager.SYNC_EXEC.execute(() -> {
+            try {
+                if (sLegacyMirrorMigrated.get()) {
+                    return;
+                }
+                if (PrivilegeBridge.isStandaloneDaemonAlive(appCtx)) {
+                    if (sLegacyMirrorMigrated.compareAndSet(false, true)) {
+                        publishWorldReadableSyncBundle(appCtx);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
 
     static long computeApprovalBackoffMs(int consecutiveDenies) {
         int idx = Math.max(0, Math.min(APPROVAL_BACKOFF_STEPS_MS.length - 1, consecutiveDenies - 1));
