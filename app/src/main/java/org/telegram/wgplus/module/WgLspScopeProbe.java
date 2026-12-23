@@ -77,6 +77,9 @@ final class WgLspScopeProbe {
         return checkClass(className, loader, null);
     }
 
+    /**
+     * @param lspatchAssetEntries directory entries under {@code assets/lspatch} only.
+     */
     static ProbeResult probe(ClassLoader loader, String[] lspatchAssetEntries) {
         StringBuilder err = new StringBuilder();
         ClassLoader cl = loader != null ? loader : WgLspScopeProbe.class.getClassLoader();
@@ -92,11 +95,8 @@ final class WgLspScopeProbe {
     private static boolean checkClass(String className, ClassLoader loader, StringBuilder errOut) {
         if (className == null || className.trim().isEmpty()) return false;
         try {
-            if (loader != null) {
-                Class.forName(className, false, loader);
-            } else {
-                Class.forName(className);
-            }
+            ClassLoader target = loader != null ? loader : WgLspScopeProbe.class.getClassLoader();
+            Class.forName(className, false, target);
             return true;
         } catch (ClassNotFoundException ignored) {
             return false;

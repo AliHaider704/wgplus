@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -479,17 +480,8 @@ var (
 	dohClients  = make(map[string]*http.Client)
 )
 
-func getDirectDoHClient(up dohUpstream) *http.Client {
-	key := up.dialAddr + "|" + up.serverName
-	dohClientMu.Lock()
-	defer dohClientMu.Unlock()
-	if c, ok := dohClients[key]; ok {
-		return c
-	}
-	if len(dohClients) >= 16 {
-		clear(dohClients)
-	}
-	tr := &http.Transport{
+func newDirectDoHTransport(up dohUpstream, rootCAs *x509.CertPool) *http.Transport {
+	return &http.Transport{
 		ForceAttemptHTTP2:   true,
 		DisableKeepAlives:   false,
 		IdleConnTimeout:     45 * time.Second,
@@ -503,6 +495,8 @@ func getDirectDoHClient(up dohUpstream) *http.Client {
 			tlsConn := tls.Client(rawConn, &tls.Config{
 				ServerName: up.serverName,
 				MinVersion: tls.VersionTLS12,
+				NextProtos: []string{"h2", "http/1.1"},
+				RootCAs:    rootCAs,
 			})
 			if err := tlsConn.HandshakeContext(ctx); err != nil {
 				_ = rawConn.Close()
@@ -511,7 +505,19 @@ func getDirectDoHClient(up dohUpstream) *http.Client {
 			return tlsConn, nil
 		},
 	}
-	c := &http.Client{Transport: tr}
+}
+
+func getDirectDoHClient(up dohUpstream) *http.Client {
+	key := up.dialAddr + "|" + up.serverName
+	dohClientMu.Lock()
+	defer dohClientMu.Unlock()
+	if c, ok := dohClients[key]; ok {
+		return c
+	}
+	if len(dohClients) >= 16 {
+		clear(dohClients)
+	}
+	c := &http.Client{Transport: newDirectDoHTransport(up, nil)}
 	dohClients[key] = c
 	return c
 }

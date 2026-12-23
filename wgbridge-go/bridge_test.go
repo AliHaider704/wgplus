@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -1727,5 +1728,36 @@ func TestNextStallStepDownMTUProgression(t *testing.T) {
 		if got := nextStallStepDownMTU(tc[0]); got != tc[1] {
 			t.Fatalf("nextStallStepDownMTU(%d) = %d, want %d", tc[0], got, tc[1])
 		}
+	}
+}
+
+func TestDirectDoHTransportNegotiatesHTTP2(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	host, _, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("SplitHostPort: %v", err)
+	}
+	tr := newDirectDoHTransport(dohUpstream{
+		dialAddr:   srv.Listener.Addr().String(),
+		serverName: host,
+	}, pool)
+	defer tr.CloseIdleConnections()
+
+	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	resp, err := client.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("HTTP/2 DoH GET failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.ProtoMajor != 2 {
+		t.Fatalf("expected HTTP/2 (ProtoMajor==2) via ALPN h2, got HTTP/%d.%d", resp.ProtoMajor, resp.ProtoMinor)
 	}
 }

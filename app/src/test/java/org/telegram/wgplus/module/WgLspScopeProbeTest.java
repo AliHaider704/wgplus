@@ -78,6 +78,22 @@ public class WgLspScopeProbeTest {
         assertEquals("", patched.error);
     }
 
+    private static volatile boolean sSentinelInitialized = false;
+
+    static final class UninitSentinel {
+        static {
+            sSentinelInitialized = true;
+        }
+    }
+
+    @Test
+    public void testIsClassPresentDoesNotInitializeClassWhenLoaderIsNull() {
+        sSentinelInitialized = false;
+        String sentinelName = WgLspScopeProbeTest.class.getName() + "$UninitSentinel";
+        assertTrue(WgLspScopeProbe.isClassPresent(sentinelName, null));
+        assertFalse(sSentinelInitialized);
+    }
+
     @Test
     public void testIsMainThreadSafeOnJvm() {
         assertFalse(WgLspScopeProbe.isMainThread());
