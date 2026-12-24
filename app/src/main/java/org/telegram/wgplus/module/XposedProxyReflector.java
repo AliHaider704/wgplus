@@ -584,10 +584,22 @@ final class XposedProxyReflector {
         if (!scheduleFallbackCycleIfStuck) {
             return;
         }
+        long[] delays = WgNetworkHandoffHelper.recoveryCheckDelaysMs();
+        scheduleSmartRecoverPass(classLoader, delays, 0);
+    }
+
+    private static void scheduleSmartRecoverPass(final ClassLoader classLoader, final long[] delays, final int idx) {
+        if (delays == null || idx >= delays.length) {
+            return;
+        }
+        long delayMs = idx == 0 ? delays[0] : Math.max(200L, delays[idx] - delays[idx - 1]);
         try {
             WireGuardManager.getGuardianExecutor().schedule(() -> {
+                boolean anyRecovered = false;
+                boolean anyPending = false;
+                Context ctx = null;
                 try {
-                    Context ctx = WireGuardManager.getSocksPrefsContext();
+                    ctx = WireGuardManager.getSocksPrefsContext();
                     if (!WgHealthAndContinuity.hasActiveOsNetwork(ctx)) {
                         return;
                     }
@@ -617,9 +629,11 @@ final class XposedProxyReflector {
                         long startedAtMs = WireGuardManager.getTunnelStartedAtMs();
                         if (state == 5 && startedAtMs > 0L
                                 && (SystemClock.elapsedRealtime() - startedAtMs) < 4_000L) {
+                            anyPending = true;
                             WgProxyBinder.recordResetDecision(true);
                             continue;
                         }
+                        anyRecovered = true;
                         try {
                             WgProxyBinder.recordResetDecision(false);
                             XposedHelpers.callStaticMethod(
@@ -635,9 +649,15 @@ final class XposedProxyReflector {
                         }
                         wakeSingleAccountSilently(cmCls, inst, acc);
                     }
+                    if (anyRecovered && ctx != null) {
+                        WgSyncAndCreds.scheduleHookHeartbeatImmediate(ctx);
+                    }
                 } catch (Throwable ignored) {
                 }
-            }, 2800L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if ((anyRecovered || anyPending) && idx + 1 < delays.length) {
+                    scheduleSmartRecoverPass(classLoader, delays, idx + 1);
+                }
+            }, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (Throwable ignored) {
         }
     }

@@ -697,6 +697,193 @@ final class WgHubLeaseStore {
         }
     }
 
+    static boolean shouldAttemptUncontestedReclaim(long localEpoch, long providerLeaderEpoch, long providerRevokedEpoch) {
+        return localEpoch > 0L && providerLeaderEpoch == localEpoch && localEpoch > providerRevokedEpoch;
+    }
+
+    static long computePreStartLeaseTtlMs(boolean inForeground) {
+        return Math.max(HUB_LEASE_BG_TTL_MS, inForeground ? HUB_LEASE_FG_TTL_MS : HUB_LEASE_BG_TTL_MS);
+    }
+
+    static android.os.Bundle buildOwnerLeaseBundle(
+            String ownerPkg,
+            int port,
+            long reqEpoch,
+            long ttlMs,
+            String sig,
+            String profileId,
+            String profileName,
+            String socksUser,
+            String socksPass,
+            long lastHsSec,
+            boolean hsHealthy
+    ) {
+        android.os.Bundle req = new android.os.Bundle();
+        req.putString("owner", ownerPkg != null ? ownerPkg : "");
+        req.putInt("port", port);
+        req.putLong("leaderEpoch", reqEpoch);
+        req.putLong("ttlMs", ttlMs);
+        req.putString("sig", sig != null ? sig : "");
+        req.putString("profileId", profileId != null ? profileId : "");
+        req.putString("profileName", profileName != null ? profileName : "");
+        req.putString("socksUser", socksUser != null ? socksUser : "");
+        req.putString("socksPass", socksPass != null ? socksPass : "");
+        req.putLong("lastHsSec", lastHsSec);
+        req.putBoolean("hsHealthy", hsHealthy);
+        req.putBoolean("forceTakeover", false);
+        return req;
+    }
+
+    static ClaimResult reclaimUncontestedLeaseLocal(
+            SharedPreferences sp,
+            String ownerPkg,
+            long localEpoch,
+            long ttlMs,
+            boolean hsHealthy,
+            BootClock clock
+    ) {
+        if (sp == null || localEpoch <= 0L || ttlMs <= 0L || ttlMs > MAX_HUB_LEASE_TTL_MS
+                || !DaemonProcessHelper.isSafeToken(ownerPkg)) {
+            return new ClaimResult(false, false, 0L, 0L, 0L, "BAD_ARGS");
+        }
+        synchronized (LOCK) {
+            LeaseSnapshot snap = readSnapshotLocked(sp);
+            if (!shouldAttemptUncontestedReclaim(localEpoch, snap.leaderEpoch, snap.revokedEpoch)) {
+                return new ClaimResult(false, false, snap.leaderEpoch, snap.revokedEpoch, snap.expiresBootMs, "NOT_RECLAIMABLE");
+            }
+            if (!ownerPkg.equals(snap.ownerPkg)) {
+                return new ClaimResult(false, false, snap.leaderEpoch, snap.revokedEpoch, snap.expiresBootMs, "LEASE_HELD");
+            }
+            return claimOrRegisterAtomic(
+                    sp,
+                    ownerPkg,
+                    Math.max(0, snap.port),
+                    0L,
+                    ttlMs,
+                    snap.profileSig,
+                    sp.getString("profileId", ""),
+                    sp.getString("profileName", ""),
+                    sp.getString("socksUser", ""),
+                    sp.getString("socksPass", ""),
+                    sp.getString(PREF_SOCKS_PASS_HASH, ""),
+                    sp.getLong("lastHsSec", 0L),
+                    hsHealthy,
+                    false,
+                    clock
+            );
+        }
+    }
+
+    static ClaimResult claimPreStartHubLease(
+            Context appCtx,
+            String profileSig,
+            String profileId,
+            String profileName,
+            String socksUser,
+            String socksPass,
+            long ttlMs
+    ) {
+        if (appCtx == null) {
+            return null;
+        }
+        long effTtl = Math.max(HUB_LEASE_BG_TTL_MS, ttlMs);
+        String ownerPkg = appCtx.getPackageName();
+        try {
+            if ("org.telegram.wgplus.module".equals(ownerPkg)) {
+                SharedPreferences sp = appCtx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
+                String safePass = socksPass != null ? socksPass : "";
+                String encPass = safePass.isEmpty() ? "" : WgKeystoreCrypto.encrypt(safePass);
+                String passHash = computeSocksPassHash(safePass);
+                return claimOrRegisterAtomic(
+                        sp, ownerPkg, 0, 0L, effTtl,
+                        profileSig, profileId, profileName, socksUser, encPass, passHash,
+                        0L, false, false, DEFAULT_CLOCK
+                );
+            }
+            android.os.Bundle req = buildOwnerLeaseBundle(
+                    ownerPkg, 0, 0L, effTtl,
+                    profileSig, profileId, profileName, socksUser, socksPass, 0L, false
+            );
+            android.os.Bundle res = appCtx.getContentResolver().call(
+                    WireGuardManager.STATUS_PROVIDER_URI,
+                    KeepaliveStatusProvider.METHOD_CLAIM_HUB_LEASE,
+                    ownerPkg,
+                    req
+            );
+            if (res == null) {
+                return null;
+            }
+            return new ClaimResult(
+                    res.getBoolean("ok", false),
+                    true,
+                    res.getLong("leaderEpoch", 0L),
+                    res.getLong("revokedEpoch", 0L),
+                    res.getLong("expiresBootMs", 0L),
+                    res.getString("errCode", "")
+            );
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static void revokePreStartHubLeaseIfOwned(Context appCtx, long preStartEpoch) {
+        if (appCtx == null || preStartEpoch <= 0L) {
+            return;
+        }
+        String ownerPkg = appCtx.getPackageName();
+        try {
+            if ("org.telegram.wgplus.module".equals(ownerPkg)) {
+                SharedPreferences sp = appCtx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
+                revokeAndClearIfOwnerAndEpochMatch(sp, ownerPkg, preStartEpoch, DEFAULT_CLOCK);
+            } else {
+                android.os.Bundle req = new android.os.Bundle();
+                req.putString("owner", ownerPkg);
+                req.putLong("leaderEpoch", preStartEpoch);
+                req.putBoolean("yieldLocal", false);
+                appCtx.getContentResolver().call(
+                        WireGuardManager.STATUS_PROVIDER_URI,
+                        KeepaliveStatusProvider.METHOD_REVOKE_HUB_LEASE,
+                        ownerPkg,
+                        req
+                );
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (NativeBridgeLoader.isLoaded()) {
+                Wgbridge.revokeHubLease(preStartEpoch);
+            }
+        } catch (Throwable ignored) {
+        }
+        synchronized (WireGuardManager.class) {
+            if (WireGuardManager.sLocalHubLeaseEpoch == preStartEpoch) {
+                WireGuardManager.sLocalHubLeaseEpoch = 0L;
+                WireGuardManager.sLastHubLeaseRenewBootMs = 0L;
+            }
+        }
+    }
+
+    /**
+     * Checks lock-free whether the local owner's Go lease expired and renews/reclaims immediately.
+     *
+     * @return {@code true} if no local lease is active or it remains fresh/renewed; {@code false}
+     *         if the lease was lost/revoked/yielded so callers abort outbound probes immediately.
+     */
+    static boolean ensureOwnerLeaseFreshBeforeTraffic(Context appCtx, String moduleApkPath, boolean hsHealthy) {
+        if (appCtx == null || WireGuardManager.sLocalHubLeaseEpoch <= 0L) {
+            return true;
+        }
+        try {
+            if (!NativeBridgeLoader.isLoaded() || !Wgbridge.isRunning() || !Wgbridge.isHubLeaseExpired()) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+            return true;
+        }
+        WireGuardManager.sLastHubLeaseRenewBootMs = 0L;
+        return renewLocalOwnerLeaseIfDue(appCtx, moduleApkPath, WireGuardManager.sAppInForeground, hsHealthy) >= 0L;
+    }
+
     /**
      * Renews the local owner's hub lease with the provider FIRST, then arms Go only after
      * authoritative provider confirmation.
@@ -725,27 +912,33 @@ final class WgHubLeaseStore {
         long ttlMs = inForeground ? HUB_LEASE_FG_TTL_MS : HUB_LEASE_BG_TTL_MS;
         boolean providerAnswered = false;
         boolean ok = false;
+        long providerLeaderEpoch = 0L;
         long revokedEpoch = 0L;
+        String ownerPkg = appCtx.getPackageName();
+        boolean isCompanion = "org.telegram.wgplus.module".equals(ownerPkg);
         try {
-            if ("org.telegram.wgplus.module".equals(appCtx.getPackageName())) {
+            if (isCompanion) {
                 SharedPreferences sp = appCtx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
-                ok = renewLease(sp, appCtx.getPackageName(), epoch, ttlMs, hsHealthy, DEFAULT_CLOCK);
-                revokedEpoch = readSnapshot(sp).revokedEpoch;
+                ok = renewLease(sp, ownerPkg, epoch, ttlMs, hsHealthy, DEFAULT_CLOCK);
+                LeaseSnapshot snap = readSnapshot(sp);
+                providerLeaderEpoch = snap.leaderEpoch;
+                revokedEpoch = snap.revokedEpoch;
                 providerAnswered = true;
             } else {
                 android.os.Bundle req = new android.os.Bundle();
-                req.putString("owner", appCtx.getPackageName());
+                req.putString("owner", ownerPkg);
                 req.putLong("leaderEpoch", epoch);
                 req.putLong("ttlMs", ttlMs);
                 req.putBoolean("hsHealthy", hsHealthy);
                 android.os.Bundle res = appCtx.getContentResolver().call(
                         WireGuardManager.STATUS_PROVIDER_URI,
                         KeepaliveStatusProvider.METHOD_RENEW_HUB_LEASE,
-                        appCtx.getPackageName(),
+                        ownerPkg,
                         req
                 );
                 if (res != null) {
                     ok = res.getBoolean("ok", false);
+                    providerLeaderEpoch = res.getLong("leaderEpoch", 0L);
                     revokedEpoch = res.getLong("revokedEpoch", 0L);
                     providerAnswered = true;
                 }
@@ -761,6 +954,33 @@ final class WgHubLeaseStore {
             return LEASE_TRANSIENT_BACKOFF_MS;
         }
         if (!ok) {
+            if (shouldAttemptUncontestedReclaim(epoch, providerLeaderEpoch, revokedEpoch)) {
+                ClaimResult reclaimed = attemptUncontestedReclaim(appCtx, ownerPkg, isCompanion, epoch, ttlMs, hsHealthy);
+                if (reclaimed != null && reclaimed.ok && reclaimed.leaderEpoch > 0L) {
+                    boolean committed = false;
+                    synchronized (WireGuardManager.class) {
+                        if (WireGuardManager.sLocalHubLeaseEpoch == epoch) {
+                            WireGuardManager.sLocalHubLeaseEpoch = reclaimed.leaderEpoch;
+                            WireGuardManager.sLastHubLeaseRenewBootMs = now;
+                            try {
+                                if (NativeBridgeLoader.isLoaded()) {
+                                    Wgbridge.armHubLease(ownerPkg, reclaimed.leaderEpoch, ttlMs);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            committed = true;
+                        }
+                    }
+                    if (!committed) {
+                        revokePreStartHubLeaseIfOwned(appCtx, reclaimed.leaderEpoch);
+                        return -1L;
+                    }
+                    ensureLeaseHeartbeatScheduled(appCtx);
+                    WgDiagnosticsLog.record("LEASE", "UNCONTESTED_RECLAIM",
+                            "oldEpoch=" + epoch + " newEpoch=" + reclaimed.leaderEpoch);
+                    return renewEvery;
+                }
+            }
             long revokeTarget = Math.max(revokedEpoch, epoch);
             WgSharedHubAndVoip.yieldLocalTunnelForForegroundClient(appCtx, revokeTarget);
             return -1L;
@@ -773,6 +993,47 @@ final class WgHubLeaseStore {
         }
         WireGuardManager.sLastHubLeaseRenewBootMs = now;
         return renewEvery;
+    }
+
+    private static ClaimResult attemptUncontestedReclaim(
+            Context appCtx,
+            String ownerPkg,
+            boolean isCompanion,
+            long epoch,
+            long ttlMs,
+            boolean hsHealthy
+    ) {
+        try {
+            if (isCompanion) {
+                SharedPreferences sp = appCtx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
+                return reclaimUncontestedLeaseLocal(sp, ownerPkg, epoch, ttlMs, hsHealthy, DEFAULT_CLOCK);
+            }
+            android.os.Bundle req = new android.os.Bundle();
+            req.putString("owner", ownerPkg);
+            req.putLong("expectedLeaderEpoch", epoch);
+            req.putBoolean("reclaimUncontested", true);
+            req.putLong("ttlMs", ttlMs);
+            req.putBoolean("hsHealthy", hsHealthy);
+            android.os.Bundle res = appCtx.getContentResolver().call(
+                    WireGuardManager.STATUS_PROVIDER_URI,
+                    KeepaliveStatusProvider.METHOD_CLAIM_HUB_LEASE,
+                    ownerPkg,
+                    req
+            );
+            if (res == null) {
+                return null;
+            }
+            return new ClaimResult(
+                    res.getBoolean("ok", false),
+                    true,
+                    res.getLong("leaderEpoch", 0L),
+                    res.getLong("revokedEpoch", 0L),
+                    res.getLong("expiresBootMs", 0L),
+                    res.getString("errCode", "")
+            );
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     static void handleBoundPackageDiedAsync(final Context ctx, final String deadPkg) {

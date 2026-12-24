@@ -77,7 +77,8 @@ var (
 	nextInternalEpoch        atomic.Int64
 	pendingStartupEpochs     = make(map[int64]struct{})
 	lastTransportSwitchAt    atomic.Int64
-	roamArbitrateInFlight    atomic.Bool
+	roamArbitrateInFlight      atomic.Bool
+	warpToMasqueFailoverInFlight atomic.Bool
 	rebindMu                 sync.Mutex
 	testStartPreRaceHook     func(ctx context.Context, epoch int64) error
 	testStartPreCommitHook   func(ctx context.Context, epoch int64)
@@ -213,6 +214,14 @@ func notifyBackgroundPowerChanged() {
 	close(bgPowerWakeCh)
 	bgPowerWakeCh = make(chan struct{})
 	bgPowerNotifyMu.Unlock()
+}
+
+func resetWatchdogBackoffAndWake() {
+	watchdogOffline.Store(false)
+	watchdogConsecFails.Store(0)
+	auxRewarmFailures.Store(0)
+	auxRewarmLastNano.Store(0)
+	notifyBackgroundPowerChanged()
 }
 
 // IsBackgroundPowerMode reports whether the shared Go engine is currently in battery-saving background standby.
@@ -3225,7 +3234,7 @@ func masqueWatchdogLoop(ctx context.Context, sess *masqueSession, tMode string) 
 	triggerH3ToH2Failover := func(reason string) bool {
 		RecordDiag("WATCHDOG", "MASQUE_H3_THROTTLED_TO_H2", fmt.Sprintf("reason=%s mode=%s", reason, tMode))
 		recordH3Cooldown(currentNetSig())
-		if ForceRebindAndHandshake() {
+		if forceRebindAndHandshakeInternal(false) {
 			ResetActiveProxyConnections("masque_h3_to_h2")
 			return true
 		}
@@ -3274,7 +3283,7 @@ func masqueWatchdogLoop(ctx context.Context, sess *masqueSession, tMode string) 
 			h2RetryBackoff = 90 * time.Second
 			warpChallengeBackoff = 90 * time.Second
 			watchdogStalled.Store(false)
-			if ForceRebindAndHandshake() {
+			if forceRebindAndHandshakeInternal(false) {
 				ResetActiveProxyConnections("masque_route_restored")
 				return
 			}
@@ -3310,7 +3319,7 @@ func masqueWatchdogLoop(ctx context.Context, sess *masqueSession, tMode string) 
 						if h3Test, h3Err := raceMasqueSession(ctx, auxCreds[0], buildMasqueH3EndpointList(auxCreds[0]), false, nil, nil, effectiveMasqueInnerMTU()); h3Err == nil && h3Test != nil {
 							h3Test.close()
 							RecordDiag("WATCHDOG", "MASQUE_H2_TO_H3_RECOVER", "H3 unblocked")
-							if ForceRebindAndHandshake() {
+							if forceRebindAndHandshakeInternal(false) {
 								ResetActiveProxyConnections("masque_h2_to_h3")
 								return
 							}
@@ -3340,7 +3349,7 @@ func masqueWatchdogLoop(ctx context.Context, sess *masqueSession, tMode string) 
 			if sess.closed.Load() || (sess.useH2 && (primStalled || stalledTicks >= 2)) || stalledTicks >= 4 {
 				RecordDiag("WATCHDOG", "MASQUE_RECOVER", fmt.Sprintf("closed=%v h2=%v primStall=%v mode=%s", sess.closed.Load(), sess.useH2, primStalled, tMode))
 				invalidateArbiterCache()
-				if ForceRebindAndHandshake() {
+				if forceRebindAndHandshakeInternal(false) {
 					ResetActiveProxyConnections("masque_stall_recover")
 					return
 				}
@@ -3413,7 +3422,7 @@ func masqueWatchdogLoop(ctx context.Context, sess *masqueSession, tMode string) 
 						if !sess.useH2 {
 							invalidateArbiterCache()
 						}
-						if ForceRebindAndHandshake() {
+						if forceRebindAndHandshakeInternal(false) {
 							ResetActiveProxyConnections("masque_dc_dead_recover")
 							return
 						}
@@ -3708,7 +3717,11 @@ func readDeviceCounters(dev *device.Device) (rx uint64, tx uint64, hsSec int64) 
 func UpdatePeerEndpoint(endpoint string) error {
 	mu.Lock()
 	useDoH := activeUseDoH
+	isUp := running && (activeDev != nil || activeMasque != nil)
 	mu.Unlock()
+	if isUp {
+		resetWatchdogBackoffAndWake()
+	}
 
 	ClearDnsCache()
 	resolved, err := ResolveEndpointDoH(endpoint, useDoH)
@@ -3720,11 +3733,9 @@ func UpdatePeerEndpoint(endpoint string) error {
 	}
 	dev := activeDev
 	masqueSess := activeMasque
-	epChanged := false
 	if !(dev == nil && masqueSess != nil) {
 		activeRawEp = endpoint
 		if err == nil && resolved != "" {
-			epChanged = resolved != activeResolvedEp
 			activeResolvedEp = resolved
 		}
 	}
@@ -3762,7 +3773,7 @@ func UpdatePeerEndpoint(endpoint string) error {
 		return nil
 	}
 
-	if !hopActivePeerInternal(true, true, epChanged) {
+	if !hopActivePeerInternal(true, true, true) {
 		return errors.New("tunnel is not running")
 	}
 	if waitForHandshakeQuick(dev, 1400*time.Millisecond) {
@@ -3777,11 +3788,20 @@ func UpdatePeerEndpoint(endpoint string) error {
 	triggerPeerHandshakeDirect(dev, pubHex, true)
 	if waitForHandshakeQuick(dev, 900*time.Millisecond) {
 		CalibrateActiveTunnelMTUAsync()
+		return nil
 	}
+	RecordDiag("ROAM", "EP_UPDATE_TIMEOUT", endpoint)
+	go func(d *device.Device) {
+		_ = failOverBlockedWarpToMasqueLockedCheck(d)
+	}(dev)
 	return nil
 }
 
 func failOverBlockedWarpToMasqueLockedCheck(dev *device.Device) bool {
+	if !warpToMasqueFailoverInFlight.CompareAndSwap(false, true) {
+		return false
+	}
+	defer warpToMasqueFailoverInFlight.Store(false)
 	mu.Lock()
 	canSwitch := running && activeDev == dev &&
 		(activeAwgCfg.Transport == "" || activeAwgCfg.Transport == "auto") &&
@@ -4187,6 +4207,10 @@ func rebindMasqueTunnel() bool {
 // ForceRebindAndHandshake hops to a fresh OS ephemeral UDP source port (:0) on the active network interface,
 // forces an immediate cryptographic re-handshake (within cooldown limits), and verifies completion.
 func ForceRebindAndHandshake() bool {
+	return forceRebindAndHandshakeInternal(true)
+}
+
+func forceRebindAndHandshakeInternal(resetBackoff bool) bool {
 	mu.Lock()
 	dev := activeDev
 	masqueSess := activeMasque
@@ -4199,8 +4223,15 @@ func ForceRebindAndHandshake() bool {
 	if !isUp || (dev == nil && masqueSess == nil) {
 		return false
 	}
+	if resetBackoff {
+		resetWatchdogBackoffAndWake()
+	}
 	if dev == nil && masqueSess != nil {
-		return rebindMasqueTunnel()
+		ok := rebindMasqueTunnel()
+		if ok && !resetBackoff {
+			resetWatchdogBackoffAndWake()
+		}
+		return ok
 	}
 
 	epChanged := false
@@ -4220,6 +4251,9 @@ func ForceRebindAndHandshake() bool {
 		return false
 	}
 	if waitForHandshakeQuick(dev, 1800*time.Millisecond) {
+		if !resetBackoff {
+			resetWatchdogBackoffAndWake()
+		}
 		CalibrateActiveTunnelMTUAsync()
 		return true
 	}
@@ -4229,6 +4263,9 @@ func ForceRebindAndHandshake() bool {
 	triggerPeerHandshakeDirect(dev, pubHex, true)
 	ok := waitForHandshakeQuick(dev, 900*time.Millisecond)
 	if ok {
+		if !resetBackoff {
+			resetWatchdogBackoffAndWake()
+		}
 		CalibrateActiveTunnelMTUAsync()
 	}
 	return ok
@@ -4783,6 +4820,16 @@ func computeHostLinkApplySig(linkMtu int, outerVpn bool, epoch uint64) uint64 {
 // SetHostLinkMTU records outer interface MTU and nested-VPN status so inner MTU automatically
 // fits inside an outer VPN (e.g. tun1 MTU 1280 -> inner MTU 1200/1120) without blackholing.
 func SetHostLinkMTU(linkMtu int, outerVpn bool) {
+	applyHostLinkMTUInternal(linkMtu, outerVpn, true)
+}
+
+// SetHostLinkMTUOnly updates outer interface MTU and nested-VPN state without spawning
+// an asynchronous ForceRebindAndHandshake() goroutine, avoiding double-rebind races during handoff.
+func SetHostLinkMTUOnly(linkMtu int, outerVpn bool) {
+	applyHostLinkMTUInternal(linkMtu, outerVpn, false)
+}
+
+func applyHostLinkMTUInternal(linkMtu int, outerVpn bool, triggerAsyncRebind bool) {
 	sig := computeHostLinkApplySig(linkMtu, outerVpn, tunnelStartEpoch.Load())
 	if hostLinkApplySig.Load() == sig {
 		return
@@ -4818,7 +4865,7 @@ func SetHostLinkMTU(linkMtu int, outerVpn bool) {
 			}
 		}
 	}
-	if outerToggled && IsRunning() {
+	if triggerAsyncRebind && outerToggled && IsRunning() {
 		nowNano := monoNano()
 		prevNano := lastOuterVpnRebindNano.Load()
 		if nowNano-prevNano > int64(800*time.Millisecond) && lastOuterVpnRebindNano.CompareAndSwap(prevNano, nowNano) {

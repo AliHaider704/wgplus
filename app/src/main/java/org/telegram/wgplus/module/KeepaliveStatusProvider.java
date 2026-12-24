@@ -752,14 +752,22 @@ public class KeepaliveStatusProvider extends ContentProvider {
             boolean hsHealthy = extras != null && extras.getBoolean("hsHealthy", false);
             long reqEpoch = extras != null ? extras.getLong("leaderEpoch", 0L) : 0L;
             boolean allowPreempt = extras != null && extras.getBoolean("forceTakeover", false);
+            boolean reclaimUncontested = extras != null && extras.getBoolean("reclaimUncontested", false);
+            long expectedLeaderEpoch = extras != null ? extras.getLong("expectedLeaderEpoch", 0L) : 0L;
             long ttlMs = extras != null ? extras.getLong("ttlMs", WgHubLeaseStore.HUB_LEASE_FG_TTL_MS) : WgHubLeaseStore.HUB_LEASE_FG_TTL_MS;
             if (ttlMs <= 0L || ttlMs > WgHubLeaseStore.MAX_HUB_LEASE_TTL_MS) ttlMs = WgHubLeaseStore.HUB_LEASE_FG_TTL_MS;
-            String encPass = socksPass.isEmpty() ? "" : WgKeystoreCrypto.encrypt(socksPass);
-            String passHash = WgHubLeaseStore.computeSocksPassHash(socksPass);
             SharedPreferences sp = ctx.getSharedPreferences("wgplus_shared_tunnel", Context.MODE_PRIVATE);
-            WgHubLeaseStore.ClaimResult res = WgHubLeaseStore.claimOrRegisterAtomic(
-                    sp, owner, port, reqEpoch, ttlMs, sig, profileId, profileName, socksUser, encPass, passHash,
-                    lastHsSec, hsHealthy, allowPreempt, WgHubLeaseStore.DEFAULT_CLOCK);
+            WgHubLeaseStore.ClaimResult res;
+            if (reclaimUncontested && expectedLeaderEpoch > 0L) {
+                res = WgHubLeaseStore.reclaimUncontestedLeaseLocal(
+                        sp, owner, expectedLeaderEpoch, ttlMs, hsHealthy, WgHubLeaseStore.DEFAULT_CLOCK);
+            } else {
+                String encPass = socksPass.isEmpty() ? "" : WgKeystoreCrypto.encrypt(socksPass);
+                String passHash = WgHubLeaseStore.computeSocksPassHash(socksPass);
+                res = WgHubLeaseStore.claimOrRegisterAtomic(
+                        sp, owner, port, reqEpoch, ttlMs, sig, profileId, profileName, socksUser, encPass, passHash,
+                        lastHsSec, hsHealthy, allowPreempt, WgHubLeaseStore.DEFAULT_CLOCK);
+            }
             if (res.ok && res.changed) {
                 notifySyncChanged(ctx);
             }

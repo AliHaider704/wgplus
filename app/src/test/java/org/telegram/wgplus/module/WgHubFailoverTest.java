@@ -833,4 +833,103 @@ public class WgHubFailoverTest {
         assertEquals(180_000L, WgHealthAndContinuity.ownerTunnelReportIntervalMs(false, 1L));
         assertEquals(60_000L, WgHealthAndContinuity.ownerTunnelReportIntervalMs(false, 0L));
     }
+
+    @Test
+    public void testShouldAttemptUncontestedReclaimAndPreStartTtl() {
+        assertTrue(WgHubLeaseStore.shouldAttemptUncontestedReclaim(47L, 47L, 45L));
+        assertFalse(WgHubLeaseStore.shouldAttemptUncontestedReclaim(47L, 47L, 47L));
+        assertFalse(WgHubLeaseStore.shouldAttemptUncontestedReclaim(47L, 48L, 45L));
+        assertFalse(WgHubLeaseStore.shouldAttemptUncontestedReclaim(0L, 0L, 0L));
+        assertTrue(WgHubLeaseStore.computePreStartLeaseTtlMs(true) >= WgHubLeaseStore.HUB_LEASE_BG_TTL_MS);
+        assertTrue(WgHubLeaseStore.computePreStartLeaseTtlMs(false) >= WgHubLeaseStore.HUB_LEASE_BG_TTL_MS);
+    }
+
+    @Test
+    public void testUncontestedReclaimAfterDozeExpiryPreservesMetadataAndRejectsContested() {
+        InMemoryPrefs prefs = new InMemoryPrefs();
+        AtomicLong bootMs = new AtomicLong(10_000L);
+        WgHubLeaseStore.BootClock clock = bootMs::get;
+
+        String passHash = WgHubLeaseStore.computeSocksPassHash("plain-pw");
+        WgHubLeaseStore.ClaimResult initial = WgHubLeaseStore.claimOrRegisterAtomic(
+                prefs, "org.telegram.plus", 48729, 0L, WgHubLeaseStore.HUB_LEASE_BG_TTL_MS,
+                "sigWarp", "prof-1", "WARP", "user1", "ENC_PW", passHash,
+                123456L, true, false, clock
+        );
+        assertTrue(initial.ok);
+
+        // Advance past BG TTL (simulating Doze/App Freezer pause).
+        bootMs.addAndGet(35_000L);
+        assertFalse("Strict renewLease must still fail when expired",
+                WgHubLeaseStore.renewLease(prefs, "org.telegram.plus", initial.leaderEpoch,
+                        WgHubLeaseStore.HUB_LEASE_BG_TTL_MS, true, clock));
+
+        WgHubLeaseStore.ClaimResult reclaimed = WgHubLeaseStore.reclaimUncontestedLeaseLocal(
+                prefs, "org.telegram.plus", initial.leaderEpoch,
+                WgHubLeaseStore.HUB_LEASE_BG_TTL_MS, true, clock
+        );
+        assertTrue("Uncontested reclaim after expiry must succeed", reclaimed.ok);
+        assertTrue("Reclaim must strictly advance leaderEpoch", reclaimed.leaderEpoch > initial.leaderEpoch);
+        assertEquals(48729, prefs.getInt("port", -1));
+        assertEquals("sigWarp", prefs.getString("sig", ""));
+        assertEquals("prof-1", prefs.getString("profileId", ""));
+        assertEquals("WARP", prefs.getString("profileName", ""));
+        assertEquals("user1", prefs.getString("socksUser", ""));
+        assertEquals("ENC_PW", prefs.getString("socksPass", ""));
+        assertEquals(passHash, prefs.getString(WgHubLeaseStore.PREF_SOCKS_PASS_HASH, ""));
+        assertEquals(123456L, prefs.getLong("lastHsSec", 0L));
+
+        // Contested reclaim when another client holds an active lease must fail with LEASE_HELD.
+        WgHubLeaseStore.ClaimResult rival = WgHubLeaseStore.claimOrRegisterAtomic(
+                prefs, "org.telegram.messenger.web", 48729, reclaimed.leaderEpoch + 1,
+                WgHubLeaseStore.HUB_LEASE_FG_TTL_MS, "sigWarp", "prof-1", "WARP",
+                "user2", "ENC_PW2", WgHubLeaseStore.computeSocksPassHash("pw2"),
+                123457L, true, true, clock
+        );
+        assertTrue(rival.ok);
+        WgHubLeaseStore.ClaimResult rejected = WgHubLeaseStore.reclaimUncontestedLeaseLocal(
+                prefs, "org.telegram.plus", reclaimed.leaderEpoch,
+                WgHubLeaseStore.HUB_LEASE_BG_TTL_MS, true, clock
+        );
+        assertFalse(rejected.ok);
+
+        // Revoked epoch must also reject uncontested reclaim.
+        assertTrue(WgHubLeaseStore.revokeLease(prefs, rival.leaderEpoch, clock));
+        WgHubLeaseStore.ClaimResult revokedReject = WgHubLeaseStore.reclaimUncontestedLeaseLocal(
+                prefs, "org.telegram.messenger.web", rival.leaderEpoch,
+                WgHubLeaseStore.HUB_LEASE_BG_TTL_MS, true, clock
+        );
+        assertFalse(revokedReject.ok);
+    }
+
+    @Test
+    public void testPreStartLeaseClaimPortZeroBlocksSiblingAndUpgradesAtSameEpoch() {
+        InMemoryPrefs prefs = new InMemoryPrefs();
+        AtomicLong bootMs = new AtomicLong(5_000L);
+        WgHubLeaseStore.BootClock clock = bootMs::get;
+
+        WgHubLeaseStore.ClaimResult pre = WgHubLeaseStore.claimOrRegisterAtomic(
+                prefs, "org.telegram.plus", 0, 0L, WgHubLeaseStore.computePreStartLeaseTtlMs(true),
+                "sigM", "prof-m", "MASQUE", "u", "enc", "", 0L, false, false, clock
+        );
+        assertTrue(pre.ok);
+        assertEquals(0, prefs.getInt("port", -1));
+
+        // Sibling non-preempting claim must be blocked while pre-start lease is active.
+        WgHubLeaseStore.ClaimResult sibling = WgHubLeaseStore.claimOrRegisterAtomic(
+                prefs, "org.telegram.messenger.web", 0, 0L, WgHubLeaseStore.HUB_LEASE_BG_TTL_MS,
+                "sigM", "prof-m", "MASQUE", "u2", "enc2", "", 0L, false, false, clock
+        );
+        assertFalse(sibling.ok);
+        assertEquals("LEASE_HELD", sibling.errCode);
+
+        // Upgrading port 0 -> 48729 at same epoch succeeds.
+        WgHubLeaseStore.ClaimResult up = WgHubLeaseStore.claimOrRegisterAtomic(
+                prefs, "org.telegram.plus", 48729, pre.leaderEpoch, WgHubLeaseStore.HUB_LEASE_FG_TTL_MS,
+                "sigM", "prof-m", "MASQUE", "u", "enc", "", 100L, true, false, clock
+        );
+        assertTrue(up.ok);
+        assertEquals(pre.leaderEpoch, up.leaderEpoch);
+        assertEquals(48729, prefs.getInt("port", -1));
+    }
 }

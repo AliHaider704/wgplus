@@ -1478,3 +1478,135 @@ func TestIdlePowerTuningAndDiagGcCpuFraction(t *testing.T) {
 		t.Fatalf("expected non-negative numeric runtime.gcCpuFraction, got %#v", rt["gcCpuFraction"])
 	}
 }
+
+func TestSetHostNetworkSignatureResetsWatchdogBackoff(t *testing.T) {
+	hostNetSigMu.RLock()
+	origSig := hostNetSig
+	hostNetSigMu.RUnlock()
+	defer func() {
+		SetHostNetworkSignature(origSig)
+		watchdogOffline.Store(false)
+		watchdogConsecFails.Store(0)
+		auxRewarmFailures.Store(0)
+		auxRewarmLastNano.Store(0)
+	}()
+
+	SetHostNetworkSignature("sig-initial")
+	watchdogOffline.Store(true)
+	watchdogConsecFails.Store(4)
+	auxRewarmFailures.Store(5)
+	auxRewarmLastNano.Store(monoNano())
+	wakeCh := getBgPowerWakeCh()
+
+	// Repeating the same signature must not spuriously reset or wake.
+	SetHostNetworkSignature("sig-initial")
+	if !watchdogOffline.Load() || watchdogConsecFails.Load() != 4 {
+		t.Fatal("unchanged network signature must not reset watchdog backoff")
+	}
+
+	// Switching to a new non-empty network signature must clear backoff and signal wake.
+	SetHostNetworkSignature("sig-cellular-handoff")
+	if watchdogOffline.Load() {
+		t.Fatal("expected SetHostNetworkSignature change to clear watchdogOffline")
+	}
+	if watchdogConsecFails.Load() != 0 {
+		t.Fatalf("expected watchdogConsecFails=0, got %d", watchdogConsecFails.Load())
+	}
+	if auxRewarmFailures.Load() != 0 {
+		t.Fatalf("expected auxRewarmFailures=0, got %d", auxRewarmFailures.Load())
+	}
+	if auxRewarmLastNano.Load() != 0 {
+		t.Fatalf("expected auxRewarmLastNano=0, got %d", auxRewarmLastNano.Load())
+	}
+	select {
+	case <-wakeCh:
+	default:
+		t.Fatal("expected SetHostNetworkSignature change to wake background watchdog")
+	}
+}
+
+func TestSetHostLinkMTUOnlyClampsWithoutSpawningRebind(t *testing.T) {
+	prevOuter := hostOuterVpn.Load()
+	prevLink := hostLinkMTU.Load()
+	prevSig := hostLinkApplySig.Load()
+	prevRebind := lastOuterVpnRebindNano.Load()
+	mu.Lock()
+	prevRunning := running
+	prevMtu := activeMtu
+	mu.Unlock()
+	prevMasque := activeMasqueAtomic.Load()
+	defer func() {
+		hostOuterVpn.Store(prevOuter)
+		hostLinkMTU.Store(prevLink)
+		hostLinkApplySig.Store(prevSig)
+		lastOuterVpnRebindNano.Store(prevRebind)
+		mu.Lock()
+		running = prevRunning
+		activeMtu = prevMtu
+		mu.Unlock()
+		activeMasqueAtomic.Store(prevMasque)
+	}()
+
+	hostOuterVpn.Store(false)
+	hostLinkMTU.Store(1500)
+	hostLinkApplySig.Store(0)
+	lastOuterVpnRebindNano.Store(0)
+	activeMasqueAtomic.Store(false)
+	mu.Lock()
+	running = true
+	activeMtu = 1280
+	mu.Unlock()
+
+	SetHostLinkMTUOnly(1280, true)
+
+	if !hostOuterVpn.Load() {
+		t.Fatal("expected SetHostLinkMTUOnly to record outerVpn=true")
+	}
+	if hostLinkMTU.Load() != 1280 {
+		t.Fatalf("expected hostLinkMTU=1280, got %d", hostLinkMTU.Load())
+	}
+	if lastOuterVpnRebindNano.Load() != 0 {
+		t.Fatalf("SetHostLinkMTUOnly must not spawn async outer_vpn_toggle rebind, got rebindNano=%d", lastOuterVpnRebindNano.Load())
+	}
+}
+
+func TestWatchdogForceRebindPreservesBackoffOnFailure(t *testing.T) {
+	mu.Lock()
+	prevRunning := running
+	prevDev := activeDev
+	prevMasque := activeMasque
+	running = false
+	activeDev = nil
+	activeMasque = nil
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		running = prevRunning
+		activeDev = prevDev
+		activeMasque = prevMasque
+		mu.Unlock()
+		watchdogOffline.Store(false)
+		watchdogConsecFails.Store(0)
+		auxRewarmFailures.Store(0)
+		auxRewarmLastNano.Store(0)
+	}()
+
+	watchdogOffline.Store(true)
+	watchdogConsecFails.Store(4)
+	auxRewarmFailures.Store(5)
+	lastTs := monoNano()
+	auxRewarmLastNano.Store(lastTs)
+
+	if forceRebindAndHandshakeInternal(false) {
+		t.Fatal("expected forceRebindAndHandshakeInternal(false) to fail when tunnel is stopped")
+	}
+	if !watchdogOffline.Load() || watchdogConsecFails.Load() != 4 || auxRewarmFailures.Load() != 5 || auxRewarmLastNano.Load() != lastTs {
+		t.Fatal("watchdog forceRebind failure must preserve backoff state")
+	}
+	if ForceRebindAndHandshake() {
+		t.Fatal("expected ForceRebindAndHandshake() to fail when tunnel is stopped")
+	}
+	if !watchdogOffline.Load() || watchdogConsecFails.Load() != 4 {
+		t.Fatal("ForceRebindAndHandshake() when tunnel is stopped must not reset backoff state")
+	}
+}

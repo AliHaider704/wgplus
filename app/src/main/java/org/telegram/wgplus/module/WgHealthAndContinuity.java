@@ -181,8 +181,10 @@ final class WgHealthAndContinuity {
     private static volatile int sGuardianToken = 0;
     private static ConnectivityManager.NetworkCallback sVpnNetworkCallback = null;
     private static volatile boolean sLastKnownOuterVpn = false;
+    private static volatile boolean sPendingOuterVpnTransition = false;
+    private static volatile String sLastRoamAttemptSig = "";
 
-    private static final class OuterVpnInfo {
+    static final class OuterVpnInfo {
         final boolean active;
         final int mtu;
         final String ifName;
@@ -247,7 +249,7 @@ final class WgHealthAndContinuity {
         return WireGuardManager.isTunnelRunning(context, moduleApkPath);
     }
 
-    private static OuterVpnInfo detectOuterVpnInfo(Context context) {
+    static OuterVpnInfo detectOuterVpnInfo(Context context) {
         if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return new OuterVpnInfo(false, 0, "");
         }
@@ -310,27 +312,7 @@ final class WgHealthAndContinuity {
     }
 
     static boolean isOsNetworkValidated(Context context) {
-        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            return true;
-        }
-        try {
-            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) {
-                return true;
-            }
-            Network active = cm.getActiveNetwork();
-            if (active == null) {
-                return false;
-            }
-            NetworkCapabilities nc = cm.getNetworkCapabilities(active);
-            if (nc == null) {
-                return false;
-            }
-            return nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-        } catch (Throwable ignored) {
-            return true;
-        }
+        return WgNetworkHandoffHelper.isOsNetworkValidatedVpnAware(context);
     }
 
     static boolean shouldQuiesceBackgroundHealthTick(Context context) {
@@ -427,6 +409,9 @@ final class WgHealthAndContinuity {
                             }
                             syncHostLinkMtuSensor(appCtx);
                             if (NativeBridgeLoader.isLoaded() && Wgbridge.isRunning()) {
+                                if (!WgHubLeaseStore.ensureOwnerLeaseFreshBeforeTraffic(appCtx, moduleApkPath, WireGuardManager.sLastReportedHsHealthy)) {
+                                    return;
+                                }
                                 if (!Wgbridge.isTunnelHotVerified()) {
                                     syncContinuityPowerLocks(appCtx, 6_000L);
                                     Wgbridge.ensureTunnelAlive(1200L);
@@ -570,23 +555,7 @@ final class WgHealthAndContinuity {
     }
 
     static boolean isCellularNetworkActive(Context context) {
-        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            return false;
-        }
-        try {
-            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) {
-                return false;
-            }
-            Network active = cm.getActiveNetwork();
-            if (active == null) {
-                return false;
-            }
-            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
-            return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return WgNetworkHandoffHelper.isCellularNetworkActiveVpnAware(context);
     }
 
     static int effectiveKeepAlive(Context context, int configuredKeepAlive) {
@@ -997,6 +966,9 @@ final class WgHealthAndContinuity {
                         if (osOnline) {
                             syncContinuityPowerLocks(context, 0L);
                             syncHostLinkMtuSensor(context);
+                            if (!WgHubLeaseStore.ensureOwnerLeaseFreshBeforeTraffic(context, moduleApkPath, WireGuardManager.sLastReportedHsHealthy)) {
+                                return;
+                            }
                         } else {
                             releaseForcedContinuityLocks();
                         }
@@ -1399,6 +1371,9 @@ final class WgHealthAndContinuity {
         }
 
         // 2. Ensure active tunnel is responsive; EnsureTunnelAlive triggers soft probe then single hop if stalled
+        if (!WgHubLeaseStore.ensureOwnerLeaseFreshBeforeTraffic(appCtx, moduleApkPath, WireGuardManager.sLastReportedHsHealthy)) {
+            return;
+        }
         boolean alive = false;
         try {
             alive = Wgbridge.ensureTunnelAlive(2200L);
@@ -1420,12 +1395,14 @@ final class WgHealthAndContinuity {
                 }
                 boolean wasReportedHealthy = WireGuardManager.sLastReportedHsHealthy;
                 int activePort = WgHubLeaseStore.reportLocalOwnerTunnelState(appCtx, moduleApkPath, true);
-                if (activePort > 0 && !wasReportedHealthy && telegramClassLoader != null) {
-                    WgProxyBinder.postBindTelegramProxy(appCtx, telegramClassLoader, true, activePort, WireGuardManager.isRouteCallsEnabled(appCtx), false);
-                }
+                WgNetworkHandoffHelper.nudgeOnHealthRecovery(appCtx, telegramClassLoader, activePort, wasReportedHealthy, true);
             } else if (telegramClassLoader != null) {
-                // Only nudge Telegram accounts whose ConnectionState != Connected (3)
-                XposedProxyReflector.nudgeTelegramConnections(telegramClassLoader, false);
+                if (WireGuardManager.sAppInForeground && hsNow && isLocalHostTelegramDegraded(appCtx)) {
+                    WgNetworkHandoffHelper.nudgeOnHealthRecovery(appCtx, telegramClassLoader, (int) Wgbridge.getActivePort(), WireGuardManager.sLastReportedHsHealthy, true);
+                } else {
+                    // Only nudge Telegram accounts whose ConnectionState != Connected (3)
+                    XposedProxyReflector.nudgeTelegramConnections(telegramClassLoader, false);
+                }
             }
             return;
         }
@@ -1666,7 +1643,7 @@ final class WgHealthAndContinuity {
         }
     }
 
-    private static void scheduleDebouncedRoamingEvent(
+    static void scheduleDebouncedRoamingEvent(
             final Context appCtx,
             final String moduleApkPath,
             final ClassLoader telegramClassLoader,
@@ -1711,10 +1688,16 @@ final class WgHealthAndContinuity {
 
         long now = SystemClock.elapsedRealtime();
         boolean sigChanged = !currentSig.equals(WireGuardManager.sLastActiveNetworkSignature);
-        if (sigChanged) {
+        boolean newAttemptSig = !currentSig.equals(sLastRoamAttemptSig);
+        if (newAttemptSig) {
             WireGuardManager.sRoamRetryCount = 0;
+            sLastRoamAttemptSig = currentSig;
         }
-        if (!sigChanged && (!forceRecovery || WireGuardManager.sRoamRetryCount >= WireGuardManager.MAX_ROAM_RETRIES || (now - WireGuardManager.sLastRoamingUpdateMs < 10_000L))) {
+        boolean isScheduledRetry = forceRecovery
+                && WireGuardManager.sRoamRetryCount > 0
+                && WireGuardManager.sRoamRetryCount < WireGuardManager.MAX_ROAM_RETRIES;
+        if (!sigChanged && !sPendingOuterVpnTransition && !isScheduledRetry
+                && (!forceRecovery || WireGuardManager.sRoamRetryCount >= WireGuardManager.MAX_ROAM_RETRIES || (now - WireGuardManager.sLastRoamingUpdateMs < 10_000L))) {
             return;
         }
         WireGuardManager.sLastRoamingUpdateMs = now;
@@ -1808,9 +1791,13 @@ final class WgHealthAndContinuity {
         }
 
         syncContinuityPowerLocks(appCtx, 10_000L);
-        syncHostLinkMtuSensor(appCtx);
+        sHostLinkMtuDirty = false;
+        WgNetworkHandoffHelper.syncHostLinkMtuSensorNoRebind(appCtx);
         boolean outerVpnNow = detectOuterVpnInfo(appCtx).active;
         boolean outerVpnChanged = sLastKnownOuterVpn != outerVpnNow;
+        if (outerVpnChanged) {
+            sPendingOuterVpnTransition = true;
+        }
         sLastKnownOuterVpn = outerVpnNow;
             syncForegroundKeepaliveService(appCtx, true);
 
@@ -1819,16 +1806,16 @@ final class WgHealthAndContinuity {
             }
 
             boolean hsOk = false;
-            if (outerVpnChanged) {
-                WgDiagnosticsLog.record("ROAM", "OUTER_VPN_CHANGE", "outerVpn=" + outerVpnNow + " sig=" + currentSig);
-                if (activeCfg != null && activeCfg.isCloudflareProfile()) {
-                    try {
-                        Wgbridge.resetActiveProxyConnections("outer_vpn_change");
-                        WireGuardManager.startAndBindProfile(appCtx, activeCfg, moduleApkPath, telegramClassLoader);
-                        return;
-                    } catch (Throwable ignored) {
-                    }
+            boolean attemptOuterVpn = outerVpnChanged || sPendingOuterVpnTransition;
+            if (WgNetworkHandoffHelper.handleOuterVpnTransition(appCtx, moduleApkPath, telegramClassLoader, activeCfg, attemptOuterVpn, outerVpnNow, currentSig)) {
+                if (WireGuardManager.sRoamRetryCount == 0 || WireGuardManager.sRoamRetryCount >= WireGuardManager.MAX_ROAM_RETRIES) {
+                    sPendingOuterVpnTransition = false;
                 }
+                return;
+            }
+            sPendingOuterVpnTransition = false;
+            if (!WgHubLeaseStore.ensureOwnerLeaseFreshBeforeTraffic(appCtx, moduleApkPath, WireGuardManager.sLastReportedHsHealthy)) {
+                return;
             }
             String rawEp = WireGuardManager.sWatchdogRawEndpoint;
             if (rawEp != null && !rawEp.isEmpty()) {
@@ -1856,6 +1843,8 @@ final class WgHealthAndContinuity {
 
             if (hsOk) {
                 WireGuardManager.sLastActiveNetworkSignature = currentSig;
+                sLastRoamAttemptSig = currentSig;
+                sPendingOuterVpnTransition = false;
                 WireGuardManager.sRoamRetryCount = 0;
                 WireGuardManager.sLastReportedHsHealthy = true;
                 try {
@@ -1875,6 +1864,8 @@ final class WgHealthAndContinuity {
                 WgDiagnosticsLog.record("ROAM", "RETRY", "attempt=" + WireGuardManager.sRoamRetryCount + " sig=" + currentSig);
             } else {
                 WireGuardManager.sLastActiveNetworkSignature = currentSig;
+                sLastRoamAttemptSig = currentSig;
+                sPendingOuterVpnTransition = false;
                 WireGuardManager.sLastReportedHsHealthy = false;
                 WgDiagnosticsLog.record("ROAM", "RETRY_CAP", "exhausted retries sig=" + currentSig);
             }

@@ -1287,10 +1287,6 @@ public final class WireGuardManager {
 
         sUserManuallyStopped = false;
         setAppConnectedDesired(context, true);
-        final SharedHubSnapshot hubBefore = sSharedHub;
-        final boolean hadExistingSession = hubBefore.isOwner
-                || hubBefore.port > 0
-                || Wgbridge.isRunning();
         ModuleHygieneManager.trimInMemoryCaches();
         WgHealthAndContinuity.syncContinuityPowerLocks(context, 10_000L);
         WgHealthAndContinuity.registerScreenPreWarmReceiverIfNeeded(context, moduleApkPath, telegramClassLoader);
@@ -1309,40 +1305,7 @@ public final class WireGuardManager {
             throw new OperationCancelledException();
         }
         if (sharedPort > 0) {
-            try {
-                Wgbridge.setKillSwitchArmed(false);
-                Wgbridge.stopKillSwitchGuard();
-                if (Wgbridge.isRunning()) {
-                    Wgbridge.cancelAndStopTunnel(0L);
-                }
-            } catch (Throwable ignored) {
-            }
-            SharedHubSnapshot clientSnap = sSharedHub;
-            updateSharedHubClient(sharedPort, clientSnap.user, clientSnap.pass, clientSnap.lastHsSec, clientSnap.hsHealthy);
-            sConnectedProfileId = cfg.id;
-            sTunnelStartedAtMs = SystemClock.elapsedRealtime();
-            sActiveTunnelMtu = clampMtu(cfg.mtu);
-            sLastActiveNetworkSignature = WgHealthAndContinuity.computeActiveNetworkSignature(context);
-            sLastRoamingUpdateMs = SystemClock.elapsedRealtime();
-            sKeepalivePausedForIdle = false;
-            sConsecutiveHealthFailures = 0;
-            String prevActiveId = getPrefs(context).getString(KEY_ACTIVE_PROFILE_ID, "");
-            getPrefs(context).edit()
-                    .putString(KEY_CONNECTED_PROFILE_ID, cfg.id)
-                    .putString(KEY_ACTIVE_PROFILE_ID, cfg.id)
-                    .commit();
-            if (cfg.id != null && !cfg.id.isEmpty() && !cfg.id.equals(prevActiveId)) {
-                scheduleSyncPushToProvider(context);
-            }
-            sWatchdogRawEndpoint = cfg.endpoint;
-            WgHealthAndContinuity.registerNetworkWatchdog(context, moduleApkPath, telegramClassLoader);
-            WgHealthAndContinuity.startFailoverMonitor(context, moduleApkPath, telegramClassLoader);
-            if (telegramClassLoader != null) {
-                postBindTelegramProxy(context, telegramClassLoader, true, sharedPort, isRouteCallsEnabled(context), true);
-                maybeForceReconnectTelegramOnRebind(telegramClassLoader, hadExistingSession || sNetworkLostAtElapsedMs > 0L);
-            }
-            WgSyncAndCreds.scheduleHookHeartbeatImmediate(context);
-            return sharedPort;
+            return attachToSharedHubPort(context, cfg, moduleApkPath, telegramClassLoader, sharedPort);
         }
 
         if (!Wgbridge.isRunning()) {
@@ -1379,11 +1342,51 @@ public final class WireGuardManager {
             WgHealthAndContinuity.importWarmEndpointPoolFromPrefs(context);
         } catch (Throwable ignored) {
         }
+        long preStartLeaseTtlMs = WgHubLeaseStore.computePreStartLeaseTtlMs(sAppInForeground);
+        long preStartLeaseEpoch = 0L;
+        WgHubLeaseStore.ClaimResult preLease = WgHubLeaseStore.claimPreStartHubLease(
+                context, profileSig, cfg.id, cfg.name, creds.user, creds.pass, preStartLeaseTtlMs
+        );
+        if (preLease != null && !preLease.ok && "LEASE_HELD".equals(preLease.errCode)) {
+            int contendedPort = 0;
+            for (int attempt = 0; attempt < 12; attempt++) {
+                if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+                    throw new OperationCancelledException();
+                }
+                contendedPort = WgSharedHubAndVoip.queryLiveSharedTunnelPort(context, profileSig);
+                if (contendedPort > 0) {
+                    break;
+                }
+                try {
+                    Thread.sleep(200L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            if (contendedPort <= 0 && !WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
+                contendedPort = WgSharedHubAndVoip.queryLiveSharedTunnelPort(context, profileSig);
+            }
+            if (contendedPort > 0) {
+                return attachToSharedHubPort(context, cfg, moduleApkPath, telegramClassLoader, contendedPort);
+            }
+        } else if (preLease != null && preLease.ok && preLease.leaderEpoch > 0L) {
+            preStartLeaseEpoch = preLease.leaderEpoch;
+            synchronized (WireGuardManager.class) {
+                sLocalHubLeaseEpoch = preStartLeaseEpoch;
+                sLastHubLeaseRenewBootMs = SystemClock.elapsedRealtime();
+                try {
+                    Wgbridge.armHubLease(context.getPackageName(), preStartLeaseEpoch, preStartLeaseTtlMs);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
         try {
             Wgbridge.beginStartupPending(effEpoch);
         } catch (Throwable ignored) {
         }
         long portLong;
+        boolean tunnelStarted = false;
         try {
             if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
                 throw new OperationCancelledException();
@@ -1401,12 +1404,9 @@ public final class WireGuardManager {
                     awgParams,
                     useDoH
             );
+            tunnelStarted = true;
         } catch (Exception firstErr) {
             if (isCancellationThrowable(firstErr) || WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
-                try {
-                    Wgbridge.endStartupPending(effEpoch);
-                } catch (Throwable ignored) {
-                }
                 throw new OperationCancelledException(firstErr);
             }
             // If DoH failed on a captive network and host was a domain, attempt system fallback once
@@ -1426,11 +1426,8 @@ public final class WireGuardManager {
                             awgParams,
                             false
                     );
+                    tunnelStarted = true;
                 } catch (Exception retryErr) {
-                    try {
-                        Wgbridge.endStartupPending(effEpoch);
-                    } catch (Throwable ignored) {
-                    }
                     if (isCancellationThrowable(retryErr) || WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
                         throw new OperationCancelledException(retryErr);
                     }
@@ -1440,10 +1437,6 @@ public final class WireGuardManager {
                     throw retryErr;
                 }
             } else {
-                try {
-                    Wgbridge.endStartupPending(effEpoch);
-                } catch (Throwable ignored) {
-                }
                 if (isKillSwitchEnabled(context)) {
                     enforceKillSwitchIfDisconnected(context, moduleApkPath, telegramClassLoader);
                 }
@@ -1454,12 +1447,16 @@ public final class WireGuardManager {
                 Wgbridge.endStartupPending(effEpoch);
             } catch (Throwable ignored) {
             }
+            if (!tunnelStarted && preStartLeaseEpoch > 0L) {
+                WgHubLeaseStore.revokePreStartHubLeaseIfOwned(context, preStartLeaseEpoch);
+            }
         }
         if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
             try {
                 Wgbridge.cancelAndStopTunnel(effEpoch);
             } catch (Throwable ignored) {
             }
+            WgHubLeaseStore.revokePreStartHubLeaseIfOwned(context, preStartLeaseEpoch);
             throw new OperationCancelledException();
         }
         int localPort = (int) portLong;
@@ -1511,7 +1508,7 @@ public final class WireGuardManager {
         WgHealthAndContinuity.registerNetworkWatchdog(context, moduleApkPath, telegramClassLoader);
         if (telegramClassLoader != null) {
             postBindTelegramProxy(context, telegramClassLoader, true, localPort, isRouteCallsEnabled(context), true);
-            maybeForceReconnectTelegramOnRebind(telegramClassLoader, hadExistingSession || sNetworkLostAtElapsedMs > 0L);
+            maybeForceReconnectTelegramOnRebind(telegramClassLoader, true);
         }
         syncForegroundKeepaliveService(context, true);
         // Keep muxKillSwitch armed if Kill Switch is enabled so unexpected tunnel death fails closed immediately.
@@ -1523,6 +1520,49 @@ public final class WireGuardManager {
         WgHealthAndContinuity.startFailoverMonitor(context, moduleApkPath, telegramClassLoader);
         WgSyncAndCreds.scheduleHookHeartbeatImmediate(context);
         return localPort;
+    }
+
+    private static int attachToSharedHubPort(
+            Context context,
+            TunnelConfig cfg,
+            String moduleApkPath,
+            ClassLoader telegramClassLoader,
+            int sharedPort
+    ) {
+        try {
+            Wgbridge.setKillSwitchArmed(false);
+            Wgbridge.stopKillSwitchGuard();
+            if (Wgbridge.isRunning()) {
+                Wgbridge.cancelAndStopTunnel(0L);
+            }
+        } catch (Throwable ignored) {
+        }
+        SharedHubSnapshot clientSnap = sSharedHub;
+        updateSharedHubClient(sharedPort, clientSnap.user, clientSnap.pass, clientSnap.lastHsSec, clientSnap.hsHealthy);
+        sConnectedProfileId = cfg.id;
+        sTunnelStartedAtMs = SystemClock.elapsedRealtime();
+        sActiveTunnelMtu = clampMtu(cfg.mtu);
+        sLastActiveNetworkSignature = WgHealthAndContinuity.computeActiveNetworkSignature(context);
+        sLastRoamingUpdateMs = SystemClock.elapsedRealtime();
+        sKeepalivePausedForIdle = false;
+        sConsecutiveHealthFailures = 0;
+        String prevActiveId = getPrefs(context).getString(KEY_ACTIVE_PROFILE_ID, "");
+        getPrefs(context).edit()
+                .putString(KEY_CONNECTED_PROFILE_ID, cfg.id)
+                .putString(KEY_ACTIVE_PROFILE_ID, cfg.id)
+                .commit();
+        if (cfg.id != null && !cfg.id.isEmpty() && !cfg.id.equals(prevActiveId)) {
+            scheduleSyncPushToProvider(context);
+        }
+        sWatchdogRawEndpoint = cfg.endpoint;
+        WgHealthAndContinuity.registerNetworkWatchdog(context, moduleApkPath, telegramClassLoader);
+        WgHealthAndContinuity.startFailoverMonitor(context, moduleApkPath, telegramClassLoader);
+        if (telegramClassLoader != null) {
+            postBindTelegramProxy(context, telegramClassLoader, true, sharedPort, isRouteCallsEnabled(context), true);
+            maybeForceReconnectTelegramOnRebind(telegramClassLoader, true);
+        }
+        WgSyncAndCreds.scheduleHookHeartbeatImmediate(context);
+        return sharedPort;
     }
 
     private static void maybeForceReconnectTelegramOnRebind(final ClassLoader telegramClassLoader, boolean forceOutageReset) {

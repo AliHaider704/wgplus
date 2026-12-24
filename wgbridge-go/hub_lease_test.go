@@ -136,3 +136,53 @@ func TestHubLeaseRejectsZeroEpochAndRevokedResurrection(t *testing.T) {
 		t.Fatal("expected send-gate open after strictly advancing epoch")
 	}
 }
+
+func TestIsHubLeaseExpiredLockFreeSemantics(t *testing.T) {
+	DisarmHubLease()
+	defer DisarmHubLease()
+
+	if IsHubLeaseExpired() {
+		t.Fatal("disarmed hub lease must not report expired")
+	}
+
+	baseEpoch := GetHubLeaseEpoch() + 10
+	if !ArmHubLease("org.telegram.plus", baseEpoch, 60) {
+		t.Fatal("expected ArmHubLease to succeed")
+	}
+	if IsHubLeaseExpired() {
+		t.Fatal("freshly armed lease within TTL must not report expired")
+	}
+
+	var before map[string]any
+	if err := json.Unmarshal([]byte(GetHubLeaseStateJSON()), &before); err != nil {
+		t.Fatalf("unmarshal before: %v", err)
+	}
+	dropsBefore := uint64(before["sendDrops"].(float64))
+
+	time.Sleep(350 * time.Millisecond)
+	if !IsHubLeaseExpired() {
+		t.Fatal("lease past TTL + grace must report expired")
+	}
+	var after map[string]any
+	if err := json.Unmarshal([]byte(GetHubLeaseStateJSON()), &after); err != nil {
+		t.Fatalf("unmarshal after: %v", err)
+	}
+	dropsAfter := uint64(after["sendDrops"].(float64))
+	if dropsAfter != dropsBefore {
+		t.Fatalf("IsHubLeaseExpired must not increment sendDrops (%d -> %d)", dropsBefore, dropsAfter)
+	}
+
+	nextEpoch := baseEpoch + 1
+	if !ArmHubLease("org.telegram.plus", nextEpoch, HubLeaseFgTTLMs) {
+		t.Fatal("expected next ArmHubLease to succeed")
+	}
+	if IsHubLeaseExpired() {
+		t.Fatal("newly armed epoch must not report expired")
+	}
+	if !RevokeHubLease(nextEpoch) {
+		t.Fatal("expected RevokeHubLease to succeed")
+	}
+	if !IsHubLeaseExpired() {
+		t.Fatal("revoked lease must report expired immediately")
+	}
+}

@@ -144,6 +144,19 @@ func IsHubLeaseSendAllowed() bool {
 	return false
 }
 
+// IsHubLeaseExpired reports lock-free whether an armed lease has been revoked or elapsed
+// past its deadline plus grace window, without incrementing hubLeaseSendDrops.
+func IsHubLeaseExpired() bool {
+	if !hubLeaseArmed.Load() {
+		return false
+	}
+	deadline := hubLeaseDeadlineBootNs.Load()
+	if deadline <= 0 {
+		return hubLeaseArmed.Load()
+	}
+	return bootTimeNano() > deadline+HubLeaseSendGraceMs*nsPerMs
+}
+
 // GetHubLeaseEpoch returns the highest armed/fenced leaderEpoch.
 func GetHubLeaseEpoch() int64 {
 	return hubLeaseEpoch.Load()

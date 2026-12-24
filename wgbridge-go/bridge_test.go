@@ -1761,3 +1761,55 @@ func TestDirectDoHTransportNegotiatesHTTP2(t *testing.T) {
 		t.Fatalf("expected HTTP/2 (ProtoMajor==2) via ALPN h2, got HTTP/%d.%d", resp.ProtoMajor, resp.ProtoMinor)
 	}
 }
+
+func TestClearDnsCacheClosesIdleDoHClients(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	host, _, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("SplitHostPort: %v", err)
+	}
+	tr := newDirectDoHTransport(dohUpstream{
+		dialAddr:   srv.Listener.Addr().String(),
+		serverName: host,
+	}, pool)
+	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	key := "test-doh-flush-key"
+
+	dohClientMu.Lock()
+	dohClients[key] = client
+	dohClientMu.Unlock()
+	defer func() {
+		dohClientMu.Lock()
+		delete(dohClients, key)
+		dohClientMu.Unlock()
+		tr.CloseIdleConnections()
+	}()
+
+	resp, err := client.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("initial DoH GET failed: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	dohMu.Lock()
+	dohCache["example.test"] = dohCacheEntry{ip: "1.1.1.1", expiresNano: monoNano() + int64(time.Minute)}
+	dohMu.Unlock()
+
+	ClearDnsCache()
+
+	dohClientMu.Lock()
+	remaining := len(dohClients)
+	_, stillPresent := dohClients[key]
+	dohClientMu.Unlock()
+	if stillPresent || remaining != 0 {
+		t.Fatalf("expected ClearDnsCache() to close idle connections and clear dohClients, got stillPresent=%v len=%d", stillPresent, remaining)
+	}
+}

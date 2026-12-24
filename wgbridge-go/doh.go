@@ -207,6 +207,23 @@ func ClearDnsCache() {
 	dohMu.Lock()
 	dohCache = make(map[string]dohCacheEntry)
 	dohMu.Unlock()
+	closeIdleDirectDoHClients()
+}
+
+func closeIdleDirectDoHClients() {
+	dohClientMu.Lock()
+	if len(dohClients) == 0 {
+		dohClientMu.Unlock()
+		return
+	}
+	old := dohClients
+	dohClients = make(map[string]*http.Client)
+	dohClientMu.Unlock()
+	for _, c := range old {
+		if c != nil {
+			c.CloseIdleConnections()
+		}
+	}
 }
 
 // RegisterEndpointIpHint records a verified or pre-resolved IPv4 address for a hostname

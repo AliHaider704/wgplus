@@ -251,9 +251,14 @@ func getMasqueTlsSessionCacheForEndpoint(privKeyB64 string, useH2 bool, endpoint
 // so Smart Auto route caches and warm endpoint pools never leak across distinct Wi-Fi/mobile networks
 // that happen to assign the same private LAN IPv4 (e.g. 192.168.1.x).
 func SetHostNetworkSignature(sig string) {
+	trimmed := strings.TrimSpace(sig)
 	hostNetSigMu.Lock()
-	hostNetSig = strings.TrimSpace(sig)
+	changed := trimmed != "" && trimmed != hostNetSig
+	hostNetSig = trimmed
 	hostNetSigMu.Unlock()
+	if changed {
+		resetWatchdogBackoffAndWake()
+	}
 }
 
 func currentNetSig() string {
