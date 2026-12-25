@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -262,4 +263,70 @@ func TestVerifyAndReplaceHandleLockedAndRunningLock(t *testing.T) {
 	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
 		t.Fatalf("expected running.lock removed on release, err=%v", err)
 	}
+}
+
+func TestIsSafeLocalExePath83AndSecurity(t *testing.T) {
+	root := t.TempDir()
+	subDir := filepath.Join(root, "long_dir_name_for_83_test")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	longPath := filepath.Join(subDir, "wgplus..v2.exe")
+	if err := os.WriteFile(longPath, []byte("MZ"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	t.Run("rejects_unsafe_paths", func(t *testing.T) {
+		if isSafeLocalExePath(filepath.Join(subDir, "wgplus..v2.exe:ads")) {
+			t.Fatal("expected ADS path rejected by isSafeLocalExePath")
+		}
+		if isSafeLocalExePath(subDir + `\..\` + filepath.Base(subDir) + `\wgplus..v2.exe`) {
+			t.Fatal("expected '..' traversal segment rejected by isSafeLocalExePath")
+		}
+		if isSafeLocalExePath(`\\server\share\wgplus..v2.exe`) {
+			t.Fatal("expected UNC path rejected by isSafeLocalExePath")
+		}
+		for _, slashUNC := range []string{
+			`//server/share/wgplus..v2.exe`,
+			`\/server/share/wgplus..v2.exe`,
+			`/\server/share/wgplus..v2.exe`,
+			`//./C:/wgplus..v2.exe`,
+		} {
+			if isSafeLocalExePath(slashUNC) {
+				t.Fatalf("expected slash-normalized UNC/device path %q rejected by isSafeLocalExePath", slashUNC)
+			}
+		}
+		linkPath := filepath.Join(root, "link.exe")
+		if err := os.Symlink(longPath, linkPath); err == nil {
+			if isSafeLocalExePath(linkPath) {
+				t.Fatal("expected symlink rejected by isSafeLocalExePath")
+			}
+		}
+		juncDir := filepath.Join(root, "junc_dir")
+		if err := exec.Command("cmd.exe", "/c", "mklink", "/J", juncDir, subDir).Run(); err == nil {
+			t.Cleanup(func() { _ = os.Remove(juncDir) })
+			if isSafeLocalExePath(filepath.Join(juncDir, "wgplus..v2.exe")) {
+				t.Fatal("expected junction ancestor rejected by isSafeLocalExePath")
+			}
+		}
+	})
+
+	t.Run("allows_real_83_short_path", func(t *testing.T) {
+		u16, err := windows.UTF16PtrFromString(longPath)
+		if err != nil {
+			t.Fatalf("UTF16PtrFromString: %v", err)
+		}
+		buf := make([]uint16, len(longPath)+windows.MAX_PATH)
+		n, err := windows.GetShortPathName(u16, &buf[0], uint32(len(buf)))
+		if err != nil || n == 0 || int(n) >= len(buf) {
+			t.Fatalf("GetShortPathName(%q) failed: n=%d err=%v", longPath, n, err)
+		}
+		shortPath := windows.UTF16ToString(buf[:n])
+		if strings.EqualFold(filepath.Clean(shortPath), filepath.Clean(longPath)) {
+			t.Skip("host volume has 8.3 short-name generation disabled; real 8.3 coverage verified on windows-latest CI (RUNNER~1)")
+		}
+		if !isSafeLocalExePath(shortPath) {
+			t.Fatalf("expected valid 8.3 short path %q to be accepted by isSafeLocalExePath", shortPath)
+		}
+	})
 }

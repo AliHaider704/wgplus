@@ -67,29 +67,6 @@ func isAdminOrSystemSID(sidStr string) bool {
 	return sidStr == adminSID || sidStr == systemSID || sidStr == trustedInstallerSID
 }
 
-func hasReparsePointInChain(cleanPath string) bool {
-	cur := cleanPath
-	for {
-		pPtr, err := windows.UTF16PtrFromString(cur)
-		if err != nil {
-			return true
-		}
-		attrs, err := windows.GetFileAttributes(pPtr)
-		if err != nil {
-			return true
-		}
-		if attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return true
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur || parent == "." || parent == `\` {
-			break
-		}
-		cur = parent
-	}
-	return false
-}
-
 func isAdminOnlyACL(dacl *windows.ACL, ownerTrusted bool) bool {
 	return isAdminOnlyACLMode(dacl, ownerTrusted, false)
 }
@@ -207,18 +184,27 @@ func IsAdminACLProtectedPath(exePath string) bool {
 	if hasNTFSAlternateDataStream(trimmed) {
 		return false
 	}
+	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '\\' || r == '/' }) {
+		if seg == ".." {
+			return false
+		}
+	}
 	cleanExe := filepath.Clean(trimmed)
 	if strings.HasPrefix(cleanExe, `\\`) || hasNTFSAlternateDataStream(cleanExe) {
 		return false
 	}
-	if hasReparsePointInChain(cleanExe) {
+	if HasReparsePointInChain(cleanExe) {
+		return false
+	}
+	longExe, ok := ExpandLongPathWin(cleanExe)
+	if !ok || !filepath.IsAbs(longExe) || strings.HasPrefix(longExe, `\\`) || hasNTFSAlternateDataStream(longExe) {
 		return false
 	}
 	resolved, err := filepath.EvalSymlinks(cleanExe)
-	if err != nil || !strings.EqualFold(filepath.Clean(resolved), cleanExe) {
+	if err != nil || !strings.EqualFold(filepath.Clean(StripExtendedPrefixWin(resolved)), longExe) {
 		return false
 	}
-	cur := cleanExe
+	cur := longExe
 	for {
 		parent := filepath.Dir(cur)
 		isRoot := parent == cur || parent == "." || parent == `\`

@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"wgplus-win/internal/config"
+	"wgplus-win/internal/syswin"
 )
 
 const (
@@ -517,18 +518,28 @@ func extractSignerFromWVTStateData(hWVTStateData windows.Handle) (string, bool) 
 	return name, name != ""
 }
 
+func hasUnsafePathSyntax(p string) bool {
+	if p == "" || !filepath.IsAbs(p) || strings.HasPrefix(p, `\\`) {
+		return true
+	}
+	if len(p) > 2 && strings.ContainsRune(p[2:], ':') {
+		return true
+	}
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '\\' || r == '/' }) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 func finalHandlePathLower(hFile windows.Handle) (string, bool) {
 	var buf [windows.MAX_PATH * 4]uint16
 	n, err := windows.GetFinalPathNameByHandle(hFile, &buf[0], uint32(len(buf)), 0)
 	if err != nil || n == 0 || int(n) >= len(buf) {
 		return "", false
 	}
-	p := windows.UTF16ToString(buf[:n])
-	if strings.HasPrefix(p, `\\?\UNC\`) {
-		p = `\\` + p[len(`\\?\UNC\`):]
-	} else if strings.HasPrefix(p, `\\?\`) {
-		p = p[len(`\\?\`):]
-	}
+	p := syswin.StripExtendedPrefixWin(windows.UTF16ToString(buf[:n]))
 	return strings.ToLower(filepath.Clean(p)), true
 }
 
@@ -539,13 +550,36 @@ func finalHandlePathLower(hFile windows.Handle) (string, bool) {
 // WTD_STATEACTION_CLOSE (zero path re-open TOCTOU, UU-B4).
 func verifyAuthenticodeLocked(exePath, normPath string) (sha256Hex string, valid bool) {
 	const maxHashBytes = int64(256 * 1024 * 1024)
-	if strings.TrimSpace(exePath) == "" {
+	rawExe := strings.TrimSpace(exePath)
+	if rawExe == "" {
 		return "", false
 	}
 	if err := procWinVerifyTrust.Find(); err != nil {
 		return "", false
 	}
-	pathPtr, err := windows.UTF16PtrFromString(exePath)
+	rawNorm := strings.TrimSpace(normPath)
+	if rawNorm == "" || rawNorm == "." {
+		rawNorm = rawExe
+	}
+	if hasUnsafePathSyntax(rawExe) || hasUnsafePathSyntax(rawNorm) {
+		return "", false
+	}
+	cleanNorm := filepath.Clean(rawNorm)
+	if strings.HasPrefix(cleanNorm, `\\`) || syswin.HasReparsePointInChain(cleanNorm) {
+		return "", false
+	}
+	cleanExe := filepath.Clean(rawExe)
+	if strings.HasPrefix(cleanExe, `\\`) || (!strings.EqualFold(cleanExe, cleanNorm) && syswin.HasReparsePointInChain(cleanExe)) {
+		return "", false
+	}
+	longNorm, ok := syswin.ExpandLongPathWin(cleanNorm)
+	if !ok || !filepath.IsAbs(longNorm) || strings.HasPrefix(longNorm, `\\`) {
+		return "", false
+	}
+	if len(longNorm) > 2 && strings.ContainsRune(longNorm[2:], ':') {
+		return "", false
+	}
+	pathPtr, err := windows.UTF16PtrFromString(rawExe)
 	if err != nil {
 		return "", false
 	}
@@ -571,12 +605,8 @@ func verifyAuthenticodeLocked(exePath, normPath string) (sha256Hex string, valid
 		bhfi.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
 		return "", false
 	}
-	cleanNorm := strings.ToLower(filepath.Clean(strings.TrimSpace(normPath)))
-	if cleanNorm == "" || cleanNorm == "." {
-		cleanNorm = strings.ToLower(filepath.Clean(strings.TrimSpace(exePath)))
-	}
 	finalPath, fpOk := finalHandlePathLower(hFile)
-	if !fpOk || finalPath != cleanNorm {
+	if !fpOk || finalPath != strings.ToLower(longNorm) {
 		return "", false
 	}
 	sz := (int64(bhfi.FileSizeHigh) << 32) | int64(bhfi.FileSizeLow)

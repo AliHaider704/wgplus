@@ -1,12 +1,17 @@
 package guard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestResolveTcpPeerPidAndStrictAllowlist(t *testing.T) {
@@ -332,5 +337,88 @@ func TestCheckUdpPeerWithLocalClientAndVerifyAuthenticodeLocked(t *testing.T) {
 			t.Fatal("expected symlink/reparse point rejected by verifyAuthenticodeLocked")
 		}
 	}
+}
+
+func TestVerifyAuthenticodeLocked83AndSecurity(t *testing.T) {
+	root := t.TempDir()
+	subDir := filepath.Join(root, "long_dir_name_for_83_test")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	payload := []byte("MZnot-signed-83")
+	sum := sha256.Sum256(payload)
+	wantSha := hex.EncodeToString(sum[:])
+
+	longPath := filepath.Join(subDir, "wgplus..v2.exe")
+	if err := os.WriteFile(longPath, payload, 0o755); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	t.Run("rejects_unsafe_paths", func(t *testing.T) {
+		traversal := subDir + `\..\` + filepath.Base(subDir) + `\wgplus..v2.exe`
+		if sha, ok := verifyAuthenticodeLocked(traversal, strings.ToLower(traversal)); ok || sha != "" {
+			t.Fatalf("expected '..' path rejected before hashing, got ok=%v sha=%q", ok, sha)
+		}
+		if sha, ok := verifyAuthenticodeLocked(longPath, strings.ToLower(traversal)); ok || sha != "" {
+			t.Fatalf("expected '..' normPath rejected before hashing, got ok=%v sha=%q", ok, sha)
+		}
+		ads := longPath + ":ads"
+		if sha, ok := verifyAuthenticodeLocked(ads, strings.ToLower(ads)); ok || sha != "" {
+			t.Fatalf("expected ADS path rejected before hashing, got ok=%v sha=%q", ok, sha)
+		}
+		if sha, ok := verifyAuthenticodeLocked(longPath, strings.ToLower(ads)); ok || sha != "" {
+			t.Fatalf("expected ADS normPath rejected before hashing, got ok=%v sha=%q", ok, sha)
+		}
+		unc := `\\server\share\wgplus..v2.exe`
+		if sha, ok := verifyAuthenticodeLocked(unc, strings.ToLower(unc)); ok || sha != "" {
+			t.Fatalf("expected UNC path rejected before hashing, got ok=%v sha=%q", ok, sha)
+		}
+		if sha, ok := verifyAuthenticodeLocked(longPath, strings.ToLower(unc)); ok || sha != "" {
+			t.Fatalf("expected UNC normPath rejected before hashing, got ok=%v sha=%q", ok, sha)
+		}
+		linkPath := filepath.Join(root, "link.exe")
+		if err := os.Symlink(longPath, linkPath); err == nil {
+			if sha, ok := verifyAuthenticodeLocked(linkPath, strings.ToLower(linkPath)); ok || sha != "" {
+				t.Fatalf("expected symlink rejected before hashing, got ok=%v sha=%q", ok, sha)
+			}
+			if sha, ok := verifyAuthenticodeLocked(longPath, strings.ToLower(linkPath)); ok || sha != "" {
+				t.Fatalf("expected symlink normPath rejected before hashing, got ok=%v sha=%q", ok, sha)
+			}
+		}
+		juncDir := filepath.Join(root, "junc_dir")
+		if err := exec.Command("cmd.exe", "/c", "mklink", "/J", juncDir, subDir).Run(); err == nil {
+			t.Cleanup(func() { _ = os.Remove(juncDir) })
+			juncExe := filepath.Join(juncDir, "wgplus..v2.exe")
+			if sha, ok := verifyAuthenticodeLocked(juncExe, strings.ToLower(juncExe)); ok || sha != "" {
+				t.Fatalf("expected junction ancestor rejected before hashing, got ok=%v sha=%q", ok, sha)
+			}
+			if sha, ok := verifyAuthenticodeLocked(juncExe, strings.ToLower(longPath)); ok || sha != "" {
+				t.Fatalf("expected junction exePath with real normPath rejected before hashing, got ok=%v sha=%q", ok, sha)
+			}
+		}
+	})
+
+	t.Run("accepts_real_83_short_path_for_handle_match", func(t *testing.T) {
+		u16, err := windows.UTF16PtrFromString(longPath)
+		if err != nil {
+			t.Fatalf("UTF16PtrFromString: %v", err)
+		}
+		buf := make([]uint16, len(longPath)+windows.MAX_PATH)
+		n, err := windows.GetShortPathName(u16, &buf[0], uint32(len(buf)))
+		if err != nil || n == 0 || int(n) >= len(buf) {
+			t.Fatalf("GetShortPathName(%q) failed: n=%d err=%v", longPath, n, err)
+		}
+		shortPath := windows.UTF16ToString(buf[:n])
+		if strings.EqualFold(filepath.Clean(shortPath), filepath.Clean(longPath)) {
+			t.Skip("host volume has 8.3 short-name generation disabled; real 8.3 coverage verified on windows-latest CI (RUNNER~1)")
+		}
+		sha, ok := verifyAuthenticodeLocked(shortPath, strings.ToLower(shortPath))
+		if ok {
+			t.Fatalf("expected unsigned 8.3 binary %q to fail Authenticode signature check", shortPath)
+		}
+		if sha != wantSha {
+			t.Fatalf("expected 8.3 binary %q to pass final handle path match and hash %q, got %q", shortPath, wantSha, sha)
+		}
+	})
 }
 

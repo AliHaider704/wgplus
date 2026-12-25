@@ -33,7 +33,7 @@
 | Platform | Download | Requirements | Notes |
 |----------|----------|--------------|-------|
 | **Windows Desktop (Single `.exe`, `22.31 MB`)** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) | Windows 10/11 x64 | Single executable, DPAPI vault, System Tray, isolated Telegram call routing |
-| **Windows Portable (`.zip`, `8.64 MB`)** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) | Windows 10/11 x64, USB/folder | Includes `portable.flag`, zero AppData writes |
+| **Windows Portable (`.zip`, `8.65 MB`)** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) | Windows 10/11 x64, USB/folder | Includes `portable.flag`, zero AppData writes |
 | **Android ARM64 (`7.04 MB`, Recommended)** | [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) | Android 5.0+ (arm64-v8a) | Rootless via LSPatch/Companion or Rooted via LSPosed / Vector |
 | **Android ARMv7 (`7.14 MB`)** | [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) | Android 5.0+ (armeabi-v7a) | 32-bit Android devices |
 | **Android Universal (`13.16 MB`)** | [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) | Android 5.0+ (arm64 + armv7a) | Universal fallback + auto-updater compatible |

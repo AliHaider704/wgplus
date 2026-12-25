@@ -675,27 +675,18 @@ func isSafeLocalExePath(p string) bool {
 		}
 	}
 	clean := filepath.Clean(trimmed)
-	cur := clean
-	for {
-		u16, err := windows.UTF16PtrFromString(cur)
-		if err != nil {
-			return false
-		}
-		attrs, err := windows.GetFileAttributes(u16)
-		if err != nil {
-			return false
-		}
-		if attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return false
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur || parent == "." || parent == `\` {
-			break
-		}
-		cur = parent
+	if strings.HasPrefix(clean, `\\`) || syswin.HasReparsePointInChain(clean) {
+		return false
+	}
+	longClean, ok := syswin.ExpandLongPathWin(clean)
+	if !ok || !filepath.IsAbs(longClean) || strings.HasPrefix(longClean, `\\`) {
+		return false
+	}
+	if len(longClean) > 2 && strings.ContainsRune(longClean[2:], ':') {
+		return false
 	}
 	resolved, err := filepath.EvalSymlinks(clean)
-	return err == nil && strings.EqualFold(filepath.Clean(resolved), clean)
+	return err == nil && strings.EqualFold(filepath.Clean(syswin.StripExtendedPrefixWin(resolved)), longClean)
 }
 
 func isValidPEFileSizeAndMagic(path string) bool {
