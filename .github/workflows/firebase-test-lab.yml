@@ -16,8 +16,6 @@ on:
   push:
     branches:
       - "qa/**"
-    tags:
-      - "v*"
 
 jobs:
   firebase-test-lab:
