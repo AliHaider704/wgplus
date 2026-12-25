@@ -1087,6 +1087,9 @@ public final class WireGuardManager {
         if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
             throw new OperationCancelledException();
         }
+        if (WgUpdateEnforcer.isHardTunnelBlocked()) {
+            throw new IllegalStateException("mandatory update required");
+        }
         NativeBridgeLoader.ensureLoaded(context, moduleApkPath);
         if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
             throw new OperationCancelledException();
@@ -1210,6 +1213,9 @@ public final class WireGuardManager {
         if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
             throw new OperationCancelledException();
         }
+        if (WgUpdateEnforcer.isHardTunnelBlocked()) {
+            throw new IllegalStateException("mandatory update required");
+        }
         TunnelConfig cfg = getConnectedProfile(context, moduleApkPath);
         if (cfg == null || !cfg.hasPeerConfigured()) {
             cfg = loadConfig(context);
@@ -1255,6 +1261,9 @@ public final class WireGuardManager {
         final long effEpoch = opEpoch > 0L ? opEpoch : WgTunnelStateMachine.allocateStandaloneEpoch();
         if (WgTunnelStateMachine.isEpochCancelled(effEpoch)) {
             throw new OperationCancelledException();
+        }
+        if (WgUpdateEnforcer.isHardTunnelBlocked()) {
+            throw new IllegalStateException("mandatory update required");
         }
         try {
             NativeBridgeLoader.ensureLoaded(context, moduleApkPath);

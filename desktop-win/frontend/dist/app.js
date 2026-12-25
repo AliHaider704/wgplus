@@ -1554,6 +1554,8 @@ function notesFor(info) {
   return state?.settings?.language === "ar" ? info.notesAr : info.notesEn;
 }
 
+let updateOverlayActive = false;
+
 async function runUpdateFlow() {
   if (updateCheckInFlight) return;
   updateCheckInFlight = true;
@@ -1564,10 +1566,12 @@ async function runUpdateFlow() {
     }
     if (upd?.available) {
       const tr = t();
+      const isMandatory = !!upd.mandatory;
+      updateOverlayActive = true;
       showUpdateOverlay({
         badge: `v${upd.version}`,
-        title: tr.updTitleForce,
-        sub: tr.updSubForce,
+        title: isMandatory ? tr.updTitleForce : tr.updTitleOptional,
+        sub: isMandatory ? tr.updSubForce : tr.updSubOptional,
         notes: notesFor(upd),
         primaryLabel: tr.updNow,
         onPrimary: async () => {
@@ -1586,27 +1590,41 @@ async function runUpdateFlow() {
             }
           }
         },
-        secondaryLabel: tr.updQuit,
-        onSecondary: () => api().QuitApp(),
+        secondaryLabel: isMandatory ? tr.updQuit : tr.updLater,
+        onSecondary: isMandatory
+          ? () => api().QuitApp()
+          : () => {
+              el("upd-overlay").classList.add("hidden");
+              updateOverlayActive = false;
+              maybeShowTelemetryConsent();
+            },
       });
-      return; // blocked until the user installs the new version
+      return;
     }
     const info = await api().GetWhatsNew();
     if (info && (info.notesEn?.length || info.notesAr?.length)) {
       const tr = t();
+      updateOverlayActive = true;
       showUpdateOverlay({
         badge: `v${info.version}`,
         title: tr.updTitleNew,
         sub: tr.updSubNew,
         notes: notesFor(info),
         primaryLabel: tr.updContinue,
-        onPrimary: async () => { await api().AckWhatsNew(); el("upd-overlay").classList.add("hidden"); maybeShowTelemetryConsent(); },
+        onPrimary: async () => {
+          await api().AckWhatsNew();
+          el("upd-overlay").classList.add("hidden");
+          updateOverlayActive = false;
+          maybeShowTelemetryConsent();
+        },
       });
     } else if (info) {
       await api().AckWhatsNew();
     }
   } catch (_) { /* offline: never block */ } finally {
     updateCheckInFlight = false;
-    maybeShowTelemetryConsent();
+    if (!updateOverlayActive) {
+      maybeShowTelemetryConsent();
+    }
   }
 }

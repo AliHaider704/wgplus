@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -39,30 +40,57 @@ const (
 	windowsAssetNm        = "WireGuardPlus-Windows-x64.exe"
 	windowsSumsAssetNm    = "SHA256SUMS-windows.txt"
 	windowsSumsSigAssetNm = "SHA256SUMS-windows.txt.sig"
+	manifestAssetNm       = "update-manifest.json"
+	manifestSigAssetNm    = "update-manifest.json.sig"
 	// Offline-signed release manifest public keys (backup key stays embedded in v2.0.3+ for disaster recovery).
 	updaterEd25519PrimaryPubHex = "7754522d3d13afdcf099a8b7f0b6bf4fdd53a73d1edb2f346df3fbc4e6b81660"
 	updaterEd25519BackupPubHex  = "29bdbf62b4ffd4036299415a9f874346877ea01628dd532c8265d5e2445c068b"
 	lastSeenFile                = "last_seen_version"
+	minSupportedFloorFile       = "min_supported_floor"
 	runningInstanceFile         = "running_instance.json"
 	runningLockFile             = "running.lock"
 	minValidExeBytes            = 2 * 1024 * 1024
 	maxValidExeBytes            = 256 * 1024 * 1024
 )
 
+// ManifestAsset describes a release artifact inside update-manifest.json.
+type ManifestAsset struct {
+	Name               string `json:"name"`
+	SHA256             string `json:"sha256"`
+	SizeBytes          int64  `json:"sizeBytes"`
+	BrowserDownloadURL string `json:"browserDownloadUrl"`
+	APIAssetURL        string `json:"apiAssetUrl,omitempty"`
+}
+
+// UpdateManifest is the offline Ed25519-signed cross-platform release manifest (schema v1).
+type UpdateManifest struct {
+	SchemaVersion       int                      `json:"schemaVersion"`
+	LatestVersion       string                   `json:"latestVersion"`
+	MinSupportedVersion string                   `json:"minSupportedVersion"`
+	ReleaseURL          string                   `json:"releaseUrl"`
+	Assets              map[string]ManifestAsset `json:"assets"`
+	NotesEN             []string                 `json:"notesEn"`
+	NotesAR             []string                 `json:"notesAr"`
+}
+
 // ReleaseNotes holds bilingual bullet lists parsed from a release body.
 // Convention: bullets after a line containing "[AR]" are Arabic.
 type ReleaseNotes struct {
-	Version  string   `json:"version"`
-	NotesEN  []string `json:"notesEn"`
-	NotesAR  []string `json:"notesAr"`
-	Download string   `json:"download"`
-	Page     string   `json:"page"`
+	Version     string   `json:"version"`
+	NotesEN     []string `json:"notesEn"`
+	NotesAR     []string `json:"notesAr"`
+	Download    string   `json:"download"`
+	Page        string   `json:"page"`
+	ManifestURL string   `json:"-"`
+	ManifestSig string   `json:"-"`
 }
 
 // UpdateInfo is returned to the frontend. Available=false when up to date or offline.
 type UpdateInfo struct {
-	Available bool `json:"available"`
-	CheckedOk bool `json:"checkedOk"`
+	Available           bool   `json:"available"`
+	CheckedOk           bool   `json:"checkedOk"`
+	Mandatory           bool   `json:"mandatory"`
+	MinSupportedVersion string `json:"minSupportedVersion,omitempty"`
 	ReleaseNotes
 }
 
@@ -97,11 +125,26 @@ func fetchReleaseWithClient(c *http.Client, path string) (*ReleaseNotes, error) 
 	return fetchReleaseFromURL(c, releasesAPI+path)
 }
 
+func safeRedirectCheck(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 || req == nil || req.URL == nil {
+		return errors.New("invalid redirect")
+	}
+	if !strings.EqualFold(req.URL.Scheme, "https") || req.URL.User != nil || !isAllowedUpdaterRedirectHost(req.URL.Host) {
+		return errors.New("invalid redirect")
+	}
+	return nil
+}
+
 func fetchReleaseFromURL(c *http.Client, fullURL string) (*ReleaseNotes, error) {
+	dlClient := &http.Client{
+		Timeout:       c.Timeout,
+		Transport:     c.Transport,
+		CheckRedirect: safeRedirectCheck,
+	}
 	req, _ := http.NewRequest("GET", fullURL, nil)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "WireGuardPlus/"+AppVersion)
-	resp, err := c.Do(req)
+	resp, err := dlClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -118,13 +161,18 @@ func fetchReleaseFromURL(c *http.Client, fullURL string) (*ReleaseNotes, error) 
 			URL  string `json:"browser_download_url"`
 		} `json:"assets"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(&r); err != nil {
 		return nil, err
 	}
 	n := &ReleaseNotes{Version: strings.TrimPrefix(r.Tag, "v"), Page: r.URL, Download: r.URL}
 	for _, a := range r.Assets {
-		if a.Name == windowsAssetNm {
+		switch a.Name {
+		case windowsAssetNm:
 			n.Download = a.URL
+		case manifestAssetNm:
+			n.ManifestURL = a.URL
+		case manifestSigAssetNm:
+			n.ManifestSig = a.URL
 		}
 	}
 	n.NotesEN, n.NotesAR = parseNotes(r.Body)
@@ -215,14 +263,21 @@ func parseNotes(body string) (en, ar []string) {
 
 func parseStrictSemver3(s string) ([3]int, bool) {
 	var out [3]int
-	trimmed := strings.TrimSpace(s)
-	parts := strings.Split(trimmed, ".")
-	if len(parts) < 1 || len(parts) > 3 {
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 {
 		return out, false
 	}
 	for i, part := range parts {
-		if part == "" {
+		if len(part) == 0 || len(part) > 9 {
 			return out, false
+		}
+		if len(part) > 1 && part[0] == '0' {
+			return out, false
+		}
+		for j := 0; j < len(part); j++ {
+			if part[j] < '0' || part[j] > '9' {
+				return out, false
+			}
 		}
 		v, err := strconv.Atoi(part)
 		if err != nil || v < 0 {
@@ -247,16 +302,252 @@ func versionNewer(a, b string) bool {
 	return false
 }
 
-// CheckForUpdate fetches the latest release. Fails open (Available=false) when offline.
-func (a *App) CheckForUpdate() UpdateInfo {
-	n, err := fetchRelease("latest", a.buildUpdaterHTTPClients()...)
+func isAllowedReleasePageURL(rawURL string) bool {
+	const prefix = "https://github.com/AliHaider704/wgplus/releases/"
+	if rawURL == "" || strings.ContainsAny(rawURL, "%?#\\@\t\r\n ") || strings.Contains(rawURL, "..") {
+		return false
+	}
+	for i := 0; i < len(rawURL); i++ {
+		if rawURL[i] < 0x20 || rawURL[i] == 0x7f {
+			return false
+		}
+	}
+	if !strings.HasPrefix(rawURL, prefix) || len(rawURL) <= len(prefix) {
+		return false
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.User != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	port := u.Port()
+	if host != "github.com" || (port != "" && port != "443") {
+		return false
+	}
+	return strings.HasPrefix(u.Path, "/AliHaider704/wgplus/releases/") && len(u.Path) > len("/AliHaider704/wgplus/releases/")
+}
+
+func isAllowedManifestURL(rawURL string) bool {
+	u := strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(u, allowedDownloadPrefix) || strings.ContainsAny(u, "%?#\\@\t\r\n ") || strings.Contains(u, "..") {
+		return false
+	}
+	for i := 0; i < len(u); i++ {
+		if u[i] < 0x20 || u[i] == 0x7f {
+			return false
+		}
+	}
+	return len(u) > len(allowedDownloadPrefix)
+}
+
+func isLowercaseSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < 64; i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func parseAndVerifyManifest(rawJSON, sigText string, pubHexes ...string) (*UpdateManifest, error) {
+	if err := verifyEd25519SignatureForFile(rawJSON, sigText, manifestAssetNm, pubHexes...); err != nil {
+		return nil, err
+	}
+	var m UpdateManifest
+	if err := json.Unmarshal([]byte(rawJSON), &m); err != nil {
+		return nil, fmt.Errorf("invalid manifest JSON: %w", err)
+	}
+	if m.SchemaVersion != 1 {
+		return nil, fmt.Errorf("unsupported manifest schemaVersion %d", m.SchemaVersion)
+	}
+	if _, ok := parseStrictSemver3(m.LatestVersion); !ok {
+		return nil, errors.New("invalid manifest latestVersion")
+	}
+	if _, ok := parseStrictSemver3(m.MinSupportedVersion); !ok {
+		return nil, errors.New("invalid manifest minSupportedVersion")
+	}
+	if versionNewer(m.MinSupportedVersion, m.LatestVersion) {
+		return nil, errors.New("manifest minSupportedVersion exceeds latestVersion")
+	}
+	if !isAllowedReleasePageURL(m.ReleaseURL) {
+		return nil, errors.New("untrusted manifest releaseUrl")
+	}
+	win, ok := m.Assets["windows-x64"]
+	if !ok {
+		return nil, errors.New("missing windows-x64 asset in manifest")
+	}
+	if !strings.EqualFold(win.Name, windowsAssetNm) {
+		return nil, errors.New("invalid windows-x64 asset name")
+	}
+	if !isLowercaseSHA256Hex(win.SHA256) {
+		return nil, errors.New("invalid windows-x64 sha256")
+	}
+	if win.SizeBytes < 1 || win.SizeBytes > maxValidExeBytes {
+		return nil, errors.New("invalid windows-x64 sizeBytes")
+	}
+	if _, _, _, _, ok := parseAllowedReleaseExeURL(win.BrowserDownloadURL); !ok {
+		return nil, errors.New("untrusted windows-x64 browserDownloadUrl")
+	}
+	if len(m.NotesAR) == 0 {
+		m.NotesAR = m.NotesEN
+	}
+	return &m, nil
+}
+
+func (a *App) persistMinSupportedFloorLocked(floor string) {
+	if a.store == nil {
+		return
+	}
+	dst := filepath.Join(a.store.DataDir(), minSupportedFloorFile)
+	tmp := fmt.Sprintf("%s.tmp.%d", dst, time.Now().UnixNano())
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
+		return
+	}
+	if _, err := f.WriteString(floor + "\n"); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+	}
+}
+
+func (a *App) restorePersistedUpdateBlock() {
+	a.mu.Lock()
+	floor := a.loadMinSupportedFloorLocked()
+	blocked := floor != "" && versionNewer(floor, AppVersion)
+	a.updateBlocked.Store(blocked)
+	a.mu.Unlock()
+}
+
+// CheckForUpdate fetches the latest release and verifies update-manifest.json if present.
+// Fails open (Available=false) when offline/5xx. Fails closed on invalid Ed25519 manifest signature,
+// partial manifest pair, or downgrade; NEVER clears updateBlocked without a verified signed manifest.
+func (a *App) CheckForUpdate() UpdateInfo {
+	clients := a.buildUpdaterHTTPClients()
+	n, err := fetchRelease("latest", clients...)
+	if err != nil {
+		return UpdateInfo{}
+	}
+	hasM := strings.TrimSpace(n.ManifestURL) != ""
+	hasS := strings.TrimSpace(n.ManifestSig) != ""
+	if hasM != hasS {
+		// Fail closed on partial manifest pair: preserve any active block.
+		return UpdateInfo{}
+	}
+	if hasM && hasS {
+		if !isAllowedManifestURL(n.ManifestURL) || !isAllowedManifestURL(n.ManifestSig) {
+			return UpdateInfo{}
+		}
+		var rawManifest, rawSig string
+		var mErr error
+		for _, c := range clients {
+			rawManifest, mErr = fetchSumsWithClient(c, n.ManifestURL)
+			if mErr != nil {
+				continue
+			}
+			rawSig, mErr = fetchSumsWithClient(c, n.ManifestSig)
+			if mErr == nil {
+				break
+			}
+		}
+		if mErr != nil {
+			return UpdateInfo{}
+		}
+		m, vErr := parseAndVerifyManifest(rawManifest, rawSig, updaterEd25519PrimaryPubHex, updaterEd25519BackupPubHex)
+		if vErr != nil {
+			// Fail closed on tampered or invalidly signed manifest: never clear an existing block.
+			return UpdateInfo{}
+		}
+		return a.applyVerifiedManifest(m, n)
+	}
+	// Legacy unsigned release JSON / redirect fallback: optional notice only.
+	// NEVER clears an active mandatory updateBlocked lock.
+	if a.updateBlocked.Load() {
 		return UpdateInfo{}
 	}
 	if !versionNewer(n.Version, AppVersion) {
 		return UpdateInfo{Available: false, CheckedOk: true}
 	}
-	return UpdateInfo{Available: true, CheckedOk: true, ReleaseNotes: *n}
+	return UpdateInfo{Available: true, CheckedOk: true, Mandatory: false, ReleaseNotes: *n}
+}
+
+func (a *App) loadMinSupportedFloorLocked() string {
+	floor := a.minSupportedFloor
+	if a.store != nil {
+		if b, err := os.ReadFile(filepath.Join(a.store.DataDir(), minSupportedFloorFile)); err == nil {
+			saved := strings.TrimSpace(string(b))
+			if _, ok := parseStrictSemver3(saved); ok && (floor == "" || versionNewer(saved, floor)) {
+				floor = saved
+				a.minSupportedFloor = saved
+			}
+		}
+	}
+	return floor
+}
+
+func (a *App) applyVerifiedManifest(m *UpdateManifest, fallback *ReleaseNotes) UpdateInfo {
+	a.mu.Lock()
+	floor := a.loadMinSupportedFloorLocked()
+	effMin := m.MinSupportedVersion
+	if floor != "" && versionNewer(floor, effMin) {
+		effMin = floor
+	} else {
+		a.minSupportedFloor = effMin
+		a.persistMinSupportedFloorLocked(effMin)
+	}
+	mandatory := versionNewer(effMin, AppVersion)
+	a.updateBlocked.Store(mandatory)
+	shouldStop := mandatory && (a.connected || a.isBusyLocked())
+	a.mu.Unlock()
+
+	available := mandatory || versionNewer(m.LatestVersion, AppVersion)
+	if mandatory && shouldStop {
+		go func() { _ = a.Disconnect() }()
+	}
+	if !available {
+		return UpdateInfo{
+			Available:           false,
+			CheckedOk:           true,
+			Mandatory:           false,
+			MinSupportedVersion: effMin,
+		}
+	}
+	dl := ""
+	if fallback != nil {
+		dl = fallback.Download
+	}
+	if win, ok := m.Assets["windows-x64"]; ok && strings.TrimSpace(win.BrowserDownloadURL) != "" {
+		dl = win.BrowserDownloadURL
+	}
+	return UpdateInfo{
+		Available:           true,
+		CheckedOk:           true,
+		Mandatory:           mandatory,
+		MinSupportedVersion: effMin,
+		ReleaseNotes: ReleaseNotes{
+			Version:  m.LatestVersion,
+			NotesEN:  m.NotesEN,
+			NotesAR:  m.NotesAR,
+			Download: dl,
+			Page:     m.ReleaseURL,
+		},
+	}
 }
 
 // GetWhatsNew returns notes for the running version once after each update, else nil.
@@ -884,23 +1175,32 @@ func isAllowedUpdaterRedirectHost(rawHost string) bool {
 	if h == "" {
 		return false
 	}
-	if parsedHost, _, err := net.SplitHostPort(h); err == nil {
+	if parsedHost, port, err := net.SplitHostPort(h); err == nil {
+		if port != "" && port != "443" {
+			return false
+		}
 		h = parsedHost
 	}
 	h = strings.ToLower(strings.TrimSuffix(h, "."))
 	return h == "github.com" || strings.HasSuffix(h, ".githubusercontent.com")
 }
 
-func verifySumsEd25519Signature(sumsRaw, sigText string, pubHexes ...string) error {
+func verifyEd25519SignatureForFile(raw, sigText, expectedFileName string, pubHexes ...string) error {
 	fields := strings.Fields(strings.TrimSpace(sigText))
 	if len(fields) == 0 {
-		return errors.New("missing Ed25519 signature for SHA256SUMS-windows.txt")
+		return errors.New("missing Ed25519 signature")
+	}
+	if expectedFileName != "" && len(fields) >= 2 {
+		sigFile := filepath.Base(strings.TrimPrefix(strings.TrimSpace(fields[1]), "*"))
+		if !strings.EqualFold(sigFile, expectedFileName) {
+			return fmt.Errorf("signature filename mismatch: got %q, want %q", sigFile, expectedFileName)
+		}
 	}
 	sigBytes, err := hex.DecodeString(strings.TrimSpace(fields[0]))
 	if err != nil || len(sigBytes) != ed25519.SignatureSize {
-		return errors.New("malformed Ed25519 signature for SHA256SUMS-windows.txt")
+		return errors.New("malformed Ed25519 signature")
 	}
-	msg := []byte(sumsRaw)
+	msg := []byte(raw)
 	for _, pubHex := range pubHexes {
 		trimmed := strings.TrimSpace(pubHex)
 		if trimmed == "" {
@@ -914,7 +1214,18 @@ func verifySumsEd25519Signature(sumsRaw, sigText string, pubHexes ...string) err
 			return nil
 		}
 	}
-	return errors.New("invalid Ed25519 signature on SHA256SUMS-windows.txt")
+	return errors.New("invalid Ed25519 signature")
+}
+
+func verifyEd25519Signature(raw, sigText string, pubHexes ...string) error {
+	return verifyEd25519SignatureForFile(raw, sigText, "", pubHexes...)
+}
+
+func verifySumsEd25519Signature(sumsRaw, sigText string, pubHexes ...string) error {
+	if err := verifyEd25519SignatureForFile(sumsRaw, sigText, windowsSumsAssetNm, pubHexes...); err != nil {
+		return fmt.Errorf("%w on SHA256SUMS-windows.txt", err)
+	}
+	return nil
 }
 
 func parseExpectedSHA256(sumsText, targetFileName string) (string, error) {
@@ -937,14 +1248,9 @@ func parseExpectedSHA256(sumsText, targetFileName string) (string, error) {
 
 func fetchSumsWithClient(c *http.Client, sumsURL string) (string, error) {
 	dlClient := &http.Client{
-		Timeout:   15 * time.Second,
-		Transport: c.Transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if req.URL.Scheme != "https" || !isAllowedUpdaterRedirectHost(req.URL.Host) || len(via) >= 10 {
-				return errors.New("invalid redirect")
-			}
-			return nil
-		},
+		Timeout:       15 * time.Second,
+		Transport:     c.Transport,
+		CheckRedirect: safeRedirectCheck,
 	}
 	req, err := http.NewRequest("GET", sumsURL, nil)
 	if err != nil {
@@ -968,14 +1274,9 @@ func fetchSumsWithClient(c *http.Client, sumsURL string) (string, error) {
 
 func downloadBinaryWithClient(c *http.Client, fullURL, dstPath string) error {
 	dlClient := &http.Client{
-		Timeout:   90 * time.Second,
-		Transport: c.Transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if req.URL.Scheme != "https" || !isAllowedUpdaterRedirectHost(req.URL.Host) || len(via) >= 10 {
-				return errors.New("invalid redirect")
-			}
-			return nil
-		},
+		Timeout:       90 * time.Second,
+		Transport:     c.Transport,
+		CheckRedirect: safeRedirectCheck,
 	}
 	req, err := http.NewRequest("GET", fullURL, nil)
 	if err != nil {

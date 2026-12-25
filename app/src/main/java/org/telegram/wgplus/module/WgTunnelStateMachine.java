@@ -1571,6 +1571,10 @@ final class WgTunnelStateMachine {
     // Package-private test hook for deterministic JUnit execution without Android Framework / JNI.
     static void resetForTests(BridgeOps customOps, UiDispatcher customUi) {
         stopPolling();
+        drainExecutorForTests(STATS_EXEC);
+        drainExecutorForTests(OPS_EXEC);
+        drainExecutorForTests(CANCEL_EXEC);
+        drainExecutorForTests(VERIFY_EXEC);
         LISTENERS.clear();
         synchronized (STATE_LOCK) {
             OP_EPOCH.set(0L);
@@ -1582,6 +1586,17 @@ final class WgTunnelStateMachine {
             sOps = customOps != null ? customOps : DEFAULT_BRIDGE_OPS;
             sUiDispatcher = customUi != null ? customUi : DEFAULT_UI_DISPATCHER;
             sSnapshot = Snapshot.empty();
+        }
+    }
+
+    private static void drainExecutorForTests(ExecutorService exec) {
+        if (exec == null || exec.isShutdown()) {
+            return;
+        }
+        try {
+            exec.submit(() -> {
+            }).get(2, TimeUnit.SECONDS);
+        } catch (Throwable ignored) {
         }
     }
 }

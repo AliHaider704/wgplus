@@ -25,6 +25,11 @@ EXPECTED_MACHINE_BY_ABI: Dict[str, Tuple[int, int]] = {
 
 REQUIRED_CORE_SO = ("libgojni.so",)
 KNOWN_APP_SO = ("libgojni.so", "libconscrypt_jni.so", "libspake2.so")
+REQUIRED_DEX_DESCRIPTORS = (
+    b"Lorg/bouncycastle/crypto/signers/Ed25519Signer;",
+    b"Lorg/bouncycastle/crypto/params/Ed25519PublicKeyParameters;",
+    b"Lorg/bouncycastle/math/ec/rfc8032/Ed25519;",
+)
 PAGE_16KB = 0x4000
 PAGE_4KB = 0x1000
 PT_LOAD = 1
@@ -125,6 +130,17 @@ def audit_apk(
             hard_fail = True
         else:
             print(f"  [PASS] DEX & Manifest present ({len(dex_files)} dex file(s))")
+            dex_blobs = [zf.read(df) for df in dex_files]
+            missing_desc = [
+                desc.decode("ascii")
+                for desc in REQUIRED_DEX_DESCRIPTORS
+                if not any(desc in blob for blob in dex_blobs)
+            ]
+            if missing_desc:
+                print(f"  [FAIL] Missing required Ed25519 DEX descriptor(s): {', '.join(missing_desc)}")
+                hard_fail = True
+            else:
+                print(f"  [PASS] Required Ed25519 DEX descriptors present ({len(REQUIRED_DEX_DESCRIPTORS)}/{len(REQUIRED_DEX_DESCRIPTORS)})")
 
         so_entries: Dict[str, Dict[str, zipfile.ZipInfo]] = {}
         for info in zf.infolist():

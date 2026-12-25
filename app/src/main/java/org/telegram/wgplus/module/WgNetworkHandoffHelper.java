@@ -139,7 +139,8 @@ final class WgNetworkHandoffHelper {
             }
             if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)) {
+                    && (Build.VERSION.SDK_INT < Build.VERSION_CODES.P
+                            || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED))) {
                 return true;
             }
         }
@@ -160,7 +161,8 @@ final class WgNetworkHandoffHelper {
                 continue;
             }
             if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)) {
+                    || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                            && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED))) {
                 continue;
             }
             if ((caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)

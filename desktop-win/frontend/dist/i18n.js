@@ -6,6 +6,9 @@ export const STRINGS = {
   en: {
     updTitleForce: "Update required",
     updSubForce: "A new version is available. Update to keep using WireGuard Plus.",
+    updTitleOptional: "Update available",
+    updSubOptional: "A newer version is available. You can update now or later.",
+    updLater: "Later",
     updNow: "Download & install update",
     updInstalling: "Installing update...",
     updQuit: "Quit",
@@ -256,6 +259,9 @@ export const STRINGS = {
   ar: {
     updTitleForce: "تحديث مطلوب",
     updSubForce: "يتوفر إصدار جديد. حدّث للاستمرار باستخدام نفق وايرجارد بلس.",
+    updTitleOptional: "تحديث متاح",
+    updSubOptional: "يتوفر إصدار أحدث. يمكنك التحديث الآن أو لاحقًا.",
+    updLater: "لاحقًا",
     updNow: "تنزيل وتثبيت التحديث",
     updInstalling: "جارٍ تثبيت التحديث...",
     updQuit: "إغلاق",

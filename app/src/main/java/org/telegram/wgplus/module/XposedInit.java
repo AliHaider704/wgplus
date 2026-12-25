@@ -196,7 +196,8 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                         ModuleHygieneManager.runStartupVersionHygieneIfNeeded(hostAppCtx, MODULE_PATH, lpparam.classLoader);
 
                                         final boolean autoConnect = WireGuardManager.isAutoConnectEnabled(hostAppCtx)
-                                                && !WireGuardManager.isExplicitlyDisconnectedLocally(hostAppCtx);
+                                                && !WireGuardManager.isExplicitlyDisconnectedLocally(hostAppCtx)
+                                                && !WgUpdateEnforcer.isHardTunnelBlocked();
                                         if (autoConnect && NativeBridgeLoader.isLoaded()) {
                                             try {
                                                 wgbridge.Wgbridge.setTunnelStartupPending(true);
@@ -315,6 +316,7 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
             @Override
             public void onActivityResumed(Activity activity) {
                 WgSpeedBooster.onActivityResumed(activity);
+                UpdateGate.checkInModuleOnResume(activity, effModulePath, telegramClassLoader);
             }
 
             @Override

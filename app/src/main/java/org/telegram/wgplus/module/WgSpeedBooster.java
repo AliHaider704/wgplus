@@ -338,7 +338,7 @@ final class WgSpeedBooster {
     private static volatile boolean sCachedSingleChannelCloudflare = false;
     private static volatile int sLastConflictState = -1;
     private static volatile long sLastReminderShownMs = 0L;
-    private static WeakReference<AlertDialog> sActiveReminderDialog = new WeakReference<>(null);
+    private static volatile WeakReference<AlertDialog> sActiveReminderDialog = new WeakReference<>(null);
     private static WeakReference<Activity> sCurrentActivity = new WeakReference<>(null);
     private static volatile Context sAppContext;
     private static final Handler sMainHandler = Looper.getMainLooper() != null
@@ -960,6 +960,11 @@ final class WgSpeedBooster {
         sMainHandler.postDelayed(sRecurringReminderTask, REMINDER_INTERVAL_MS);
     }
 
+    static boolean isConflictModalActive() {
+        AlertDialog existing = sActiveReminderDialog.get();
+        return existing != null && existing.isShowing();
+    }
+
     static void scheduleReminderIfDue() {
         boolean conflictActive = sExternalFieldConflict || sExternalPrefConflict;
         if (!canShowSpeedConflictModal(
@@ -993,12 +998,16 @@ final class WgSpeedBooster {
         }
     }
 
+    static void dismissReminderDialogIfShowing() {
+        dismissReminderDialog();
+    }
+
     private static void dismissReminderDialog() {
         if (sMainHandler == null) {
             return;
         }
         sMainHandler.removeCallbacks(sRecurringReminderTask);
-        sMainHandler.post(() -> {
+        Runnable dismiss = () -> {
             AlertDialog d = sActiveReminderDialog.get();
             if (d != null && d.isShowing()) {
                 try {
@@ -1006,7 +1015,12 @@ final class WgSpeedBooster {
                 } catch (Throwable ignored) {
                 }
             }
-        });
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            dismiss.run();
+        } else {
+            sMainHandler.post(dismiss);
+        }
     }
 
     private static void recheckConflictAsync(Context ctx, boolean isAr, Runnable onDismissOrDoneMain) {

@@ -424,6 +424,9 @@ func (a *App) generateWarpProfileWithCtx(ctx context.Context, epoch int64) (conf
 // QuickConnectWarp provisions (or reuses) a Cloudflare WARP + AWG 1.5 profile, connects the tunnel,
 // and dispatches the local SOCKS5 proxy to active Telegram desktop clients in one click.
 func (a *App) QuickConnectWarp(forceNew bool) (QuickConnectWarpResult, error) {
+	if a.updateBlocked.Load() {
+		return QuickConnectWarpResult{}, errors.New("mandatory update required")
+	}
 	myEpoch, opCtx, ok := a.tryBeginLifecycleOpIfIdle("provisioning")
 	if !ok {
 		return QuickConnectWarpResult{}, errors.New("operation in progress; cancel connection first")

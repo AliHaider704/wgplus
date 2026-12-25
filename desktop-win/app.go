@@ -149,6 +149,8 @@ type App struct {
 	startHidden           bool
 	pendingConf           string
 	manualStop            atomic.Bool
+	updateBlocked         atomic.Bool
+	minSupportedFloor     string
 	networkOffline        atomic.Bool
 	suspended             atomic.Bool
 	powerMu               sync.Mutex
@@ -184,6 +186,7 @@ func NewApp(startHidden bool) (*App, error) {
 	pg.UpdateAllowedClients(a.clients)
 	pg.SetMode(st.Settings.ProcessGuardMode)
 	a.repairCorruptedProfiles()
+	a.restorePersistedUpdateBlock()
 	return a, nil
 }
 
@@ -470,6 +473,9 @@ func (a *App) activeConnectTarget() string {
 
 // autoConnectOnLaunch connects the active profile at app start, retrying while the network is still coming up after boot.
 func (a *App) autoConnectOnLaunch() {
+	if a.updateBlocked.Load() {
+		return
+	}
 	a.mu.Lock()
 	on := a.state.Settings.AutoConnectOnLaunch
 	a.mu.Unlock()
@@ -477,7 +483,7 @@ func (a *App) autoConnectOnLaunch() {
 		return
 	}
 	for i := 0; i < 20; i++ {
-		if a.bgCtx.Err() != nil || a.manualStop.Load() {
+		if a.bgCtx.Err() != nil || a.manualStop.Load() || a.updateBlocked.Load() {
 			return
 		}
 		id := a.activeConnectTarget()
@@ -1452,6 +1458,9 @@ func (a *App) ClearLastError(epoch int64) {
 }
 
 func (a *App) Connect(profileID string) error {
+	if a.updateBlocked.Load() {
+		return errors.New("mandatory update required")
+	}
 	myEpoch, opCtx, ok := a.tryBeginLifecycleOpIfIdle("connecting")
 	if !ok {
 		return errors.New("operation in progress; cancel connection first")
@@ -1460,6 +1469,11 @@ func (a *App) Connect(profileID string) error {
 }
 
 func (a *App) connectWithEpoch(myEpoch int64, opCtx context.Context, profileID string) error {
+	if a.updateBlocked.Load() {
+		err := errors.New("mandatory update required")
+		a.failLifecycleOp(myEpoch, err, false)
+		return err
+	}
 	a.connectMu.Lock()
 	defer a.connectMu.Unlock()
 	if a.isEpochCancelled(myEpoch, opCtx) {
@@ -1553,6 +1567,13 @@ func (a *App) connectWithEpoch(myEpoch int64, opCtx context.Context, profileID s
 	}
 
 	a.mu.Lock()
+	if a.updateBlocked.Load() {
+		a.mu.Unlock()
+		wgbridge.StopTunnel()
+		err := errors.New("mandatory update required")
+		a.failLifecycleOp(myEpoch, err, false)
+		return err
+	}
 	a.connecting = false
 	a.connected = true
 	a.phase = "connected"

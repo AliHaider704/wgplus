@@ -10,10 +10,13 @@
 -keep class android.sun.security.** { *; }
 -keep class org.conscrypt.** { *; }
 
-# Keep minimal BouncyCastle crypto classes used by libadb-android SPAKE2 HKDF; let R8 strip PQC and unused algorithms
+# Keep minimal BouncyCastle crypto classes used by libadb-android SPAKE2 HKDF and offline Ed25519 manifest verification
 -keep class org.bouncycastle.crypto.digests.SHA256Digest { *; }
 -keep class org.bouncycastle.crypto.generators.HKDFBytesGenerator { *; }
 -keep class org.bouncycastle.crypto.params.HKDFParameters { *; }
+-keep class org.bouncycastle.crypto.signers.Ed25519Signer { *; }
+-keep class org.bouncycastle.crypto.params.Ed25519PublicKeyParameters { *; }
+-keep class org.bouncycastle.math.ec.rfc8032.Ed25519 { *; }
 
 # Let R8 tree-shake com.google.zxing.** down to QRCodeReader/QRCodeWriter directly used by WgQrCodec
 

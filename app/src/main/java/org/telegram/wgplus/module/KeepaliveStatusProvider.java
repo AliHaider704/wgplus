@@ -456,7 +456,11 @@ public class KeepaliveStatusProvider extends ContentProvider {
                                 .append("find '/data/data/").append(pkg).append("/cache' -maxdepth 3 -type f ")
                                 .append("! -path '*lspatch*' ! -path '*lsposed*' ! -path '*xposed*' ")
                                 .append("! -path '*televip*' ! -path '*webview*' ! -path '*chromium*' ")
-                                .append("! -name '*.dex' ! -name '*.oat' ! -name '*.so' -delete 2>/dev/null || true; ")
+                                .append("! -path '*acache*' ! -path '*stickers*' ! -path '*emoji*' ")
+                                .append("! -path '*tcache*' ! -path '*video_cache*' ! -path '*tgnet*' ")
+                                .append("! -path '*userconfing*' ! -path '*wg_native*' ")
+                                .append("! -name '*.dex' ! -name '*.oat' ! -name '*.so' ")
+                                .append("! -name '*.vdex' ! -name '*.art' ! -name 'cache4.db*' -delete 2>/dev/null || true; ")
                                 .append("fi; ");
                         if (activeHooked.contains(pkg)) {
                             cmd.append("pids=$(pidof '").append(pkg).append("' 2>/dev/null); ")

@@ -165,6 +165,7 @@ public class ModuleLauncherActivity extends Activity {
         mDestroyed = true;
         WgTunnelStateMachine.removeListener(mStateListener);
         TelemetryConsentDialog.dismissActiveIfShowing();
+        UpdateGate.dismissActiveIfShowing();
         mUiHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }

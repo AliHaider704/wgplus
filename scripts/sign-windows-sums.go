@@ -1,38 +1,83 @@
 //go:build ignore
 
-// Offline Ed25519 key generator, signer, and verifier for WireGuard Plus Windows releases.
-// Usage:
-//   go run scripts/sign-windows-sums.go -keygen .offline_keys [-force]
-//   go run scripts/sign-windows-sums.go -sign -key .offline_keys/updater_ed25519_primary.key -in dist/SHA256SUMS-windows.txt -out dist/SHA256SUMS-windows.txt.sig
-//   go run scripts/sign-windows-sums.go -verify -pub <hex1[,hex2]> -in dist/SHA256SUMS-windows.txt -sig dist/SHA256SUMS-windows.txt.sig
+// Offline Ed25519 key generator, signer, verifier, and manifest builder for WireGuard Plus releases.
 package main
 
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
+
+type androidBuildMeta struct {
+	VersionName string `json:"versionName"`
+	Artifacts   []struct {
+		File      string `json:"file"`
+		ABI       string `json:"abi"`
+		SizeBytes int64  `json:"sizeBytes"`
+		SHA256    string `json:"sha256"`
+	} `json:"artifacts"`
+}
+
+type manifestAsset struct {
+	Name               string `json:"name"`
+	SHA256             string `json:"sha256"`
+	SizeBytes          int64  `json:"sizeBytes"`
+	BrowserDownloadURL string `json:"browserDownloadUrl"`
+	APIAssetURL        string `json:"apiAssetUrl,omitempty"`
+}
+
+type updateManifest struct {
+	SchemaVersion       int                      `json:"schemaVersion"`
+	LatestVersion       string                   `json:"latestVersion"`
+	MinSupportedVersion string                   `json:"minSupportedVersion"`
+	ReleaseURL          string                   `json:"releaseUrl"`
+	Assets              map[string]manifestAsset `json:"assets"`
+	NotesEN             []string                 `json:"notesEn"`
+	NotesAR             []string                 `json:"notesAr"`
+}
 
 func main() {
 	keygenDir := flag.String("keygen", "", "Directory to write offline primary + backup Ed25519 keypairs")
 	force := flag.Bool("force", false, "Overwrite existing keys during -keygen")
-	signMode := flag.Bool("sign", false, "Sign checksums file")
-	verifyMode := flag.Bool("verify", false, "Verify checksums signature")
+	signMode := flag.Bool("sign", false, "Sign checksums or manifest file")
+	verifyMode := flag.Bool("verify", false, "Verify Ed25519 signature")
+	genManifest := flag.Bool("gen-manifest", false, "Generate deterministic update-manifest.json from dist artifacts")
+	distDir := flag.String("dist", "dist", "Dist directory containing android-build-meta.json and Windows exe")
+	minSupported := flag.String("min-supported", "", "Minimum supported strict semver for -gen-manifest")
+	releaseURL := flag.String("release-url", "", "GitHub release URL for -gen-manifest")
+	notesEn := flag.String("notes-en", "", "Optional semicolon-separated EN notes for -gen-manifest")
+	notesAr := flag.String("notes-ar", "", "Optional semicolon-separated AR notes for -gen-manifest")
 	keyFile := flag.String("key", "", "Path to 128-hex private key file (falls back to WGPLUS_UPDATER_ED25519_PRIV_HEX env var)")
 	pubList := flag.String("pub", "", "Comma-separated 64-hex Ed25519 public keys for -verify")
-	inPath := flag.String("in", "", "Input checksums file (exact bytes signed)")
-	outPath := flag.String("out", "", "Output .sig file for -sign")
+	inPath := flag.String("in", "", "Input file (exact bytes signed)")
+	outPath := flag.String("out", "", "Output file path")
 	sigPath := flag.String("sig", "", "Input .sig file for -verify")
 	flag.Parse()
 
 	if *keygenDir != "" {
 		if err := runKeygen(*keygenDir, *force); err != nil {
 			fatalf("keygen failed: %v", err)
+		}
+		return
+	}
+	if *genManifest {
+		out := *outPath
+		if strings.TrimSpace(out) == "" {
+			out = filepath.Join(*distDir, "update-manifest.json")
+		}
+		if err := runGenManifest(*distDir, *minSupported, *releaseURL, *notesEn, *notesAr, out, *keyFile); err != nil {
+			fatalf("gen-manifest failed: %v", err)
 		}
 		return
 	}
@@ -48,7 +93,215 @@ func main() {
 		}
 		return
 	}
-	fatalf("must pass one of -keygen, -sign, or -verify")
+	fatalf("must pass one of -keygen, -sign, -verify, or -gen-manifest")
+}
+
+func parseStrictSemver3(s string) ([3]int, bool) {
+	var out [3]int
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, part := range parts {
+		if len(part) == 0 || len(part) > 9 || (len(part) > 1 && part[0] == '0') {
+			return out, false
+		}
+		for j := 0; j < len(part); j++ {
+			if part[j] < '0' || part[j] > '9' {
+				return out, false
+			}
+		}
+		v, err := strconv.Atoi(part)
+		if err != nil || v < 0 {
+			return out, false
+		}
+		out[i] = v
+	}
+	return out, true
+}
+
+func semverGreater(a, b [3]int) bool {
+	for i := 0; i < 3; i++ {
+		if a[i] != b[i] {
+			return a[i] > b[i]
+		}
+	}
+	return false
+}
+
+func isSafeAssetFile(name string) bool {
+	if name == "" || strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	if filepath.Base(name) != name {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidReleaseURL(raw string) bool {
+	const prefix = "https://github.com/AliHaider704/wgplus/releases/"
+	if raw == "" || !strings.HasPrefix(raw, prefix) || len(raw) <= len(prefix) ||
+		strings.ContainsAny(raw, "%?#\\@\t\r\n ") || strings.Contains(raw, "..") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.User == nil && strings.EqualFold(u.Hostname(), "github.com")
+}
+
+func writeFileAtomic(dst string, data []byte, perm os.FileMode) error {
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func runGenManifest(distDir, minSup, relURL, notesEnStr, notesArStr, outPath, keyFile string) error {
+	metaPath := filepath.Join(distDir, "android-build-meta.json")
+	metaBytes, err := os.ReadFile(metaPath)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", metaPath, err)
+	}
+	var meta androidBuildMeta
+	if err := json.Unmarshal(metaBytes, &meta); err != nil {
+		return fmt.Errorf("parse %s: %w", metaPath, err)
+	}
+	ver := strings.TrimSpace(meta.VersionName)
+	verParsed, ok := parseStrictSemver3(ver)
+	if !ok {
+		return fmt.Errorf("invalid versionName %q in %s", ver, metaPath)
+	}
+	minVer := strings.TrimSpace(minSup)
+	if minVer == "" {
+		minVer = ver
+	}
+	minParsed, ok := parseStrictSemver3(minVer)
+	if !ok {
+		return fmt.Errorf("invalid -min-supported %q (expected strict X.Y.Z)", minVer)
+	}
+	if semverGreater(minParsed, verParsed) {
+		return fmt.Errorf("-min-supported %s exceeds latestVersion %s", minVer, ver)
+	}
+	if strings.TrimSpace(relURL) == "" {
+		relURL = "https://github.com/AliHaider704/wgplus/releases/tag/v" + ver
+	}
+	if !isValidReleaseURL(relURL) {
+		return fmt.Errorf("invalid -release-url %q", relURL)
+	}
+
+	dlBase := "https://github.com/AliHaider704/wgplus/releases/download/v" + ver + "/"
+	assets := make(map[string]manifestAsset, 4)
+	for _, a := range meta.Artifacts {
+		if !isSafeAssetFile(a.File) {
+			return fmt.Errorf("unsafe android artifact filename %q", a.File)
+		}
+		if _, dup := assets[a.ABI]; dup {
+			return fmt.Errorf("duplicate android artifact entry for ABI %q", a.ABI)
+		}
+		diskPath := filepath.Join(distDir, a.File)
+		diskHash, diskSize, hErr := hashFileSHA256(diskPath)
+		if hErr != nil {
+			return fmt.Errorf("hash %s: %w", diskPath, hErr)
+		}
+		if a.SizeBytes > 0 && a.SizeBytes != diskSize {
+			return fmt.Errorf("size mismatch for %s: meta=%d disk=%d", a.File, a.SizeBytes, diskSize)
+		}
+		if a.SHA256 != "" && !strings.EqualFold(a.SHA256, diskHash) {
+			return fmt.Errorf("sha256 mismatch for %s: meta=%s disk=%s", a.File, a.SHA256, diskHash)
+		}
+		assets[a.ABI] = manifestAsset{
+			Name:               a.File,
+			SHA256:             diskHash,
+			SizeBytes:          diskSize,
+			BrowserDownloadURL: dlBase + a.File,
+		}
+	}
+	for _, req := range []string{"universal", "arm64-v8a", "armeabi-v7a"} {
+		if _, ok := assets[req]; !ok {
+			return fmt.Errorf("missing android artifact %q in %s", req, metaPath)
+		}
+	}
+
+	winName := "WireGuardPlus-Windows-x64.exe"
+	winPath := filepath.Join(distDir, winName)
+	winHash, winSize, err := hashFileSHA256(winPath)
+	if err != nil {
+		return fmt.Errorf("hash %s: %w", winPath, err)
+	}
+	assets["windows-x64"] = manifestAsset{
+		Name:               winName,
+		SHA256:             winHash,
+		SizeBytes:          winSize,
+		BrowserDownloadURL: dlBase + winName,
+	}
+
+	m := updateManifest{
+		SchemaVersion:       1,
+		LatestVersion:       ver,
+		MinSupportedVersion: minVer,
+		ReleaseURL:          relURL,
+		Assets:              assets,
+		NotesEN:             splitNotes(notesEnStr),
+		NotesAR:             splitNotes(notesArStr),
+	}
+	raw, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	if err := writeFileAtomic(outPath, raw, 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("OK wrote manifest %s (latest=%s minSupported=%s)\n", outPath, ver, minVer)
+
+	if strings.TrimSpace(keyFile) != "" || strings.TrimSpace(os.Getenv("WGPLUS_UPDATER_ED25519_PRIV_HEX")) != "" {
+		sigOut := outPath + ".sig"
+		if err := runSign(keyFile, outPath, sigOut); err != nil {
+			_ = os.Remove(outPath)
+			_ = os.Remove(sigOut)
+			return err
+		}
+		fmt.Printf("OK signed manifest %s\n", sigOut)
+	}
+	return nil
+}
+
+func splitNotes(s string) []string {
+	out := []string{}
+	for _, part := range strings.Split(s, ";") {
+		p := strings.TrimSpace(part)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func hashFileSHA256(path string) (string, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
 func runKeygen(dir string, force bool) error {
@@ -68,7 +321,6 @@ func runKeygen(dir string, force bool) error {
 			}
 		}
 	}
-
 	primPub, primPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return err
@@ -77,7 +329,6 @@ func runKeygen(dir string, force bool) error {
 	if err != nil {
 		return err
 	}
-
 	if err := os.WriteFile(primPrivPath, []byte(hex.EncodeToString(primPriv)+"\n"), 0o600); err != nil {
 		return err
 	}
@@ -90,33 +341,8 @@ func runKeygen(dir string, force bool) error {
 	if err := os.WriteFile(backPubPath, []byte(hex.EncodeToString(backPub)+"\n"), 0o644); err != nil {
 		return err
 	}
-
-	readme := `WireGuard Plus Windows Updater — Offline Ed25519 Signing Keys
-==============================================================
-
-CRITICAL SECURITY RULES / قواعد الأمان الحرجة:
-1. NEVER commit *.key files or paste their contents into GitHub / chats.
-   لا ترفع ملفات .key إلى GitHub أو ترسل محتواها أبداً.
-2. Back up both 'updater_ed25519_primary.key' AND 'updater_ed25519_backup.key'
-   offline (e.g., encrypted USB / password manager).
-   احتفظ بنسخة احتياطية offline للمفتاحين الأساسي والاحتياطي في مكان آمن.
-3. Both corresponding public keys (.pub) are embedded into updater.go.
-   If the primary private key is ever lost or needs rotation, you can sign
-   'SHA256SUMS-windows.txt' using 'updater_ed25519_backup.key' and older clients
-   will still accept and verify the rescue release!
-   المفتاحان العامان مدمجان في الكود: لو ضاع المفتاح الأساسي، وقّع بالاحتياطي
-   لتستمر النسخ القديمة بالتحقق وتحديث نفسها بسلاسة.
-
-How to sign a release locally / توقيع الإصدار محلياً:
-  scripts\build-windows.ps1 automatically signs dist\SHA256SUMS-windows.txt ->
-  dist\SHA256SUMS-windows.txt.sig when .offline_keys\updater_ed25519_primary.key
-  is present (or WGPLUS_UPDATER_ED25519_PRIV_HEX is set in environment).
-
-Note on Windows SmartScreen:
-  Ed25519 verification protects against GitHub account compromise and tampering,
-  but Windows SmartScreen warnings persist until a commercial EV/Authenticode
-  certificate is also purchased.
-`
+	readme := "WireGuard Plus Updater - Offline Ed25519 Signing Keys\n" +
+		"NEVER commit *.key files. Keep primary and backup keys offline.\n"
 	return os.WriteFile(readmePath, []byte(readme), 0o600)
 }
 
@@ -159,7 +385,7 @@ func runSign(keyFile, inPath, outPath string) error {
 		return fmt.Errorf("self-verification failed after signing")
 	}
 	line := hex.EncodeToString(sig) + "  " + filepath.Base(inPath) + "\n"
-	return os.WriteFile(outPath, []byte(line), 0o644)
+	return writeFileAtomic(outPath, []byte(line), 0o644)
 }
 
 func runVerify(pubList, inPath, sigPath string) error {
@@ -177,6 +403,12 @@ func runVerify(pubList, inPath, sigPath string) error {
 	fields := strings.Fields(strings.TrimSpace(string(sigRaw)))
 	if len(fields) == 0 {
 		return fmt.Errorf("empty signature file")
+	}
+	if len(fields) >= 2 {
+		sigName := filepath.Base(strings.TrimPrefix(fields[1], "*"))
+		if !strings.EqualFold(sigName, filepath.Base(inPath)) {
+			return fmt.Errorf("signature filename mismatch: got %q, want %q", sigName, filepath.Base(inPath))
+		}
 	}
 	sigBytes, err := hex.DecodeString(strings.TrimSpace(fields[0]))
 	if err != nil || len(sigBytes) != ed25519.SignatureSize {

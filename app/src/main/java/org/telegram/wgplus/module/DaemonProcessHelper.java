@@ -376,6 +376,10 @@ public final class DaemonProcessHelper {
                 writer.println(handleWriteFileCommand(rest.substring("WRITE_FILE ".length()), rawIn, myUid));
                 return;
             }
+            if (rest.startsWith("INSTALL_STREAM ")) {
+                writer.println(handleInstallStreamCommand(rest.substring("INSTALL_STREAM ".length()), rawIn, sock));
+                return;
+            }
             if (rest.startsWith("SH_B64 ")) {
                 String b64 = rest.substring(7).trim();
                 byte[] decoded = Base64.decode(b64, Base64.NO_WRAP);
@@ -388,6 +392,137 @@ public final class DaemonProcessHelper {
             writer.println("ERR_UNKNOWN_CMD");
         } catch (Throwable t) {
             // Connection closed cleanly
+        }
+    }
+
+    static final long MAX_INSTALL_STREAM_BYTES = 64L * 1024L * 1024L;
+
+    static long parseInstallStreamSize(String arg) {
+        if (arg == null) return -1L;
+        String trimmed = arg.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 12) return -1L;
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (c < '0' || c > '9') return -1L;
+        }
+        try {
+            long sz = Long.parseLong(trimmed);
+            return (sz >= 1L && sz <= MAX_INSTALL_STREAM_BYTES) ? sz : -1L;
+        } catch (NumberFormatException ignored) {
+            return -1L;
+        }
+    }
+
+    private static String handleInstallStreamCommand(String arg, InputStream rawIn, Socket sock) {
+        long sizeBytes = parseInstallStreamSize(arg);
+        if (sizeBytes < 1L) {
+            return "ERR_SIZE";
+        }
+        try {
+            if (sock != null) {
+                sock.setSoTimeout(60_000);
+            }
+        } catch (Throwable ignored) {
+        }
+        String szStr = Long.toString(sizeBytes);
+        java.lang.Process proc = null;
+        try {
+            try {
+                proc = new ProcessBuilder("/system/bin/pm", "install", "-r", "-S", szStr)
+                        .redirectErrorStream(true)
+                        .start();
+            } catch (Throwable primaryErr) {
+                proc = new ProcessBuilder("/system/bin/cmd", "package", "install", "-r", "-S", szStr)
+                        .redirectErrorStream(true)
+                        .start();
+            }
+            final java.lang.Process activeProc = proc;
+            final ByteArrayOutputStream outBuf = new ByteArrayOutputStream(256);
+            final Thread drainer = new Thread(() -> {
+                byte[] ob = new byte[4096];
+                try (InputStream procOut = activeProc.getInputStream()) {
+                    int n;
+                    while ((n = procOut.read(ob)) > 0) {
+                        synchronized (outBuf) {
+                            if (outBuf.size() < 4096) {
+                                outBuf.write(ob, 0, Math.min(n, 4096 - outBuf.size()));
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }, "wg-install-drain");
+            drainer.setDaemon(true);
+            drainer.start();
+
+            OutputStream procIn = activeProc.getOutputStream();
+            try {
+                byte[] buf = new byte[16 * 1024];
+                long remaining = sizeBytes;
+                while (remaining > 0L) {
+                    int toRead = (int) Math.min(buf.length, remaining);
+                    int n = rawIn.read(buf, 0, toRead);
+                    if (n <= 0) {
+                        destroyProcessHard(activeProc);
+                        return "ERR_INSTALL";
+                    }
+                    procIn.write(buf, 0, n);
+                    remaining -= n;
+                }
+                procIn.flush();
+            } finally {
+                try {
+                    procIn.close();
+                } catch (Throwable ignored) {
+                }
+            }
+
+            long deadline = System.currentTimeMillis() + 90_000L;
+            int code = -1;
+            boolean finished = false;
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    code = activeProc.exitValue();
+                    finished = true;
+                    break;
+                } catch (IllegalThreadStateException running) {
+                    Thread.sleep(50L);
+                }
+            }
+            if (!finished) {
+                destroyProcessHard(activeProc);
+                return "ERR_INSTALL";
+            }
+            drainer.join(2000L);
+            String output;
+            synchronized (outBuf) {
+                output = new String(outBuf.toByteArray(), StandardCharsets.UTF_8);
+            }
+            return (code == 0 && isInstallSuccessOutput(output)) ? "OK" : "ERR_INSTALL";
+        } catch (Throwable ignored) {
+            if (proc != null) {
+                destroyProcessHard(proc);
+            }
+            return "ERR_INSTALL";
+        }
+    }
+
+    static boolean isInstallSuccessOutput(String output) {
+        if (output == null) return false;
+        for (String line : output.split("\n")) {
+            if ("Success".equals(line.trim())) return true;
+        }
+        return false;
+    }
+
+    private static void destroyProcessHard(java.lang.Process proc) {
+        if (proc == null) return;
+        try {
+            proc.destroy();
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                proc.destroyForcibly();
+            }
+        } catch (Throwable ignored) {
         }
     }
 

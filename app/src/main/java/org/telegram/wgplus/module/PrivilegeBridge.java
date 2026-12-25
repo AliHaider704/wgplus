@@ -16,8 +16,10 @@ import android.util.Log;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.lang.reflect.Field;
@@ -747,6 +749,77 @@ public final class PrivilegeBridge {
             return line;
         } catch (Throwable ignored) {
             return null;
+        }
+    }
+
+    static boolean installApkStreamViaDaemon(Context context, File apkFile, int timeoutMs) {
+        if (context == null || apkFile == null || Looper.myLooper() == Looper.getMainLooper()) {
+            return false;
+        }
+        if (!apkFile.isFile()) {
+            return false;
+        }
+        long len = apkFile.length();
+        if (len < 1L || len > DaemonProcessHelper.MAX_INSTALL_STREAM_BYTES) {
+            return false;
+        }
+        SharedPreferences p = cachePrefs(context);
+        int port = p.getInt(KEY_DAEMON_PORT, -1);
+        String token = p.getString(KEY_DAEMON_TOKEN, null);
+        if (port <= 0 || token == null || token.isEmpty()) {
+            return false;
+        }
+        int effTimeout = Math.max(15_000, timeoutMs);
+        try (Socket sock = new Socket()) {
+            sock.connect(new InetSocketAddress("127.0.0.1", port), 1500);
+            sock.setSoTimeout(effTimeout);
+            OutputStream rawOut = sock.getOutputStream();
+            String header = token + " INSTALL_STREAM " + len + "\n";
+            rawOut.write(header.getBytes(StandardCharsets.UTF_8));
+            java.io.FileDescriptor rawFd = null;
+            FileInputStream fis;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                try {
+                    rawFd = android.system.Os.open(
+                            apkFile.getAbsolutePath(),
+                            android.system.OsConstants.O_RDONLY | android.system.OsConstants.O_NOFOLLOW,
+                            0
+                    );
+                    fis = new FileInputStream(rawFd);
+                    rawFd = null;
+                } catch (Throwable t) {
+                    if (rawFd != null) {
+                        try {
+                            android.system.Os.close(rawFd);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    return false;
+                }
+            } else {
+                fis = new FileInputStream(apkFile);
+            }
+            try (FileInputStream in = fis) {
+                byte[] buf = new byte[16 * 1024];
+                long sent = 0L;
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    sent += n;
+                    if (sent > len) {
+                        return false;
+                    }
+                    rawOut.write(buf, 0, n);
+                }
+                if (sent != len) {
+                    return false;
+                }
+            }
+            rawOut.flush();
+            BufferedReader r = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
+            String resp = r.readLine();
+            return "OK".equals(resp != null ? resp.trim() : "");
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 

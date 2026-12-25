@@ -47,6 +47,29 @@ public final class TelemetryConsentDialog {
         sShowingOrChecking.set(false);
     }
 
+    private static boolean hasPendingApprovalOffMain(Context ctx) {
+        if (WgSyncAndCreds.isProviderApprovalRequired()) {
+            return true;
+        }
+        if (ctx != null && "org.telegram.wgplus.module".equals(ctx.getPackageName())) {
+            try {
+                return !KeepaliveStatusProvider.getPendingClientApprovals(ctx).isEmpty();
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    static boolean isBlockedByModalLadder(boolean updateBlocked, boolean pendingApproval, boolean speedConflictShowing) {
+        return !WgUpdateEnforcer.canShowModal(
+                WgUpdateEnforcer.ModalPriority.P4_TELEMETRY_CONSENT,
+                updateBlocked,
+                pendingApproval,
+                speedConflictShowing
+        );
+    }
+
     public static void maybeShowFirstRun(
             final Context activityContext,
             final String moduleApkPath,
@@ -56,7 +79,11 @@ public final class TelemetryConsentDialog {
         if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
             return;
         }
-        if (WgTelemetryReporter.isOptedIn(act) || UpdateGate.isUpdateBlocked()) {
+        if (WgTelemetryReporter.isOptedIn(act)
+                || isBlockedByModalLadder(
+                        UpdateGate.isUpdateBlocked(),
+                        WgSyncAndCreds.isProviderApprovalRequired(),
+                        WgSpeedBooster.isConflictModalActive())) {
             return;
         }
         if (!sShowingOrChecking.compareAndSet(false, true)) {
@@ -66,27 +93,22 @@ public final class TelemetryConsentDialog {
         final String pkg = act.getPackageName();
         final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-        if ("org.telegram.wgplus.module".equals(pkg)) {
-            mainHandler.post(() -> {
-                if (act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())
-                        || WgTelemetryReporter.isOptedIn(act) || UpdateGate.isUpdateBlocked()) {
-                    sShowingOrChecking.set(false);
-                    return;
-                }
-                showConsentDialogInternal(act, onDecisionSaved);
-            });
-            return;
-        }
-
-        // Inside hooked Telegram apps, sync first from KeepaliveStatusProvider so answering once covers all apps.
         new Thread(() -> {
-            try {
-                WireGuardManager.syncPullSharedStateFromProvider(act, false);
-            } catch (Throwable ignored) {
+            final boolean isCompanion = "org.telegram.wgplus.module".equals(pkg);
+            if (!isCompanion) {
+                try {
+                    WireGuardManager.syncPullSharedStateFromProvider(act, false);
+                } catch (Throwable ignored) {
+                }
             }
+            final boolean pendingApproval = hasPendingApprovalOffMain(act);
             mainHandler.post(() -> {
                 if (act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())
-                        || WgTelemetryReporter.isOptedIn(act) || UpdateGate.isUpdateBlocked()) {
+                        || WgTelemetryReporter.isOptedIn(act)
+                        || isBlockedByModalLadder(
+                                UpdateGate.isUpdateBlocked(),
+                                pendingApproval,
+                                WgSpeedBooster.isConflictModalActive())) {
                     sShowingOrChecking.set(false);
                     return;
                 }
