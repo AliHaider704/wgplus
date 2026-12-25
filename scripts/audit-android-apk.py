@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import glob
 import pathlib
+import re
 import struct
 import sys
 import zipfile
@@ -238,9 +239,163 @@ def audit_i18n_sources(repo_root: pathlib.Path) -> Tuple[bool, int]:
     return not hard_fail, warnings
 
 
+def audit_repo_invariants(repo_root: pathlib.Path) -> bool:
+    """Static constitutional and security invariant checks across the repository."""
+    hard_fail = False
+    print("\n=== Auditing Repository Constitutional Invariants ===")
+
+    def check(cond: bool, msg: str) -> None:
+        nonlocal hard_fail
+        if cond:
+            print(f"  [PASS] {msg}")
+        else:
+            print(f"  [FAIL] {msg}")
+            hard_fail = True
+
+    def read_text_safe(rel: str) -> Optional[str]:
+        path = repo_root / rel
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            check(False, f"Readable UTF-8 file {rel} ({exc})")
+            return None
+
+    # 1. Local-only AGENTS.md line cap & zero em-dash across AGENTS.md + AI_CONTEXT/*.md (git-excluded on CI)
+    agents_path = repo_root / "AGENTS.md"
+    if agents_path.is_file():
+        agents_text = read_text_safe("AGENTS.md")
+        if agents_text is not None:
+            agents_lines = len(agents_text.splitlines())
+            check(agents_lines < 150, f"AGENTS.md < 150 lines ({agents_lines})")
+            check("\u2014" not in agents_text, "AGENTS.md has 0 U+2014 em-dashes")
+    else:
+        print("  [INFO] AGENTS.md absent (git-excluded on CI); skipping local-only AGENTS.md check")
+
+    ai_ctx_dir = repo_root / "AI_CONTEXT"
+    if ai_ctx_dir.is_dir():
+        emdash_docs = []
+        for p in sorted(ai_ctx_dir.glob("*.md")):
+            txt = read_text_safe(str(p.relative_to(repo_root)))
+            if txt is not None and "\u2014" in txt:
+                emdash_docs.append(p.name)
+        check(not emdash_docs, f"AI_CONTEXT/*.md has 0 U+2014 em-dashes (bad={emdash_docs})")
+    else:
+        print("  [INFO] AI_CONTEXT/ absent (git-excluded on CI); skipping local-only AI_CONTEXT check")
+
+    # 2. Android Java LOC caps & recursive zero XC_MethodReplacement
+    module_dir = repo_root / "app/src/main/java/org/telegram/wgplus/module"
+    java_root = repo_root / "app/src/main/java"
+    check(module_dir.is_dir(), "module_dir exists")
+    check(java_root.is_dir(), "java_root exists")
+    over_cap = []
+    health_lines = -1
+    if module_dir.is_dir():
+        for jp in sorted(module_dir.glob("*.java")):
+            txt = read_text_safe(str(jp.relative_to(repo_root)))
+            if txt is None:
+                continue
+            cnt = len(txt.splitlines())
+            if cnt >= 2000:
+                over_cap.append(f"{jp.name}:{cnt}")
+            if jp.name == "WgHealthAndContinuity.java":
+                health_lines = cnt
+    xc_repl_hits = []
+    if java_root.is_dir():
+        for jp in sorted(java_root.rglob("*.java")):
+            txt = read_text_safe(str(jp.relative_to(repo_root)))
+            if txt is not None and "XC_MethodReplacement" in txt:
+                xc_repl_hits.append(str(jp.relative_to(repo_root)))
+    check(not over_cap, f"All module/*.java < 2000 lines (over={over_cap})")
+    check(0 < health_lines <= 1910, f"WgHealthAndContinuity.java <= 1910 lines ({health_lines})")
+    check(not xc_repl_hits, f"Zero XC_MethodReplacement in app/src/main/java/ (hits={xc_repl_hits})")
+
+    # 3. Manifest, Updater & Gradle security / crypto / zero-AndroidX invariants
+    manifest = read_text_safe("app/src/main/AndroidManifest.xml")
+    if manifest is not None:
+        check("android.permission.CAMERA" not in manifest, "Zero CAMERA permission in AndroidManifest.xml")
+        check("FileProvider" not in manifest, "Zero FileProvider in AndroidManifest.xml")
+
+    updater_java = read_text_safe("app/src/main/java/org/telegram/wgplus/module/WgInAppUpdater.java")
+    if updater_java is not None:
+        check("FileProvider" not in updater_java, "Zero FileProvider in WgInAppUpdater.java")
+
+    gradle = read_text_safe("app/build.gradle")
+    if gradle is not None:
+        check("androidx.core" not in gradle, "Zero androidx.core in app/build.gradle")
+        check("org.bouncycastle:bcprov-jdk15to18:1.87" in gradle, "bcprov-jdk15to18:1.87 present in app/build.gradle")
+        check("bcprov-jdk15to18:1.81" not in gradle, "bcprov-jdk15to18:1.81 absent from app/build.gradle")
+        check("org.conscrypt:conscrypt-android:2.10.0" in gradle, "conscrypt-android:2.10.0 present in app/build.gradle")
+
+    # 4. S6.5 Telegram media cache exclusions
+    preserved = ("acache", "stickers", "emoji", "tcache", "video_cache")
+    hygiene = read_text_safe("app/src/main/java/org/telegram/wgplus/module/ModuleHygieneManager.java")
+    if hygiene is not None:
+        missing_hyg = [c for c in preserved if f"! -path '*{c}*'" not in hygiene]
+        check(not missing_hyg, f"ModuleHygieneManager preserves Telegram caches (missing={missing_hyg})")
+    provider = read_text_safe("app/src/main/java/org/telegram/wgplus/module/KeepaliveStatusProvider.java")
+    if provider is not None:
+        missing_prv = [c for c in preserved if f"! -path '*{c}*'" not in provider]
+        check(not missing_prv, f"KeepaliveStatusProvider preserves Telegram caches (missing={missing_prv})")
+
+    # 5. Go engine runtime tuning & transport invariants
+    tuning = read_text_safe("wgbridge-go/runtime_tuning_android.go")
+    if tuning is not None:
+        check("SetMemoryLimit(96 << 20)" in tuning and "SetGCPercent(100)" in tuning,
+              "runtime_tuning_android.go enforces 96MB limit and GCPercent(100)")
+
+    netstack = read_text_safe("wgbridge-go/fast_netstack.go")
+    if netstack is not None:
+        keepalive_m = re.search(
+            r"(?m)^\s*innerTcpKeepaliveIdle\s*=\s*(\d+)\s*\*\s*time\.Second\s*(?://.*)?$",
+            netstack,
+        )
+        keepalive_sec = int(keepalive_m.group(1)) if keepalive_m else -1
+        check('"reno"' in netstack and "TCPRecovery(0)" in netstack and keepalive_sec >= 60,
+              f"fast_netstack.go preserves NewReno, TCPRecovery(0), and innerTcpKeepaliveIdle >= 60s ({keepalive_sec}s)")
+
+    masque = read_text_safe("wgbridge-go/masque.go")
+    if masque is not None:
+        check(re.search(r"(?m)^\s*masqueMaxInnerMTU\s*=\s*1180\s*(?://.*)?$", masque) is not None,
+              "masque.go preserves masqueMaxInnerMTU = 1180 ceiling")
+
+    # 6. Worker D1 privacy & offline signing across workflows
+    schema = read_text_safe("infra/usage-counter-worker/schema.sql")
+    if schema is not None:
+        check(re.search(r"(?i)\bCREATE\s+(?:UNIQUE\s+)?INDEX\b", schema) is None,
+              "infra/usage-counter-worker/schema.sql has zero CREATE [UNIQUE] INDEX")
+
+    wrangler = read_text_safe("infra/usage-counter-worker/wrangler.toml")
+    if wrangler is not None:
+        obs_ok = (
+            re.search(r"(?m)^\[observability\]\s*$[^\[]*?^enabled\s*=\s*false\b", wrangler) is not None
+            and re.search(r"(?m)^\[observability\]\s*$[^\[]*?^head_sampling_rate\s*=\s*0\b", wrangler) is not None
+        )
+        logs_ok = (
+            re.search(r"(?m)^\[observability\.logs\]\s*$[^\[]*?^enabled\s*=\s*false\b", wrangler) is not None
+            and re.search(r"(?m)^\[observability\.logs\]\s*$[^\[]*?^invocation_logs\s*=\s*false\b", wrangler) is not None
+        )
+        traces_ok = (
+            re.search(r"(?m)^\[observability\.traces\]\s*$[^\[]*?^enabled\s*=\s*false\b", wrangler) is not None
+            and re.search(r"(?m)^\[observability\.traces\]\s*$[^\[]*?^head_sampling_rate\s*=\s*0\b", wrangler) is not None
+        )
+        check(obs_ok and logs_ok and traces_ok,
+              f"wrangler.toml disables observability={obs_ok} logs={logs_ok} traces={traces_ok}")
+
+    rel_win = read_text_safe(".github/workflows/release-windows.yml")
+    if rel_win is not None:
+        check("WGPLUS_UPDATER_ED25519_PRIV_HEX" not in rel_win,
+              "release-windows.yml has zero WGPLUS_UPDATER_ED25519_PRIV_HEX")
+    ci_wf = read_text_safe(".github/workflows/ci.yml")
+    if ci_wf is not None:
+        check("WGPLUS_UPDATER_ED25519_PRIV_HEX" not in ci_wf,
+              "ci.yml has zero WGPLUS_UPDATER_ED25519_PRIV_HEX")
+
+    return not hard_fail
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Static APK, ELF ABI, and 16 KB alignment auditor.")
-    parser.add_argument("apks", nargs="+", help="APK path(s) or glob pattern(s) to inspect")
+    parser.add_argument("apks", nargs="*", help="APK path(s) or glob pattern(s) to inspect")
     parser.add_argument(
         "--expect-abis",
         default="",
@@ -256,32 +411,59 @@ def main() -> int:
         action="store_true",
         help="Skip repository Arabic string lint check",
     )
+    parser.add_argument(
+        "--repo-only",
+        action="store_true",
+        help="Run only repository invariant and i18n checks without requiring APK paths",
+    )
+    parser.add_argument(
+        "--skip-repo-invariants",
+        action="store_true",
+        help="Skip repository constitutional invariant checks",
+    )
     args = parser.parse_args()
-
-    resolved_apks: List[pathlib.Path] = []
-    for item in args.apks:
-        matched = sorted(glob.glob(item))
-        if matched:
-            resolved_apks.extend(pathlib.Path(m) for m in matched)
-        else:
-            resolved_apks.append(pathlib.Path(item))
 
     overall_ok = True
     total_warnings = 0
+    phases_run = 0
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
 
-    for apk in resolved_apks:
-        abis = infer_expected_abis(apk, args.expect_abis or None)
-        ok, warns = audit_apk(apk, abis, args.strict_16kb)
-        if not ok:
-            overall_ok = False
-        total_warnings += warns
+    if not args.repo_only:
+        if not args.apks:
+            print("[FAIL] No APK paths provided (use --repo-only to audit repository invariants only).")
+            return 2
+        resolved_apks: List[pathlib.Path] = []
+        for item in args.apks:
+            matched = sorted(glob.glob(item))
+            if matched:
+                resolved_apks.extend(pathlib.Path(m) for m in matched)
+            else:
+                resolved_apks.append(pathlib.Path(item))
+
+        for apk in resolved_apks:
+            abis = infer_expected_abis(apk, args.expect_abis or None)
+            ok, warns = audit_apk(apk, abis, args.strict_16kb)
+            if not ok:
+                overall_ok = False
+            total_warnings += warns
+        phases_run += 1
 
     if not args.skip_i18n:
-        repo_root = pathlib.Path(__file__).resolve().parent.parent
         ok, warns = audit_i18n_sources(repo_root)
         if not ok:
             overall_ok = False
         total_warnings += warns
+        phases_run += 1
+
+    if not args.skip_repo_invariants:
+        ok = audit_repo_invariants(repo_root)
+        if not ok:
+            overall_ok = False
+        phases_run += 1
+
+    if phases_run == 0:
+        print("[FAIL] All audit phases were skipped; nothing was checked.")
+        return 2
 
     print(f"\n=== Audit Summary: {'PASS' if overall_ok else 'FAIL'} (warnings={total_warnings}) ===")
     return 0 if overall_ok else 1

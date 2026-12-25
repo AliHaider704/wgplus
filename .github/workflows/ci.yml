@@ -6,6 +6,9 @@ on:
     branches: [main, "qa/**"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   go-tests:
     name: Go engine tests
@@ -14,14 +17,16 @@ jobs:
       run:
         working-directory: wgbridge-go
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: wgbridge-go/go.mod
           cache-dependency-path: wgbridge-go/go.sum
       - run: go vet ./...
       # The DoH test also queries Cloudflare live, so it needs outbound HTTPS.
-      - run: go test -v ./...
+      - run: go test -race -v ./...
 
   windows-tests:
     name: Windows desktop runtime tests
@@ -30,8 +35,10 @@ jobs:
       run:
         working-directory: desktop-win
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: desktop-win/go.mod
           cache-dependency-path: desktop-win/go.sum
@@ -43,12 +50,14 @@ jobs:
     runs-on: ubuntu-latest
     needs: [go-tests]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: wgbridge-go/go.mod
           cache-dependency-path: wgbridge-go/go.sum
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '21'
@@ -71,11 +80,11 @@ jobs:
           chmod +x gradlew scripts/build-wgbridge-ci-x86_64.sh
           bash scripts/build-wgbridge-ci-x86_64.sh android/arm64,android/arm
       - name: Build, unit test, and compile instrumentation tests
-        run: ./gradlew testDebugUnitTest assembleRelease compileDebugAndroidTestJavaWithJavac --no-daemon
+        run: ./gradlew testDebugUnitTest testReleaseUnitTest assembleRelease compileDebugAndroidTestJavaWithJavac --no-daemon
       - name: Static APK, ELF ABI & 16 KB alignment audit
-        run: python3 scripts/audit-android-apk.py dist/WireGuardPlus-*.apk
+        run: python3 scripts/audit-android-apk.py --strict-16kb dist/WireGuardPlus-*.apk
       - name: Upload release APKs & build metadata
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: android-release-apks
           path: |
@@ -92,12 +101,14 @@ jobs:
       matrix:
         api-level: [28, 31, 34, 35]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: wgbridge-go/go.mod
           cache-dependency-path: wgbridge-go/go.sum
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '21'
@@ -125,7 +136,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Run instrumentation smoke tests on API ${{ matrix.api-level }}
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: ${{ matrix.api-level }}
           target: default
@@ -138,7 +149,7 @@ jobs:
             ./gradlew connectedDebugAndroidTest -PemulatorTestBuild=true --no-daemon || (adb logcat -d -t 2000 > "logcat-api-${{ matrix.api-level }}.txt" || true; exit 1)
       - name: Upload emulator failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: emulator-diagnostics-api-${{ matrix.api-level }}
           if-no-files-found: ignore
@@ -146,3 +157,18 @@ jobs:
             logcat-api-${{ matrix.api-level }}.txt
             app/build/reports/androidTests/
           retention-days: 7
+
+  scripts-and-worker-tests:
+    name: Python Scripts, Constitutional Invariants & Worker Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compile and self-test Python scripts and repo invariants
+        run: |
+          python3 -m py_compile scripts/audit-android-apk.py scripts/fetch-usage-stats.py scripts/fetch-telemetry-reports.py
+          python3 scripts/fetch-usage-stats.py --self-test
+          python3 scripts/audit-android-apk.py --repo-only
+      - name: Run Cloudflare usage-counter Worker tests
+        run: node --test infra/usage-counter-worker/worker.test.mjs
