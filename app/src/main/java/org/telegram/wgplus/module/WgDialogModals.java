@@ -314,6 +314,20 @@ final class WgDialogModals {
             autoSummaryTv.setText(WgStrings.telemetryAutoStatusSummary(isAr, isChecked));
         });
 
+        final Switch usageCounterSw = new Switch(ctx);
+        usageCounterSw.setContentDescription("wgplus_sw_usage_counter");
+        usageCounterSw.setEnabled(false);
+        telemetryCard.addView(createSwitchRow(ctx, WgStrings.usageCounterSwitchLabel(isAr), usageCounterSw, isAr, theme));
+
+        final TextView usageSummaryTv = new TextView(ctx);
+        applyProseTextStyle(usageSummaryTv, isAr, theme.textSecondary, 11.5f, false);
+        usageSummaryTv.setText(WgStrings.usageCounterStatusSummary(isAr, true));
+        telemetryCard.addView(usageSummaryTv);
+
+        final Handler usageMainHandler = new Handler(Looper.getMainLooper());
+        final android.app.Activity hostAct = (ctx instanceof android.app.Activity) ? (android.app.Activity) ctx : null;
+        final boolean[] usageUiAlive = new boolean[]{true};
+
         LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -401,6 +415,48 @@ final class WgDialogModals {
                 .setView(box)
                 .setCancelable(true)
                 .create();
+        diagDialog.setOnDismissListener(d -> usageUiAlive[0] = false);
+        final java.util.concurrent.atomic.AtomicReference<android.widget.CompoundButton.OnCheckedChangeListener> usageListenerRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        usageListenerRef.set((btn, isChecked) -> {
+            final boolean prevEnabled = !isChecked;
+            usageCounterSw.setEnabled(false);
+            WgUsageCounter.setOptOutAcrossProcessesAsync(ctx, !isChecked, resultState -> usageMainHandler.post(() -> {
+                if (!usageUiAlive[0] || (hostAct != null && (hostAct.isFinishing()
+                        || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && hostAct.isDestroyed())))) {
+                    return;
+                }
+                if (resultState == WgUsageCounter.OptOutState.UNKNOWN) {
+                    usageCounterSw.setOnCheckedChangeListener(null);
+                    usageCounterSw.setChecked(prevEnabled);
+                    usageSummaryTv.setText(WgStrings.usageCounterStatusSummary(isAr, prevEnabled));
+                    usageCounterSw.setEnabled(false);
+                    return;
+                }
+                boolean actualEnabled = resultState == WgUsageCounter.OptOutState.OPTED_IN;
+                usageCounterSw.setOnCheckedChangeListener(null);
+                usageCounterSw.setChecked(actualEnabled);
+                usageSummaryTv.setText(WgStrings.usageCounterStatusSummary(isAr, actualEnabled));
+                usageCounterSw.setEnabled(true);
+                usageCounterSw.setOnCheckedChangeListener(usageListenerRef.get());
+            }));
+        });
+        WgUsageCounter.loadOptOutAcrossProcessesAsync(ctx, initialState -> usageMainHandler.post(() -> {
+            if (!usageUiAlive[0] || (hostAct != null && (hostAct.isFinishing()
+                    || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && hostAct.isDestroyed())))) {
+                return;
+            }
+            if (initialState == WgUsageCounter.OptOutState.UNKNOWN) {
+                usageCounterSw.setEnabled(false);
+                return;
+            }
+            boolean enabled = initialState == WgUsageCounter.OptOutState.OPTED_IN;
+            usageCounterSw.setOnCheckedChangeListener(null);
+            usageCounterSw.setChecked(enabled);
+            usageSummaryTv.setText(WgStrings.usageCounterStatusSummary(isAr, enabled));
+            usageCounterSw.setEnabled(true);
+            usageCounterSw.setOnCheckedChangeListener(usageListenerRef.get());
+        }));
 
         copyBtn.setOnClickListener(v -> {
             if (!latestReport[0].isEmpty()) {

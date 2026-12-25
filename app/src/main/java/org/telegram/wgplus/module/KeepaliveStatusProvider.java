@@ -92,6 +92,9 @@ public class KeepaliveStatusProvider extends ContentProvider {
     public static final String METHOD_RENEW_HUB_LEASE = "renew_hub_lease";
     public static final String METHOD_REVOKE_HUB_LEASE = "revoke_hub_lease";
     public static final String METHOD_START_VOIP_RELAY = "start_voip_relay";
+    public static final String METHOD_USAGE_COUNTER_PING = "usage_counter_ping";
+    public static final String METHOD_USAGE_COUNTER_GET_STATE = "usage_counter_get_state";
+    public static final String METHOD_USAGE_COUNTER_SET_OPT_OUT = "usage_counter_set_opt_out";
     public static final String EXTRA_JSON = "json";
     public static final String EXTRA_HOST = "host";
     public static final String EXTRA_PORT = "port";
@@ -723,6 +726,24 @@ public class KeepaliveStatusProvider extends ContentProvider {
             }
             requestRemoteHygieneLocal(ctx, reason);
             return readHookTelemetryBundle(ctx);
+        }
+        if (METHOD_USAGE_COUNTER_PING.equals(method)) {
+            WgUsageCounter.maybePingAsync(ctx);
+            Bundle out = new Bundle();
+            out.putBoolean("ok", true);
+            return out;
+        }
+        if (METHOD_USAGE_COUNTER_GET_STATE.equals(method)) {
+            Bundle out = new Bundle();
+            out.putBoolean("opt_out", WgUsageCounter.isOptedOut(ctx));
+            return out;
+        }
+        if (METHOD_USAGE_COUNTER_SET_OPT_OUT.equals(method)) {
+            boolean optOut = extras != null && extras.getBoolean("opt_out", false);
+            WgUsageCounter.setOptOut(ctx, optOut);
+            Bundle out = new Bundle();
+            out.putBoolean("opt_out", WgUsageCounter.isOptedOut(ctx));
+            return out;
         }
         if (METHOD_SYNC_PULL_STATE.equals(method)) {
             sSyncPullCount.incrementAndGet();

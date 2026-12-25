@@ -1,0 +1,30 @@
+name = "wgplus-usage-counter"
+main = "worker.js"
+compatibility_date = "2026-12-25"
+
+[observability]
+enabled = false
+head_sampling_rate = 0
+
+[observability.logs]
+enabled = false
+invocation_logs = false
+
+[observability.traces]
+enabled = false
+head_sampling_rate = 0
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wgplus-usage-counter"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[triggers]
+crons = ["17 3 * * *"]
+
+[vars]
+DEFAULT_NEXT_PING_SEC = "21600"
+MIN_NEXT_PING_SEC = "14400"
+MAX_NEXT_PING_SEC = "86400"
+STALE_DAYS = "35"
+DAILY_WRITE_SOFT_CAP = "80000"

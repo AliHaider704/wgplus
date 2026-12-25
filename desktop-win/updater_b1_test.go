@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"wgbridge"
 	"wgplus-win/internal/vault"
 )
 
@@ -209,6 +211,50 @@ func TestAtomicFloorPersistAndStartupRestore(t *testing.T) {
 			t.Fatalf("unexpected leftover temp file: %s", e.Name())
 		}
 	}
+
+	// Applying the same minSupportedVersion again skips rewriting floor file.
+	floorPath := filepath.Join(dir, minSupportedFloorFile)
+	oldTime := mustShiftFileTime(t, floorPath, -10)
+	_ = a1.applyVerifiedManifest(m, nil)
+	afterInfo, err := os.Stat(floorPath)
+	if err != nil {
+		t.Fatalf("stat floor file after skip: %v", err)
+	}
+	if !oldTime.Equal(afterInfo.ModTime()) {
+		t.Fatalf("expected applyVerifiedManifest to skip rewriting unchanged floor: before=%v after=%v", oldTime, afterInfo.ModTime())
+	}
+
+	// persistMinSupportedFloorLocked logs FLOOR_WRITE_ERR on write failure.
+	badDir := filepath.Join(dir, "missing-subdir")
+	badStore, err := vault.NewStoreAt(badDir, false)
+	if err != nil {
+		t.Fatalf("NewStoreAt badDir: %v", err)
+	}
+	if err := os.RemoveAll(badDir); err != nil {
+		t.Fatalf("RemoveAll badDir: %v", err)
+	}
+	if err := os.WriteFile(badDir, []byte("file-blocks-dir"), 0o600); err != nil {
+		t.Fatalf("WriteFile badDir blocker: %v", err)
+	}
+	wgbridge.ClearDiagnostics()
+	aBad := &App{store: badStore}
+	aBad.persistMinSupportedFloorLocked("2.5.0")
+	if !strings.Contains(wgbridge.GetDiagnosticsJSON(), "FLOOR_WRITE_ERR") {
+		t.Fatalf("expected FLOOR_WRITE_ERR in diagnostics, got %s", wgbridge.GetDiagnosticsJSON())
+	}
+}
+
+func mustShiftFileTime(t *testing.T, p string, deltaSec int) time.Time {
+	t.Helper()
+	target := time.Now().Add(time.Duration(deltaSec) * time.Second).Truncate(time.Second)
+	if err := os.Chtimes(p, target, target); err != nil {
+		t.Fatalf("Chtimes %s: %v", p, err)
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatalf("Stat %s: %v", p, err)
+	}
+	return info.ModTime()
 }
 
 func TestAppJsUpdateOverlayActiveGuard(t *testing.T) {

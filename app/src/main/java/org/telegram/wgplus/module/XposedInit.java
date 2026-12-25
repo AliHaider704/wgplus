@@ -188,6 +188,7 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                         WireGuardManager.SYNC_EXEC.execute(() -> {
                                             try {
                                                 WireGuardManager.reportHookActiveToProvider(hostAppCtx, lpparam.packageName);
+                                                WgUsageCounter.requestPingViaProviderAsync(hostAppCtx);
                                             } catch (Throwable ignored) {
                                             }
                                         });
@@ -195,6 +196,7 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                         NativeBridgeLoader.ensureLoaded(hostAppCtx, MODULE_PATH);
                                         ModuleHygieneManager.runStartupVersionHygieneIfNeeded(hostAppCtx, MODULE_PATH, lpparam.classLoader);
 
+                                        WgUpdateEnforcer.loadPersistedMinFloor(hostAppCtx, UpdateGate.resolveModuleVersion(hostAppCtx));
                                         final boolean autoConnect = WireGuardManager.isAutoConnectEnabled(hostAppCtx)
                                                 && !WireGuardManager.isExplicitlyDisconnectedLocally(hostAppCtx)
                                                 && !WgUpdateEnforcer.isHardTunnelBlocked();

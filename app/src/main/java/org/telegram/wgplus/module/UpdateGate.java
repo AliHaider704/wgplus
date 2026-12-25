@@ -94,7 +94,7 @@ final class UpdateGate {
         }
     }
 
-    private static String resolveModuleVersion(Context ctx) {
+    static String resolveModuleVersion(Context ctx) {
         try {
             if (ctx != null) return ctx.getPackageManager().getPackageInfo(MODULE_PKG, 0).versionName;
         } catch (Throwable ignored) {}
@@ -143,6 +143,9 @@ final class UpdateGate {
                 presentForCompanionAsync(act, r);
             } catch (SecurityException sec) {
                 WgDiagnosticsLog.record("UPDATE", "MANIFEST_REJECTED", String.valueOf(sec.getMessage()));
+                if (WgUpdateEnforcer.isHardTunnelBlocked()) {
+                    presentOfflineMandatoryFallback(act, appCtx);
+                }
             } catch (TransientFetchException tfe) {
                 WgDiagnosticsLog.record("UPDATE", "MANIFEST_FETCH_ERR", String.valueOf(tfe.getMessage()));
                 if (WgUpdateEnforcer.isHardTunnelBlocked()) {
@@ -158,14 +161,19 @@ final class UpdateGate {
         });
     }
 
-    private static void presentOfflineMandatoryFallback(final Activity act, final Context appCtx) {
-        try { WireGuardManager.stopAndUnbind(appCtx, null, act.getClassLoader()); } catch (Throwable ignored) {}
-        final Release fb = new Release();
+    private static Release buildOfflineFallbackRelease() {
+        Release fb = new Release();
         fb.version = WgUpdateEnforcer.getHighestMinSupportedFloor();
         fb.pageUrl = ALLOWED_RELEASE_PREFIX + "latest";
         fb.apkUrl = fb.pageUrl;
         fb.manifestVerified = true;
         fb.mandatory = true;
+        return fb;
+    }
+
+    private static void presentOfflineMandatoryFallback(final Activity act, final Context appCtx) {
+        try { WireGuardManager.stopAndUnbind(appCtx, null, act.getClassLoader()); } catch (Throwable ignored) {}
+        final Release fb = buildOfflineFallbackRelease();
         MAIN_HANDLER.post(() -> {
             if (!isActivityGone(act)) showDialog(act, fb, true, false, null, null, null);
         });
@@ -184,6 +192,10 @@ final class UpdateGate {
                 MAIN_HANDLER.post(() -> {
                     if (!isActivityGone(act)) showDialog(act, r, true, false, null, null, null);
                 });
+                return;
+            }
+            if (!r.manifestVerified && WgUpdateEnforcer.isHardTunnelBlocked()) {
+                presentOfflineMandatoryFallback(act, appCtx);
                 return;
             }
             if (newer(r.version, cur)) {
@@ -208,9 +220,12 @@ final class UpdateGate {
         if (isActivityGone(act)) return;
         final ClassLoader hostCl = act.getClassLoader();
         final Context appCtx = act.getApplicationContext() != null ? act.getApplicationContext() : act;
-        if (WgUpdateEnforcer.shouldShowMandatoryModal() && sCachedRelease != null && sCachedRelease.manifestVerified) {
+        if (WgUpdateEnforcer.shouldShowMandatoryModal()) {
+            final Release target = (sCachedRelease != null && sCachedRelease.manifestVerified && sCachedRelease.mandatory)
+                    ? sCachedRelease
+                    : buildOfflineFallbackRelease();
             stopRunningTunnelForMandatoryAsync(appCtx, null, hostCl);
-            postShowModuleMandatory(act, hostDialog, sCachedRelease, null, hostCl);
+            postShowModuleMandatory(act, hostDialog, target, null, hostCl);
             return;
         }
         if (WgUpdateEnforcer.isCacheFresh() || !WgUpdateEnforcer.tryBeginCheck()) return;
@@ -220,17 +235,38 @@ final class UpdateGate {
                 WgUpdateEnforcer.loadPersistedMinFloor(appCtx, cur);
                 WgUpdateEnforcer.detectLspatchMode(appCtx, hostCl);
                 final Release r = fetchAndEvaluate(appCtx, cur);
-                if (r == null) return;
+                if (r == null) {
+                    if (WgUpdateEnforcer.shouldShowMandatoryModal()) {
+                        try { WireGuardManager.stopAndUnbind(appCtx, null, hostCl); } catch (Throwable ignored) {}
+                        postShowModuleMandatory(act, hostDialog, buildOfflineFallbackRelease(), null, hostCl);
+                    }
+                    return;
+                }
                 sCachedRelease = r;
                 if (r.mandatory && r.manifestVerified && WgUpdateEnforcer.shouldShowMandatoryModal()) {
                     try { WireGuardManager.stopAndUnbind(appCtx, null, hostCl); } catch (Throwable ignored) {}
                     postShowModuleMandatory(act, hostDialog, r, null, hostCl);
+                } else if (!r.manifestVerified && WgUpdateEnforcer.shouldShowMandatoryModal()) {
+                    try { WireGuardManager.stopAndUnbind(appCtx, null, hostCl); } catch (Throwable ignored) {}
+                    postShowModuleMandatory(act, hostDialog, buildOfflineFallbackRelease(), null, hostCl);
                 }
             } catch (SecurityException sec) {
                 WgDiagnosticsLog.record("UPDATE", "MANIFEST_REJECTED", String.valueOf(sec.getMessage()));
+                if (WgUpdateEnforcer.shouldShowMandatoryModal()) {
+                    try { WireGuardManager.stopAndUnbind(appCtx, null, hostCl); } catch (Throwable ignoredStop) {}
+                    postShowModuleMandatory(act, hostDialog, buildOfflineFallbackRelease(), null, hostCl);
+                }
             } catch (TransientFetchException tfe) {
                 WgDiagnosticsLog.record("UPDATE", "MANIFEST_FETCH_ERR", String.valueOf(tfe.getMessage()));
+                if (WgUpdateEnforcer.shouldShowMandatoryModal()) {
+                    try { WireGuardManager.stopAndUnbind(appCtx, null, hostCl); } catch (Throwable ignored) {}
+                    postShowModuleMandatory(act, hostDialog, buildOfflineFallbackRelease(), null, hostCl);
+                }
             } catch (Throwable ignored) {
+                if (WgUpdateEnforcer.shouldShowMandatoryModal()) {
+                    try { WireGuardManager.stopAndUnbind(appCtx, null, hostCl); } catch (Throwable ignoredStop) {}
+                    postShowModuleMandatory(act, hostDialog, buildOfflineFallbackRelease(), null, hostCl);
+                }
             } finally {
                 WgUpdateEnforcer.endCheck();
             }
@@ -240,9 +276,12 @@ final class UpdateGate {
     static void checkInModuleOnResume(final Activity act, final String moduleApkPath, final ClassLoader cl) {
         if (isActivityGone(act)) return;
         final Context appCtx = act.getApplicationContext() != null ? act.getApplicationContext() : act;
-        if (WgUpdateEnforcer.shouldShowMandatoryModal() && sCachedRelease != null && sCachedRelease.manifestVerified) {
+        if (WgUpdateEnforcer.shouldShowMandatoryModal()) {
+            final Release target = (sCachedRelease != null && sCachedRelease.manifestVerified && sCachedRelease.mandatory)
+                    ? sCachedRelease
+                    : buildOfflineFallbackRelease();
             stopRunningTunnelForMandatoryAsync(appCtx, moduleApkPath, cl);
-            postShowModuleMandatory(act, null, sCachedRelease, moduleApkPath, cl);
+            postShowModuleMandatory(act, null, target, moduleApkPath, cl);
             return;
         }
         if (WgUpdateEnforcer.isCacheFresh() || !WgUpdateEnforcer.tryBeginCheck()) return;
@@ -252,17 +291,38 @@ final class UpdateGate {
                 WgUpdateEnforcer.loadPersistedMinFloor(appCtx, cur);
                 WgUpdateEnforcer.detectLspatchMode(appCtx, cl);
                 final Release r = fetchAndEvaluate(appCtx, cur);
-                if (r == null) return;
+                if (r == null) {
+                    if (WgUpdateEnforcer.shouldShowMandatoryModal()) {
+                        try { WireGuardManager.stopAndUnbind(appCtx, moduleApkPath, cl); } catch (Throwable ignored) {}
+                        postShowModuleMandatory(act, null, buildOfflineFallbackRelease(), moduleApkPath, cl);
+                    }
+                    return;
+                }
                 sCachedRelease = r;
                 if (r.mandatory && r.manifestVerified && WgUpdateEnforcer.shouldShowMandatoryModal()) {
                     try { WireGuardManager.stopAndUnbind(appCtx, moduleApkPath, cl); } catch (Throwable ignored) {}
                     postShowModuleMandatory(act, null, r, moduleApkPath, cl);
+                } else if (!r.manifestVerified && WgUpdateEnforcer.shouldShowMandatoryModal()) {
+                    try { WireGuardManager.stopAndUnbind(appCtx, moduleApkPath, cl); } catch (Throwable ignored) {}
+                    postShowModuleMandatory(act, null, buildOfflineFallbackRelease(), moduleApkPath, cl);
                 }
             } catch (SecurityException sec) {
                 WgDiagnosticsLog.record("UPDATE", "MANIFEST_REJECTED", String.valueOf(sec.getMessage()));
+                if (WgUpdateEnforcer.shouldShowMandatoryModal()) {
+                    try { WireGuardManager.stopAndUnbind(appCtx, moduleApkPath, cl); } catch (Throwable ignoredStop) {}
+                    postShowModuleMandatory(act, null, buildOfflineFallbackRelease(), moduleApkPath, cl);
+                }
             } catch (TransientFetchException tfe) {
                 WgDiagnosticsLog.record("UPDATE", "MANIFEST_FETCH_ERR", String.valueOf(tfe.getMessage()));
+                if (WgUpdateEnforcer.shouldShowMandatoryModal()) {
+                    try { WireGuardManager.stopAndUnbind(appCtx, moduleApkPath, cl); } catch (Throwable ignored) {}
+                    postShowModuleMandatory(act, null, buildOfflineFallbackRelease(), moduleApkPath, cl);
+                }
             } catch (Throwable ignored) {
+                if (WgUpdateEnforcer.shouldShowMandatoryModal()) {
+                    try { WireGuardManager.stopAndUnbind(appCtx, moduleApkPath, cl); } catch (Throwable ignoredStop) {}
+                    postShowModuleMandatory(act, null, buildOfflineFallbackRelease(), moduleApkPath, cl);
+                }
             } finally {
                 WgUpdateEnforcer.endCheck();
             }

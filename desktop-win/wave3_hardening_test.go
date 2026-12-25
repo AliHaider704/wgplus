@@ -18,9 +18,15 @@ import (
 
 func TestTunnelStartFailedStaleEpochSuppressionAndSuccessClear(t *testing.T) {
 	defer resetAppHooks()
+	testHooksMu.Lock()
 	prevOnline := hasOutboundIPv4Fn
 	hasOutboundIPv4Fn = func() bool { return true }
-	defer func() { hasOutboundIPv4Fn = prevOnline }()
+	testHooksMu.Unlock()
+	defer func() {
+		testHooksMu.Lock()
+		hasOutboundIPv4Fn = prevOnline
+		testHooksMu.Unlock()
+	}()
 
 	app := newTestAppWithStore(t)
 
@@ -53,10 +59,12 @@ func TestTunnelStartFailedStaleEpochSuppressionAndSuccessClear(t *testing.T) {
 	}
 
 	// Successful connectWithEpoch explicitly clears lastError & lastErrorEpoch.
+	testHooksMu.Lock()
 	testDialTunnelHook = func(_ context.Context, _ int64, _ string) (int, error) {
 		return 48729, nil
 	}
 	testWintunStartHook = func(_ int64, _ string) error { return nil }
+	testHooksMu.Unlock()
 	if err := app.Connect("p1"); err != nil {
 		t.Fatalf("Connect failed: %v", err)
 	}
@@ -67,25 +75,31 @@ func TestTunnelStartFailedStaleEpochSuppressionAndSuccessClear(t *testing.T) {
 }
 
 func TestSteppedRecoveryOfflineAndSuspendQuiescence(t *testing.T) {
+	testHooksMu.Lock()
 	prevOnline := hasOutboundIPv4Fn
 	prevRebind := forceRebindFn
 	prevDelays := steppedRecoveryDelays
+	steppedRecoveryDelays = []time.Duration{1 * time.Millisecond, 1 * time.Millisecond}
+	testHooksMu.Unlock()
 	defer func() {
+		testHooksMu.Lock()
 		hasOutboundIPv4Fn = prevOnline
 		forceRebindFn = prevRebind
 		steppedRecoveryDelays = prevDelays
+		testHooksMu.Unlock()
 	}()
 
-	steppedRecoveryDelays = []time.Duration{1 * time.Millisecond, 1 * time.Millisecond}
 	var rebindCalls atomic.Int32
+	testHooksMu.Lock()
 	forceRebindFn = func() bool {
 		rebindCalls.Add(1)
 		return false
 	}
+	hasOutboundIPv4Fn = func() bool { return false }
+	testHooksMu.Unlock()
 
 	// Case 1: Offline before loop starts.
 	wgbridge.ClearDiagnostics()
-	hasOutboundIPv4Fn = func() bool { return false }
 	app := newTestAppWithStore(t)
 	app.connected = true
 	app.runSteppedRecovery("wake", true)
@@ -96,7 +110,9 @@ func TestSteppedRecoveryOfflineAndSuspendQuiescence(t *testing.T) {
 
 	// Case 2: Suspended via handleSuspend() (must emit OFFLINE_QUIESCE without flipping networkOffline).
 	wgbridge.ClearDiagnostics()
+	testHooksMu.Lock()
 	hasOutboundIPv4Fn = func() bool { return true }
+	testHooksMu.Unlock()
 	app2 := newTestAppWithStore(t)
 	app2.connected = true
 	app2.handleSuspend()
@@ -114,12 +130,14 @@ func TestSteppedRecoveryOfflineAndSuspendQuiescence(t *testing.T) {
 	// Case 3: Goes offline mid-loop before exhaust.
 	var onlineFlag atomic.Bool
 	onlineFlag.Store(true)
+	testHooksMu.Lock()
 	hasOutboundIPv4Fn = func() bool { return onlineFlag.Load() }
 	forceRebindFn = func() bool {
 		rebindCalls.Add(1)
 		onlineFlag.Store(false)
 		return false
 	}
+	testHooksMu.Unlock()
 	app3 := newTestAppWithStore(t)
 	app3.connected = true
 	app3.runSteppedRecovery("wake", true)

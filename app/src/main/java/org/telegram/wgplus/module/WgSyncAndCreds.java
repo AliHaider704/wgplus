@@ -1491,15 +1491,18 @@ final class WgSyncAndCreds {
                         }
                     }
                     if (!PrivilegeBridge.isStandaloneDaemonAlive(appCtx)) {
+                        WgMirrorDiagnostics.logSkip(WgMirrorDiagnostics.REASON_DAEMON_DEAD, "");
                         return;
                     }
                 }
                 List<String> targets = ContinuityBridgeManager.getInstalledTargetPackages(appCtx);
                 if (targets == null || targets.isEmpty()) {
+                    WgMirrorDiagnostics.logSkip(WgMirrorDiagnostics.REASON_NO_TARGETS, "");
                     return;
                 }
                 masterKey = getOrCreateMasterMirrorKey(appCtx);
                 if (masterKey == null) {
+                    WgMirrorDiagnostics.logSkip(WgMirrorDiagnostics.REASON_NO_MASTER_KEY, "");
                     return;
                 }
                 PackageManager pm = appCtx.getPackageManager();
@@ -1509,6 +1512,7 @@ final class WgSyncAndCreds {
                     }
                     // Never write private keys / SOCKS secrets into unapproved or tampered client sandboxes.
                     if (pm != null && !KeepaliveStatusProvider.verifyPackageSigningTrust(appCtx, pm, pkg)) {
+                        WgMirrorDiagnostics.logSkip(WgMirrorDiagnostics.REASON_UNTRUSTED_PKG, pkg);
                         continue;
                     }
                     int uid;
@@ -1520,6 +1524,7 @@ final class WgSyncAndCreds {
                             dataDir = ai.dataDir;
                         }
                     } catch (Throwable ignored) {
+                        WgMirrorDiagnostics.logSkip(WgMirrorDiagnostics.REASON_APP_INFO_ERR, pkg);
                         continue;
                     }
                     byte[] clientKey = null;
@@ -1528,11 +1533,12 @@ final class WgSyncAndCreds {
                         String keyPath = dataDir + "/no_backup/" + MIRROR_KEY_FILENAME;
                         boolean keyOk = PrivilegeBridge.writeFileViaDaemon(appCtx, keyPath, uid, uid, 0600, clientKey, 4000);
                         if (!keyOk) {
+                            WgMirrorDiagnostics.logSkip(WgMirrorDiagnostics.REASON_KEY_WRITE_FAIL, pkg);
                             continue;
                         }
                         String envelope = encryptMirrorEnvelope(json, pkg, clientKey);
                         String dataPath = dataDir + "/files/" + MIRROR_DATA_FILENAME;
-                        PrivilegeBridge.writeFileViaDaemon(
+                        boolean dataOk = PrivilegeBridge.writeFileViaDaemon(
                                 appCtx,
                                 dataPath,
                                 uid,
@@ -1541,6 +1547,9 @@ final class WgSyncAndCreds {
                                 envelope.getBytes(StandardCharsets.UTF_8),
                                 4000
                         );
+                        if (!dataOk) {
+                            WgMirrorDiagnostics.logSkip("data_write_fail", pkg);
+                        }
                     } finally {
                         if (clientKey != null) {
                             Arrays.fill(clientKey, (byte) 0);

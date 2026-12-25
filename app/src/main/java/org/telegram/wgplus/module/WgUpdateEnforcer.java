@@ -36,6 +36,7 @@ final class WgUpdateEnforcer {
     }
 
     private static final Object FLOOR_LOCK = new Object();
+    private static final Object PERSIST_LOCK = new Object();
     private static final AtomicBoolean sCheckInFlight = new AtomicBoolean(false);
     private static volatile boolean sHardTunnelBlocked;
     private static volatile boolean sDirectEscapeBypassed;
@@ -143,12 +144,20 @@ final class WgUpdateEnforcer {
             markCheckCompletedNow();
         }
         if (persistFloor != null && persistCtx != null && !WgLspScopeProbe.isMainThread()) {
-            try {
-                persistCtx.getSharedPreferences(PREFS_UPDATE, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_MIN_SUPPORTED_FLOOR, persistFloor)
-                        .commit();
-            } catch (Throwable ignored) {}
+            synchronized (PERSIST_LOCK) {
+                final String floorToWrite;
+                synchronized (FLOOR_LOCK) {
+                    floorToWrite = sHighestMinSupportedFloor;
+                }
+                if (floorToWrite != null && !floorToWrite.isEmpty()) {
+                    try {
+                        persistCtx.getSharedPreferences(PREFS_UPDATE, Context.MODE_PRIVATE)
+                                .edit()
+                                .putString(KEY_MIN_SUPPORTED_FLOOR, floorToWrite)
+                                .commit();
+                    } catch (Throwable ignored) {}
+                }
+            }
         }
         return belowMin;
     }

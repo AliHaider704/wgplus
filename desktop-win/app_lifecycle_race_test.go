@@ -56,10 +56,12 @@ func newTestAppWithStore(t *testing.T) *App {
 }
 
 func resetAppHooks() {
+	testHooksMu.Lock()
 	testDialTunnelHook = nil
 	testCancelTunnelHook = nil
 	testGenerateWarpHook = nil
 	testWintunStartHook = nil
+	testHooksMu.Unlock()
 }
 
 func TestCancelOrDisconnectAbortsInFlightConnectUnder300ms(t *testing.T) {
@@ -67,15 +69,17 @@ func TestCancelOrDisconnectAbortsInFlightConnectUnder300ms(t *testing.T) {
 	app := newTestAppWithStore(t)
 
 	dialEntered := make(chan struct{}, 1)
+	var cancelCalled atomic.Int32
+	testHooksMu.Lock()
 	testDialTunnelHook = func(ctx context.Context, epoch int64, endpoint string) (int, error) {
 		dialEntered <- struct{}{}
 		<-ctx.Done()
 		return 0, ctx.Err()
 	}
-	var cancelCalled atomic.Int32
 	testCancelTunnelHook = func(upToEpoch int64) {
 		cancelCalled.Add(1)
 	}
+	testHooksMu.Unlock()
 
 	connectDone := make(chan error, 1)
 	go func() {
@@ -120,15 +124,17 @@ func TestShutdownMidConnectCancelsCleanly(t *testing.T) {
 	app := newTestAppWithStore(t)
 
 	dialEntered := make(chan struct{}, 1)
+	var cancelled atomic.Bool
+	testHooksMu.Lock()
 	testDialTunnelHook = func(ctx context.Context, epoch int64, endpoint string) (int, error) {
 		dialEntered <- struct{}{}
 		<-ctx.Done()
 		return 0, ctx.Err()
 	}
-	var cancelled atomic.Bool
 	testCancelTunnelHook = func(upToEpoch int64) {
 		cancelled.Store(true)
 	}
+	testHooksMu.Unlock()
 
 	done := make(chan error, 1)
 	go func() {
@@ -247,10 +253,12 @@ func TestAsyncWintunSkippedWhenCancelledOrSuperseded(t *testing.T) {
 	app := newTestAppWithStore(t)
 
 	var started atomic.Int32
+	testHooksMu.Lock()
 	testWintunStartHook = func(epoch int64, dir string) error {
 		started.Add(1)
 		return nil
 	}
+	testHooksMu.Unlock()
 
 	ep1 := app.allocateOpEpoch()
 	app.advanceCancelFloor(ep1)
@@ -278,11 +286,13 @@ func TestCancelMidQuickWarpProvisioningReturnsCleanCancelledWithoutError(t *test
 	app := newTestAppWithStore(t)
 
 	regEntered := make(chan struct{}, 1)
+	testHooksMu.Lock()
 	testGenerateWarpHook = func(ctx context.Context) (config.ServerProfile, error) {
 		regEntered <- struct{}{}
 		<-ctx.Done()
 		return config.ServerProfile{}, ctx.Err()
 	}
+	testHooksMu.Unlock()
 
 	type resPair struct {
 		res QuickConnectWarpResult
@@ -329,6 +339,7 @@ func TestConcurrentConnectRejectedAtomically(t *testing.T) {
 	dialEntered := make(chan struct{}, 1)
 	releaseDial := make(chan struct{})
 	var dialCount atomic.Int32
+	testHooksMu.Lock()
 	testDialTunnelHook = func(ctx context.Context, epoch int64, endpoint string) (int, error) {
 		dialCount.Add(1)
 		select {
@@ -338,6 +349,7 @@ func TestConcurrentConnectRejectedAtomically(t *testing.T) {
 		<-releaseDial
 		return 0, context.Canceled
 	}
+	testHooksMu.Unlock()
 
 	firstDone := make(chan error, 1)
 	go func() {

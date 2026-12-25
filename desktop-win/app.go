@@ -102,6 +102,7 @@ type TelemetrySnapshot struct {
 
 var (
 	errOperationCancelled = errors.New("tunnel operation cancelled")
+	testHooksMu           sync.RWMutex
 	testDialTunnelHook    func(ctx context.Context, epoch int64, endpoint string) (int, error)
 	testCancelTunnelHook  func(upToEpoch int64)
 	testGenerateWarpHook  func(ctx context.Context) (config.ServerProfile, error)
@@ -115,6 +116,50 @@ var (
 		3500 * time.Millisecond,
 	}
 )
+
+func getTestDialTunnelHook() func(ctx context.Context, epoch int64, endpoint string) (int, error) {
+	testHooksMu.RLock()
+	defer testHooksMu.RUnlock()
+	return testDialTunnelHook
+}
+
+func getTestCancelTunnelHook() func(upToEpoch int64) {
+	testHooksMu.RLock()
+	defer testHooksMu.RUnlock()
+	return testCancelTunnelHook
+}
+
+func getTestGenerateWarpHook() func(ctx context.Context) (config.ServerProfile, error) {
+	testHooksMu.RLock()
+	defer testHooksMu.RUnlock()
+	return testGenerateWarpHook
+}
+
+func getTestWintunStartHook() func(epoch int64, dir string) error {
+	testHooksMu.RLock()
+	defer testHooksMu.RUnlock()
+	return testWintunStartHook
+}
+
+func hasOutboundIPv4() bool {
+	testHooksMu.RLock()
+	fn := hasOutboundIPv4Fn
+	testHooksMu.RUnlock()
+	return fn()
+}
+
+func forceRebind() bool {
+	testHooksMu.RLock()
+	fn := forceRebindFn
+	testHooksMu.RUnlock()
+	return fn()
+}
+
+func getSteppedRecoveryDelays() []time.Duration {
+	testHooksMu.RLock()
+	defer testHooksMu.RUnlock()
+	return append([]time.Duration(nil), steppedRecoveryDelays...)
+}
 
 // App coordinates the Go WireGuard engine, Windows Process Guard, DPAPI Vault,
 // Telegram client dispatcher, Win32 tray/power host, and Wails frontend.
@@ -158,6 +203,7 @@ type App struct {
 	recoveryGen           atomic.Uint64
 	runningLockMu         sync.Mutex
 	runningLockHandle     windows.Handle
+	usageCounterStateMu   sync.Mutex
 	telemetry             telemetryManager
 }
 
@@ -434,6 +480,7 @@ func (a *App) startup(ctx context.Context) {
 	a.checkPreviousCrashOnStartup()
 	go a.autoConnectOnLaunch()
 	go a.flushPendingTelemetryAsync()
+	go a.maybePingUsageCounterAsync()
 
 	if pending != "" {
 		if raw, rErr := os.ReadFile(pending); rErr == nil {
@@ -496,7 +543,7 @@ func (a *App) autoConnectOnLaunch() {
 		if up {
 			return
 		}
-		if hasOutboundIPv4Fn() {
+		if hasOutboundIPv4() {
 			if err := a.Connect(id); err == nil {
 				return
 			}
@@ -776,7 +823,7 @@ func (a *App) runSteppedRecovery(reason string, triggerFailoverOnExhaust bool) {
 		wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason+" (suspended)")
 		return
 	}
-	if !hasOutboundIPv4Fn() {
+	if !hasOutboundIPv4() {
 		a.networkOffline.Store(true)
 		wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason)
 		return
@@ -785,7 +832,7 @@ func (a *App) runSteppedRecovery(reason string, triggerFailoverOnExhaust bool) {
 	wgbridge.ClearDnsCache()
 	wgbridge.RecordDiag("RECOVERY", "START", reason)
 
-	delays := steppedRecoveryDelays
+	delays := getSteppedRecoveryDelays()
 	recovered := false
 	for idx, wait := range delays {
 		if a.bgCtx != nil && a.bgCtx.Err() != nil {
@@ -798,7 +845,7 @@ func (a *App) runSteppedRecovery(reason string, triggerFailoverOnExhaust bool) {
 			wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason+" (suspended)")
 			return
 		}
-		if !hasOutboundIPv4Fn() {
+		if !hasOutboundIPv4() {
 			a.networkOffline.Store(true)
 			wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason)
 			return
@@ -829,12 +876,12 @@ func (a *App) runSteppedRecovery(reason string, triggerFailoverOnExhaust bool) {
 			wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason+" (suspended)")
 			return
 		}
-		if !hasOutboundIPv4Fn() {
+		if !hasOutboundIPv4() {
 			a.networkOffline.Store(true)
 			wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason)
 			return
 		}
-		if forceRebindFn() {
+		if forceRebind() {
 			recovered = true
 			wgbridge.RecordDiag("RECOVERY", "OK", fmt.Sprintf("%s attempt=%d", reason, idx+1))
 			a.flushPendingTelemetryAsync()
@@ -847,7 +894,7 @@ func (a *App) runSteppedRecovery(reason string, triggerFailoverOnExhaust bool) {
 			wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason+" (suspended)")
 			return
 		}
-		if !hasOutboundIPv4Fn() {
+		if !hasOutboundIPv4() {
 			a.networkOffline.Store(true)
 			wgbridge.RecordDiag("RECOVERY", "OFFLINE_QUIESCE", reason)
 			return
@@ -893,12 +940,12 @@ func (a *App) handleWakeRecovery() {
 	busy := a.connecting
 	a.mu.Unlock()
 	if !isUp {
-		if on && !busy && !a.manualStop.Load() && hasOutboundIPv4Fn() {
+		if on && !busy && !a.manualStop.Load() && hasOutboundIPv4() {
 			go a.autoConnectOnLaunch()
 		}
 		return
 	}
-	if !hasOutboundIPv4Fn() {
+	if !hasOutboundIPv4() {
 		a.networkOffline.Store(true)
 		return
 	}
@@ -932,7 +979,7 @@ func (a *App) handleNetworkSwitch() {
 	if lastMut := a.lastVoipTunMutateAt.Load(); lastMut > 0 && time.Since(time.Unix(0, lastMut)) < 3*time.Second {
 		return
 	}
-	if !hasOutboundIPv4Fn() {
+	if !hasOutboundIPv4() {
 		a.networkOffline.Store(true)
 		return
 	}
@@ -1437,7 +1484,7 @@ func (a *App) failLifecycleOp(ep int64, err error, reportAnomaly bool) {
 		}
 	}
 	a.mu.Unlock()
-	if isCurrent && reportAnomaly && hasOutboundIPv4Fn() {
+	if isCurrent && reportAnomaly && hasOutboundIPv4() {
 		a.reportAnomalyForEpochAsync("TUNNEL_START_FAILED", err.Error(), ep, wasConnected)
 	}
 	a.refreshTray()
@@ -1528,8 +1575,8 @@ func (a *App) connectWithEpoch(myEpoch int64, opCtx context.Context, profileID s
 
 	var port int
 	var err error
-	if testDialTunnelHook != nil {
-		port, err = testDialTunnelHook(opCtx, myEpoch, prof.Endpoint)
+	if dialHook := getTestDialTunnelHook(); dialHook != nil {
+		port, err = dialHook(opCtx, myEpoch, prof.Endpoint)
 	} else {
 		port, err = wgbridge.StartTunnelAdvancedWithEpoch(
 			myEpoch,
@@ -1547,8 +1594,8 @@ func (a *App) connectWithEpoch(myEpoch int64, opCtx context.Context, profileID s
 	}
 
 	if a.isEpochCancelled(myEpoch, opCtx) || isTunnelCancelErr(err) {
-		if testCancelTunnelHook != nil {
-			testCancelTunnelHook(myEpoch)
+		if cancelHook := getTestCancelTunnelHook(); cancelHook != nil {
+			cancelHook(myEpoch)
 		} else {
 			wgbridge.CancelAndStopTunnel(myEpoch)
 		}
@@ -1614,8 +1661,8 @@ func (a *App) startVoipTunAsyncForEpoch(ep int64, dataDir string) {
 	if a.isEpochCancelled(ep, nil) || a.opEpoch.Load() != ep {
 		return
 	}
-	if testWintunStartHook != nil {
-		_ = testWintunStartHook(ep, dataDir)
+	if wintunHook := getTestWintunStartHook(); wintunHook != nil {
+		_ = wintunHook(ep, dataDir)
 		return
 	}
 	dllPath, dllErr := voiptun.EnsureWintunDLLForApp(dataDir)
@@ -1709,8 +1756,8 @@ func (a *App) CancelOrDisconnect() error {
 	a.emitStateChanged()
 
 	a.lastVoipTunMutateAt.Store(time.Now().UnixNano())
-	if testCancelTunnelHook != nil {
-		testCancelTunnelHook(targetEp)
+	if cancelHook := getTestCancelTunnelHook(); cancelHook != nil {
+		cancelHook(targetEp)
 	} else {
 		wgbridge.CancelAndStopTunnel(targetEp)
 	}
@@ -2089,6 +2136,7 @@ func (a *App) UpdateSettings(s config.AppSettings) (config.AppSettings, error) {
 		s.ActiveProfileID = prev.ActiveProfileID
 	}
 	s.ChannelInvitedV4 = prev.ChannelInvitedV4
+	s.UsageCounterOptOut = prev.UsageCounterOptOut
 
 	if s.StartWithWindows != prev.StartWithWindows || s.AlwaysRunAsAdmin != prev.AlwaysRunAsAdmin {
 		exePath, _ := os.Executable()

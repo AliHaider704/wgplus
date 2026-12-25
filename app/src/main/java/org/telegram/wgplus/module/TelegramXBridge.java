@@ -98,6 +98,7 @@ public final class TelegramXBridge {
                                 if (WireGuardManager.isKillSwitchEnabled(appCtx)) {
                                     WireGuardManager.enforceKillSwitchIfDisconnected(appCtx, modulePath, lpparam.classLoader);
                                 }
+                                WgUpdateEnforcer.loadPersistedMinFloor(appCtx, UpdateGate.resolveModuleVersion(appCtx));
                                 if (WireGuardManager.isAutoConnectEnabled(appCtx)
                                         && !WgUpdateEnforcer.isHardTunnelBlocked()) {
                                     WireGuardManager.startAndBind(appCtx, modulePath, lpparam.classLoader);

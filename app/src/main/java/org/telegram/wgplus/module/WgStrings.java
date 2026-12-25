@@ -1559,6 +1559,21 @@ public final class WgStrings {
                 : "Disabled: reports are sent only when you choose Send Report manually.";
     }
 
+    public static String usageCounterSwitchLabel(boolean ar) {
+        return ar ? "عداد الاستخدام المجهول البسيط" : "Minimal anonymous usage counter";
+    }
+
+    public static String usageCounterStatusSummary(boolean ar, boolean enabled) {
+        if (ar) {
+            return enabled
+                    ? "مفعّل: يرسل 7 حقول فقط بلا عنوان " + ltr("IP") + " أو بيانات شخصية (معطّل حتى ضبط الخادم)."
+                    : "متوقف: تم مسح المعرّف المحلي وإيقاف عداد الاستخدام بالكامل.";
+        }
+        return enabled
+                ? "Enabled: sends 7 fields only, no IP or personal data (no-op until endpoint configured)."
+                : "Disabled: local salt cleared and usage counter pings stopped.";
+    }
+
     public static String telemetrySendNowBtn(boolean ar, boolean busy) {
         if (busy) {
             return ar ? "جارٍ إرسال التقرير..." : "Sending report...";

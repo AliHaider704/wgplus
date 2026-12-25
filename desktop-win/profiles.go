@@ -444,8 +444,8 @@ func (a *App) QuickConnectWarp(forceNew bool) (QuickConnectWarpResult, error) {
 
 	if prof.ID == "" {
 		var err error
-		if testGenerateWarpHook != nil {
-			prof, err = testGenerateWarpHook(opCtx)
+		if genHook := getTestGenerateWarpHook(); genHook != nil {
+			prof, err = genHook(opCtx)
 		} else {
 			prof, err = a.generateWarpProfileWithCtx(opCtx, myEpoch)
 		}

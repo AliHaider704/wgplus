@@ -23,10 +23,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: desktop-win/go.mod
 
@@ -61,25 +61,18 @@ jobs:
             (($lines -join "`n") + "`n"),
             [System.Text.UTF8Encoding]::new($false)
           )
-          if (-not [string]::IsNullOrWhiteSpace($env:WGPLUS_UPDATER_ED25519_PRIV_HEX)) {
-            go run scripts/sign-windows-sums.go -sign -in "dist\SHA256SUMS-windows.txt" -out "dist\SHA256SUMS-windows.txt.sig"
-            if ($LASTEXITCODE -ne 0) { throw "Ed25519 signing failed" }
-          } else {
-            Write-Host "Offline Ed25519 signing policy active: upload local dist/WireGuardPlus-Windows-x64.exe, SHA256SUMS-windows.txt, and SHA256SUMS-windows.txt.sig signed via .offline_keys/."
-          }
+          Write-Host "Offline Ed25519 signing policy active: upload local dist/WireGuardPlus-Windows-x64.exe, SHA256SUMS-windows.txt, and SHA256SUMS-windows.txt.sig signed via .offline_keys/."
           Get-Content "dist\SHA256SUMS-windows.txt"
-        env:
-          WGPLUS_UPDATER_ED25519_PRIV_HEX: ${{ secrets.WGPLUS_UPDATER_ED25519_PRIV_HEX }}
 
       - name: Attest Build Provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: |
             dist/WireGuardPlus-Windows-x64.exe
             dist/WireGuardPlus-Windows-x64-Portable.zip
 
       - name: Upload Windows Workflow Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: wireguard-plus-windows-x64
           path: |
@@ -93,18 +86,24 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           $ErrorActionPreference = "Stop"
           $tag = ""
-          if ("${{ github.ref }}" -like "refs/tags/v*") {
-            $tag = "${{ github.ref_name }}"
-          } elseif (-not [string]::IsNullOrWhiteSpace("${{ inputs.tag }}")) {
-            $tag = "${{ inputs.tag }}".Trim()
+          if ($env:GITHUB_REF_FULL -like "refs/tags/v*") {
+            $tag = "$env:GITHUB_REF_NAME".Trim()
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $tag = "$env:INPUT_TAG".Trim()
           }
 
           if ([string]::IsNullOrWhiteSpace($tag)) {
             Write-Host "No release tag specified; skipping GitHub Release upload."
             exit 0
+          }
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag format rejected."
           }
 
           $prevPref = $ErrorActionPreference

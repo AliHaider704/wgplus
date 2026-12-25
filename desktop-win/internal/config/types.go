@@ -67,6 +67,7 @@ type AppSettings struct {
 	AlwaysRunAsAdmin         bool   `json:"alwaysRunAsAdmin"`
 	TelemetryConsentDecided  bool   `json:"telemetryConsentDecided"`
 	TelemetryOptIn           bool   `json:"telemetryOptIn"`
+	UsageCounterOptOut       bool   `json:"usageCounterOptOut,omitempty"`
 	ChannelInvitedV4         bool   `json:"channelInvitedV4,omitempty"`
 	CloudflareTransport      string `json:"cloudflareTransport,omitempty"`
 	CloudflareStriping       string `json:"cloudflareStriping,omitempty"`

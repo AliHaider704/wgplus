@@ -354,6 +354,67 @@ public class WgUpdaterAndCryptoTest {
     }
 
     @Test
+    public void testMonotonicFloorPersistLockPreventsLowerOverwrite() throws Exception {
+        AsymmetricCipherKeyPair kp = genKeyPair();
+        String pub = pubHex(kp);
+        byte[] highRaw = buildValidManifestJson("2.4.0", "2.4.0",
+                "https://github.com/AliHaider704/wgplus/releases/tag/v2.4.0",
+                "https://github.com/AliHaider704/wgplus/releases/download/v2.4.0/WireGuardPlus-2.4.0.apk").getBytes(StandardCharsets.UTF_8);
+        byte[] lowRaw = buildValidManifestJson("2.3.0", "2.2.0",
+                "https://github.com/AliHaider704/wgplus/releases/tag/v2.3.0",
+                "https://github.com/AliHaider704/wgplus/releases/download/v2.3.0/WireGuardPlus-2.3.0.apk").getBytes(StandardCharsets.UTF_8);
+        WgUpdateManifestVerifier.Manifest highM = WgUpdateManifestVerifier.parseAndVerifyManifest(
+                highRaw, WgUpdateManifestVerifier.hexEncodeLower(signRaw((Ed25519PrivateKeyParameters) kp.getPrivate(), highRaw)), pub);
+        WgUpdateManifestVerifier.Manifest lowM = WgUpdateManifestVerifier.parseAndVerifyManifest(
+                lowRaw, WgUpdateManifestVerifier.hexEncodeLower(signRaw((Ed25519PrivateKeyParameters) kp.getPrivate(), lowRaw)), pub);
+
+        final java.util.Map<String, Object> backing = new java.util.concurrent.ConcurrentHashMap<>();
+        final android.content.SharedPreferences.Editor editor = (android.content.SharedPreferences.Editor)
+                java.lang.reflect.Proxy.newProxyInstance(
+                        android.content.SharedPreferences.Editor.class.getClassLoader(),
+                        new Class<?>[]{android.content.SharedPreferences.Editor.class},
+                        (p, m, a) -> {
+                            if ("putString".equals(m.getName())) { backing.put((String) a[0], a[1]); return p; }
+                            if ("commit".equals(m.getName())) { return Boolean.TRUE; }
+                            return p;
+                        });
+        final android.content.SharedPreferences sp = (android.content.SharedPreferences)
+                java.lang.reflect.Proxy.newProxyInstance(
+                        android.content.SharedPreferences.class.getClassLoader(),
+                        new Class<?>[]{android.content.SharedPreferences.class},
+                        (p, m, a) -> {
+                            if ("edit".equals(m.getName())) { return editor; }
+                            if ("getString".equals(m.getName())) {
+                                Object v = backing.get(a[0]);
+                                return v instanceof String ? v : a[1];
+                            }
+                            return null;
+                        });
+        final android.content.Context ctx = new android.content.ContextWrapper(null) {
+            @Override
+            public android.content.SharedPreferences getSharedPreferences(String name, int mode) {
+                return sp;
+            }
+        };
+
+        Thread[] threads = new Thread[8];
+        for (int i = 0; i < threads.length; i++) {
+            final int idx = i;
+            threads[i] = new Thread(() -> {
+                for (int j = 0; j < 100; j++) {
+                    WgUpdateEnforcer.applyVerifiedManifest(((idx + j) % 2 == 0) ? highM : lowM, "2.1.3", ctx);
+                }
+            });
+            threads[i].start();
+        }
+        for (Thread t : threads) {
+            t.join(5000L);
+        }
+        assertEquals("2.4.0", backing.get(WgUpdateEnforcer.KEY_MIN_SUPPORTED_FLOOR));
+        assertEquals("2.4.0", WgUpdateEnforcer.getHighestMinSupportedFloor());
+    }
+
+    @Test
     public void testSourceContractsForDeferredFollowUps() throws Exception {
         File handoff = new File("src/main/java/org/telegram/wgplus/module/WgNetworkHandoffHelper.java");
         String handoffSrc = new String(Files.readAllBytes(handoff.toPath()), StandardCharsets.UTF_8);
@@ -387,5 +448,20 @@ public class WgUpdaterAndCryptoTest {
         assertTrue(ugSrc.contains("TelemetryConsentDialog.dismissActiveIfShowing()"));
         assertTrue(ugSrc.contains("WgSpeedBooster.dismissReminderDialogIfShowing()"));
         assertTrue(ugSrc.contains("WgStrings.ltr("));
+        assertTrue(ugSrc.contains("!r.manifestVerified && WgUpdateEnforcer.isHardTunnelBlocked()"));
+        assertTrue(ugSrc.contains("!r.manifestVerified && WgUpdateEnforcer.shouldShowMandatoryModal()"));
+
+        File tgx = new File("src/main/java/org/telegram/wgplus/module/TelegramXBridge.java");
+        String tgxSrc = new String(Files.readAllBytes(tgx.toPath()), StandardCharsets.UTF_8);
+        assertTrue(tgxSrc.contains("WgUpdateEnforcer.loadPersistedMinFloor(appCtx, UpdateGate.resolveModuleVersion(appCtx));"));
+
+        File uc = new File("src/main/java/org/telegram/wgplus/module/WgUsageCounter.java");
+        String ucSrc = new String(Files.readAllBytes(uc.toPath()), StandardCharsets.UTF_8);
+        assertTrue(ucSrc.contains("STATE_LOCK"));
+        assertTrue(ucSrc.contains("USAGE_IPC_EXEC"));
+
+        File xposed = new File("src/main/java/org/telegram/wgplus/module/XposedInit.java");
+        String xposedSrc = new String(Files.readAllBytes(xposed.toPath()), StandardCharsets.UTF_8);
+        assertTrue(xposedSrc.contains("WgUsageCounter.requestPingViaProviderAsync(hostAppCtx);"));
     }
 }

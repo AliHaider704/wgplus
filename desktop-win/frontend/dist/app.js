@@ -82,6 +82,12 @@ function applyStaticLabels() {
     el("desc-diag-auto-telemetry").textContent = optIn ? tr.diagAutoTelemetryOn : tr.diagAutoTelemetryOff;
     el("chk-diag-telemetry").checked = optIn;
   }
+  if (el("lbl-diag-usage-counter")) {
+    const usageEnabled = !(state?.settings?.usageCounterOptOut);
+    el("lbl-diag-usage-counter").textContent = tr.diagUsageCounterLbl;
+    el("desc-diag-usage-counter").textContent = usageEnabled ? tr.diagUsageCounterOn : tr.diagUsageCounterOff;
+    el("chk-diag-usage-counter").checked = usageEnabled;
+  }
   if (el("btn-diag-send-cloud")) {
     el("btn-diag-send-cloud").textContent = sendingDiagCloud ? tr.diagSendingCloudBtn : tr.diagSendCloudBtn;
     el("btn-diag-send-cloud").disabled = sendingDiagCloud;
@@ -995,6 +1001,17 @@ function wireEvents() {
           showToast(t().toastTelemetryEnabled);
         }
         await refreshDiagnosticsModal();
+      } catch (err) {
+        showError(String(err));
+      }
+    });
+  }
+  if (el("chk-diag-usage-counter")) {
+    el("chk-diag-usage-counter").addEventListener("change", async () => {
+      try {
+        const optOut = !el("chk-diag-usage-counter").checked;
+        state.settings = await api().SetUsageCounterOptOut(optOut);
+        applyStaticLabels();
       } catch (err) {
         showError(String(err));
       }

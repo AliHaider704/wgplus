@@ -406,23 +406,28 @@ func (a *App) persistMinSupportedFloorLocked(floor string) {
 	tmp := fmt.Sprintf("%s.tmp.%d", dst, time.Now().UnixNano())
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
+		wgbridge.RecordDiag("UPDATE", "FLOOR_WRITE_ERR", err.Error())
 		return
 	}
 	if _, err := f.WriteString(floor + "\n"); err != nil {
+		wgbridge.RecordDiag("UPDATE", "FLOOR_WRITE_ERR", err.Error())
 		_ = f.Close()
 		_ = os.Remove(tmp)
 		return
 	}
 	if err := f.Sync(); err != nil {
+		wgbridge.RecordDiag("UPDATE", "FLOOR_WRITE_ERR", err.Error())
 		_ = f.Close()
 		_ = os.Remove(tmp)
 		return
 	}
 	if err := f.Close(); err != nil {
+		wgbridge.RecordDiag("UPDATE", "FLOOR_WRITE_ERR", err.Error())
 		_ = os.Remove(tmp)
 		return
 	}
 	if err := os.Rename(tmp, dst); err != nil {
+		wgbridge.RecordDiag("UPDATE", "FLOOR_WRITE_ERR", err.Error())
 		_ = os.Remove(tmp)
 	}
 }
@@ -507,7 +512,7 @@ func (a *App) applyVerifiedManifest(m *UpdateManifest, fallback *ReleaseNotes) U
 	effMin := m.MinSupportedVersion
 	if floor != "" && versionNewer(floor, effMin) {
 		effMin = floor
-	} else {
+	} else if effMin != floor {
 		a.minSupportedFloor = effMin
 		a.persistMinSupportedFloorLocked(effMin)
 	}
