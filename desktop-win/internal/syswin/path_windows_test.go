@@ -31,6 +31,15 @@ func shortPathForSyswinTest(t *testing.T, longPath string) string {
 	return windows.UTF16ToString(buf[:n])
 }
 
+func canonicalLongPathForTest(t *testing.T, p string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", p, err)
+	}
+	return filepath.Clean(StripExtendedPrefixWin(resolved))
+}
+
 func TestStripExtendedPrefixWin(t *testing.T) {
 	cases := []struct {
 		in   string
@@ -61,9 +70,10 @@ func TestExpandLongPathWinFailClosed(t *testing.T) {
 	if err := os.WriteFile(realFile, []byte("MZ"), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
+	want := canonicalLongPathForTest(t, realFile)
 	expanded, ok := ExpandLongPathWin(`\\?\` + realFile)
-	if !ok || !strings.EqualFold(expanded, filepath.Clean(realFile)) {
-		t.Fatalf("ExpandLongPathWin(\\\\?\\real) = (%q, %v), want %q", expanded, ok, realFile)
+	if !ok || !strings.EqualFold(expanded, want) {
+		t.Fatalf("ExpandLongPathWin(\\\\?\\real) = (%q, %v), want %q", expanded, ok, want)
 	}
 }
 
@@ -121,16 +131,17 @@ func TestExpandLongPathWin83ShortPath(t *testing.T) {
 	if err := os.WriteFile(longPath, []byte("MZ"), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
+	want := canonicalLongPathForTest(t, longPath)
 	shortPath := shortPathForSyswinTest(t, longPath)
-	if strings.EqualFold(filepath.Clean(shortPath), filepath.Clean(longPath)) {
+	if strings.EqualFold(filepath.Clean(shortPath), want) {
 		t.Skip("host volume has 8.3 short-name generation disabled; real 8.3 coverage verified on windows-latest CI (RUNNER~1)")
 	}
 	got, ok := ExpandLongPathWin(shortPath)
 	if !ok {
 		t.Fatalf("ExpandLongPathWin(%q) failed", shortPath)
 	}
-	if !strings.EqualFold(got, filepath.Clean(longPath)) {
-		t.Fatalf("ExpandLongPathWin(%q) = %q, want %q", shortPath, got, filepath.Clean(longPath))
+	if !strings.EqualFold(got, want) {
+		t.Fatalf("ExpandLongPathWin(%q) = %q, want %q", shortPath, got, want)
 	}
 	if HasReparsePointInChain(shortPath) {
 		t.Fatalf("expected genuine 8.3 path %q not to be flagged as a reparse point", shortPath)
