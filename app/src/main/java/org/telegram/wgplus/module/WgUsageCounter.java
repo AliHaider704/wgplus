@@ -49,7 +49,7 @@ public final class WgUsageCounter {
     private static final String KEY_NEXT_PING_EPOCH_SEC = "next_ping_epoch_sec";
     private static final int CONNECT_TIMEOUT_MS = 5000;
     private static final int READ_TIMEOUT_MS = 5000;
-    private static final int FALLBACK_VERSION_CODE = 29;
+    private static final int FALLBACK_VERSION_CODE = 30;
     private static final Pattern OS_MAJOR_DIGITS_PATTERN = Pattern.compile("^(\\d{1,3})(?:[._-].*)?$");
     private static final Uri PROVIDER_URI = Uri.parse("content://" + KeepaliveStatusProvider.AUTHORITY);
 

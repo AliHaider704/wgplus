@@ -1,10 +1,10 @@
 # End-User Installation & Troubleshooting Guide
 
-**WireGuard Plus** (`v2.1.3`) runs natively on **Windows 10/11 (x64)** (userspace proxy for Telegram chats/media plus an isolated `WireGuardPlusCalls` Wintun adapter scoped strictly to Telegram VoIP CIDRs) and on **Android 5.0+** (rootless via **LSPatch** or rooted via **LSPosed** / **Vector**).
+**WireGuard Plus** (`v2.2.0`) runs natively on **Windows 10/11 (x64)** (userspace proxy for Telegram chats/media plus an isolated `WireGuardPlusCalls` Wintun adapter scoped strictly to Telegram VoIP CIDRs) and on **Android 5.0+** (rootless via **LSPatch** or rooted via **LSPosed** / **Vector**).
 
 ---
 
-## Part 1: Windows Desktop & Portable (`v2.1.3`)
+## Part 1: Windows Desktop & Portable (`v2.2.0`)
 
 ### 1. Choosing Standard `.exe` vs Portable `.zip`
 
@@ -65,7 +65,7 @@ To bind a client to your encrypted local SOCKS5 listener (`127.0.0.1:48729` with
 ### 1. Installation Methods
 
 #### Option A: Rootless Setup via LSPatch + One-Time Silent Continuity (Recommended)
-1. Install `WireGuardPlus-2.1.3-arm64-v8a.apk` (recommended for modern 64-bit phones), `WireGuardPlus-2.1.3-armeabi-v7a.apk`, or `WireGuardPlus-2.1.3.apk` directly on your phone.
+1. Install `WireGuardPlus-2.2.0-arm64-v8a.apk` (recommended for modern 64-bit phones), `WireGuardPlus-2.2.0-armeabi-v7a.apk`, or `WireGuardPlus-2.2.0.apk` directly on your phone.
 2. Install **LSPatch** ([JingMatrix fork](https://github.com/JingMatrix/LSPatch)), tap **Manage -> +**, and select your **Telegram Plus** (`org.telegram.plus`) or **Telegram** (`org.telegram.messenger`) APK (back up secret chats first if replacing an existing install with a different signature).
 3. Choose **Portable** (tick **Embed modules -> WireGuard Plus**, plus any other modules you use such as **TeleVip**) **or Local** mode (enable **WireGuard Plus** in **LSPatch -> Modules** and select Telegram in its scope).
 4. Tap **Start Patch** and install the patched Telegram APK.
@@ -74,7 +74,7 @@ To bind a client to your encrypted local SOCKS5 listener (`127.0.0.1:48729` with
 7. Done once: silent background protection stays active across **Wi-Fi**, **Mobile Data**, and **reboots** with zero ongoing notifications.
 
 #### Option B: Rooted Installation via LSPosed / Vector
-1. Install `WireGuardPlus-2.1.3-arm64-v8a.apk` or `WireGuardPlus-2.1.3.apk`.
+1. Install `WireGuardPlus-2.2.0-arm64-v8a.apk` or `WireGuardPlus-2.2.0.apk`.
 2. Open **LSPosed Manager** -> **Modules** -> **WireGuard Plus**.
 3. Enable the module and check **Telegram Plus** (`org.telegram.plus`) and/or **Telegram** (`org.telegram.messenger`).
 4. Force-stop and reopen Telegram.

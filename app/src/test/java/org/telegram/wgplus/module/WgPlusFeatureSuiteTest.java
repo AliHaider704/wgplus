@@ -450,7 +450,7 @@ public class WgPlusFeatureSuiteTest {
 
     @Test
     public void testHybridContinuityTierResolutionAndVersionLabel() {
-        assertEquals("2.1.3", WgStrings.VERSION_LABEL);
+        assertEquals("2.2.0", WgStrings.VERSION_LABEL);
         assertFalse(WgStrings.standaloneBindTelegramBtn(true).matches(".*[A-Za-z].*"));
         assertFalse(WgStrings.allowUnrestrictedBatteryBtn(true).matches(".*[A-Za-z].*"));
         assertTrue(WgStrings.standaloneBindTelegramBtn(true).contains("تيليجرام"));

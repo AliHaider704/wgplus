@@ -2,6 +2,23 @@
 
 All notable changes to **WireGuard Plus** (`Windows Desktop` & `Android org.telegram.wgplus.module`) are documented in this file following the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [2.2.0] - 2026-12-25
+
+### Added
+- **Enforced Dual-Key Ed25519 Updater `B1` (`WgUpdateManifestVerifier.java`, `WgUpdateEnforcer.java`, `WgInAppUpdater.java`, `UpdateGate.java`, `desktop-win/updater.go`, `scripts/sign-windows-sums.go`)**: Added offline-signed `update-manifest.json` verification (`minSupportedVersion = "2.2.0"`, monotonic anti-replay floor with `FLOOR_WRITE_ERR` logging and equal-floor write skip, `P1 > P2 > P3 > P4` modal ladder), Tier 1/2 daemon `INSTALL_STREAM`, Tier 3 zero-dependency native `PackageInstaller.Session.openWrite()` (zero `FileProvider`/`androidx.core`), and offline signing helpers for `SHA256SUMS-android.txt.sig` and `update-manifest.json.sig`.
+- **Minimal Opt-Out Anonymous Usage Counter (`WgUsageCounter.java`, `desktop-win/usage_counter.go`, `infra/usage-counter-worker/`, `scripts/fetch-usage-stats.py`)**: Added strictly 7-field (`<= 512 B`) pings with version-rotating SHA-256 `installHash`, 1-tap opt-out, single-anchor `KeepaliveStatusProvider` dedup, HTTPS-only no-redirect transport, server-clamped adaptive `nextPingSec` (`[14400, 86400]`), 100% fail-open handling, zero secondary D1 indexes, disabled Worker observability/invocation logs, and 35-day automatic stale-row purge.
+- **Structured Local Crash & Lifecycle Observability (`WgStructuredLogger.java`, `WgMirrorDiagnostics.java`, `wgbridge-go/redact.go`, `slog_ring.go`)**: Added bounded `2x512KB` private JSONL logs with pre-init crash capture, disk redaction, `ApplicationExitInfo`/`ApplicationStartInfo`, and mirror skip diagnostics.
+- **Constitutional Locking & Permanent CI Parity (`WgConstitutionalInvariantsTest.java`, `desktop-win/constitutional_invariants_test.go`, `scripts/audit-android-apk.py`, `.github/workflows/ci.yml`)**: Locked Wave 1-4B invariants, `UU-D3` security checks, `S6.5` battery/cache rules, `S6.6` reconnect/handoff/VPN rules, Linux `-race`, `testReleaseUnitTest`, `--strict-16kb`, `scripts-and-worker-tests`, and 40-hex commit-SHA-pinned actions (`release-windows.yml` offline-signing-only).
+
+### Changed
+- **Go `1.27.5`, Crypto Upgrades & `16 KB` Alignment**: Upgraded `wgbridge-go` and `desktop-win` to `go 1.27.5` (`quic-go v0.67.0`, updated `connect-ip-go` & `gVisor` with PR `#16455`), pinned `org.bouncycastle:bcprov-jdk15to18:1.87` (`1.81` banned; DEX-verified) and `org.conscrypt:conscrypt-android:2.10.0`, and enforced `16 KB` (`0x4000`) ELF `PT_LOAD` alignment on all 64-bit Android native libraries.
+- **Version Cutoff (`v2.2.0` / `versionCode 30`)**: Synchronized Android and Windows to `2.2.0` / `30` with mandatory minimum supported floor `2.2.0`.
+
+### Fixed
+- **Doze Lease Self-Kills, Reconnect Hangs & VPN Coexistence (`wgbridge-go/hub_lease.go`, `wgp_control.go`, `WgHubLeaseStore.java`, `WgHubElectionClient.java`, `WgNetworkHandoffHelper.java`)**: Fixed App-Freezer/Doze uncontested lease suicide, post-revoke startup drops, double-rebind races on outer VPN MTU updates (`SetHostLinkMTUOnly`), API `<28` `NET_CAPABILITY_NOT_SUSPENDED` guard, and `masqueWatchdogLoop` backoff preservation (`forceRebindAndHandshakeInternal(false)`).
+- **Battery & Cache Hygiene Floor (`ModuleHygieneManager.java`, `KeepaliveStatusProvider.java`, `wgbridge-go/runtime_tuning_android.go`, `fast_netstack.go`)**: Preserved Telegram `acache`/`stickers`/`emoji`/`tcache`/`video_cache` across all cleanup paths, tuned Go GC (`SetGCPercent(100)`, `96 MiB` limit), raised `innerTcpKeepaliveIdle` to `60s`, added half-TTL hub-lease checkpointing, and relaxed background intervals (`>= 180s/300s`).
+- **Keystore Continuity, Zero-Argv Daemon Writes & Windows Hardening (`WgKeystoreCrypto.java`, `DaemonProcessHelper.java`, `WgSyncAndCreds.java`, `desktop-win/`)**: Eliminated transient `AndroidKeyStore` alias wipes (`UU-B2`), switched daemon writes to binary `WRITE_FILE` with `Os.umask(0077)` + `O_NOFOLLOW` (`UU-B1`), encrypted mirrors (`enc:m1:` AAD) and `socksPass`, fixed `TUNNEL_START_FAILED` auto-mode hostname fallback, fixed MASQUE H3 goroutine/`evictedAux` churn leaks, and hardened Windows Modern Standby, `DPAPI`, and `/RL HIGHEST` autostart.
+
 ## [2.1.3] - 2026-12-06
 
 ### Added

@@ -415,6 +415,36 @@ public class WgUpdaterAndCryptoTest {
     }
 
     @Test
+    public void testV220HardCutoffBlocks213AndAccepts220() throws Exception {
+        WgUpdateEnforcer.resetForTests();
+        AsymmetricCipherKeyPair kp = genKeyPair();
+        String pub = pubHex(kp);
+        Ed25519PrivateKeyParameters priv = (Ed25519PrivateKeyParameters) kp.getPrivate();
+        String relUrl = "https://github.com/AliHaider704/wgplus/releases/tag/v2.2.0";
+        String dlUrl = "https://github.com/AliHaider704/wgplus/releases/download/v2.2.0/WireGuardPlus-2.2.0.apk";
+        byte[] raw = buildValidManifestJson("2.2.0", "2.2.0", relUrl, dlUrl).getBytes(StandardCharsets.UTF_8);
+        String sig = WgUpdateManifestVerifier.hexEncodeLower(signRaw(priv, raw));
+        WgUpdateManifestVerifier.Manifest m = WgUpdateManifestVerifier.parseAndVerifyManifest(raw, sig, pub);
+
+        for (String key : new String[]{"universal", "arm64-v8a", "armeabi-v7a", "windows-x64"}) {
+            WgUpdateManifestVerifier.ManifestAsset asset = m.assets.get(key);
+            assertNotNull("missing asset " + key, asset);
+            assertTrue("asset URL must target v2.2.0: " + asset.browserDownloadUrl,
+                    asset.browserDownloadUrl.startsWith("https://github.com/AliHaider704/wgplus/releases/download/v2.2.0/"));
+        }
+
+        // Running v2.1.3 < minSupported v2.2.0 -> mandatory hard block
+        assertTrue(WgUpdateEnforcer.applyVerifiedManifest(m, "2.1.3"));
+        assertTrue(WgUpdateEnforcer.isHardTunnelBlocked());
+        assertEquals("2.2.0", WgUpdateEnforcer.getHighestMinSupportedFloor());
+
+        // Running v2.2.0 >= minSupported v2.2.0 -> zero self-lockout
+        assertFalse(WgUpdateEnforcer.applyVerifiedManifest(m, "2.2.0"));
+        assertFalse(WgUpdateEnforcer.isHardTunnelBlocked());
+        assertFalse(WgUpdateEnforcer.isOptionalUpdateAvailable("2.2.0"));
+    }
+
+    @Test
     public void testSourceContractsForDeferredFollowUps() throws Exception {
         File handoff = new File("src/main/java/org/telegram/wgplus/module/WgNetworkHandoffHelper.java");
         String handoffSrc = new String(Files.readAllBytes(handoff.toPath()), StandardCharsets.UTF_8);

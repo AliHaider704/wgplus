@@ -60,8 +60,8 @@ func TestManifestB1MandatoryOptionalAndFailClosed(t *testing.T) {
 	primHex := hex.EncodeToString(primPub)
 	backHex := hex.EncodeToString(backPub)
 
-	// Mandatory manifest: minSupported (2.2.0) > AppVersion (2.1.3)
-	mandRaw := buildTestManifestJSON(t, "2.2.0", "2.2.0")
+	// Mandatory manifest: minSupported (2.3.0) > AppVersion (2.2.0)
+	mandRaw := buildTestManifestJSON(t, "2.3.0", "2.3.0")
 	mandSig := hex.EncodeToString(ed25519.Sign(primPriv, []byte(mandRaw))) + "  update-manifest.json\n"
 	parsedMand, err := parseAndVerifyManifest(mandRaw, mandSig, primHex, backHex)
 	if err != nil {
@@ -116,7 +116,7 @@ func TestManifestB1MandatoryOptionalAndFailClosed(t *testing.T) {
 	}
 
 	// Monotonic floor: replaying an older signed manifest with lower minSupportedVersion cannot clear block!
-	replayLowRaw := buildTestManifestJSON(t, "2.2.0", "2.1.0")
+	replayLowRaw := buildTestManifestJSON(t, "2.3.0", "2.2.0")
 	replayLowSig := hex.EncodeToString(ed25519.Sign(primPriv, []byte(replayLowRaw)))
 	parsedReplay, err := parseAndVerifyManifest(replayLowRaw, replayLowSig, primHex)
 	if err != nil {
@@ -132,6 +132,22 @@ func TestManifestB1MandatoryOptionalAndFailClosed(t *testing.T) {
 	optInfo := optApp.applyVerifiedManifest(parsedReplay, nil)
 	if !optInfo.Available || optInfo.Mandatory || optApp.updateBlocked.Load() {
 		t.Fatalf("expected optional update without block on fresh app, got info=%+v blocked=%v", optInfo, optApp.updateBlocked.Load())
+	}
+
+	// v2.2.0 hard-cutoff self-acceptance: minSupported=2.2.0 on AppVersion=2.2.0 yields no self-lockout, while 2.1.3 < 2.2.0
+	selfRaw := buildTestManifestJSON(t, "2.2.0", "2.2.0")
+	selfSig := hex.EncodeToString(ed25519.Sign(primPriv, []byte(selfRaw))) + "  update-manifest.json\n"
+	parsedSelf, err := parseAndVerifyManifest(selfRaw, selfSig, primHex, backHex)
+	if err != nil {
+		t.Fatalf("expected valid v2.2.0 manifest: %v", err)
+	}
+	selfApp := &App{}
+	selfInfo := selfApp.applyVerifiedManifest(parsedSelf, nil)
+	if selfInfo.Available || selfInfo.Mandatory || selfApp.updateBlocked.Load() {
+		t.Fatalf("v2.2.0 must accept minSupportedVersion=2.2.0 without self-lockout: info=%+v blocked=%v", selfInfo, selfApp.updateBlocked.Load())
+	}
+	if !versionNewer("2.2.0", "2.1.3") {
+		t.Fatal("expected 2.2.0 to be strictly newer than 2.1.3")
 	}
 }
 
@@ -183,7 +199,7 @@ func TestAtomicFloorPersistAndStartupRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("keygen: %v", err)
 	}
-	mandRaw := buildTestManifestJSON(t, "2.2.0", "2.2.0")
+	mandRaw := buildTestManifestJSON(t, "2.3.0", "2.3.0")
 	mandSig := hex.EncodeToString(ed25519.Sign(primPriv, []byte(mandRaw))) + "  update-manifest.json\n"
 	m, err := parseAndVerifyManifest(mandRaw, mandSig, hex.EncodeToString(primPub))
 	if err != nil {

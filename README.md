@@ -28,15 +28,15 @@
 
 > **Firebase Test Lab Status (`v2.1.3`):** **Passed (`8/8` instrumentation tests)** on real OEM devices (`houji` Xiaomi Android 15 / API 35 & `b8q` Samsung Android 17 / API 37) in [Run #47700447930](https://github.com/AliHaider704/wgplus/actions/runs/47700447930), alongside full 7/7 CI pass ([Run #47700447886](https://github.com/AliHaider704/wgplus/actions/runs/47700447886)) and local hybrid hardware verification (`109` Go tests + live Cloudflare matrix, `51` Windows tests, `71/71` Android JUnit).
 
-## Downloads (`v2.1.3`)
+## Downloads (`v2.2.0`)
 
 | Platform | Download | Requirements | Notes |
 |----------|----------|--------------|-------|
-| **Windows Desktop (Single `.exe`, `21.19 MB`)** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) | Windows 10/11 x64 | Single executable, DPAPI vault, System Tray, isolated Telegram call routing |
-| **Windows Portable (`.zip`, `8.14 MB`)** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) | Windows 10/11 x64, USB/folder | Includes `portable.flag`, zero AppData writes |
-| **Android ARM64 (`6.30 MB`, Recommended)** | [`WireGuardPlus-2.1.3-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.3-arm64-v8a.apk) | Android 5.0+ (arm64-v8a) | Rootless via LSPatch/Companion or Rooted via LSPosed / Vector |
-| **Android ARMv7 (`6.32 MB`)** | [`WireGuardPlus-2.1.3-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.3-armeabi-v7a.apk) | Android 5.0+ (armeabi-v7a) | 32-bit Android devices |
-| **Android Universal (`13.60 MB`)** | [`WireGuardPlus-2.1.3.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.3.apk) | Android 5.0+ (arm64 + armv7a) | Universal fallback + auto-updater compatible |
+| **Windows Desktop (Single `.exe`, `22.31 MB`)** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) | Windows 10/11 x64 | Single executable, DPAPI vault, System Tray, isolated Telegram call routing |
+| **Windows Portable (`.zip`, `8.64 MB`)** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) | Windows 10/11 x64, USB/folder | Includes `portable.flag`, zero AppData writes |
+| **Android ARM64 (`7.04 MB`, Recommended)** | [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) | Android 5.0+ (arm64-v8a) | Rootless via LSPatch/Companion or Rooted via LSPosed / Vector |
+| **Android ARMv7 (`7.14 MB`)** | [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) | Android 5.0+ (armeabi-v7a) | 32-bit Android devices |
+| **Android Universal (`13.16 MB`)** | [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) | Android 5.0+ (arm64 + armv7a) | Universal fallback + auto-updater compatible |
 
 Verify any download against [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([Ed25519 `.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig)), watch the [Walkthrough Video (`MP4`)](https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4), or join our [Official Telegram Channel](https://t.me/wgplus_official).
 
@@ -151,7 +151,7 @@ Requires **Windows 10/11 (x64)** (WebView2 runtime is pre-installed on Windows 1
 
 Requires **Android 5.0+** (**Android 11+** for one-time silent Wireless Debugging activation).
 
-1. Download [`WireGuardPlus-2.1.3-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.3-arm64-v8a.apk) (`6.30 MB`), [`WireGuardPlus-2.1.3-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.3-armeabi-v7a.apk) (`6.32 MB`), or [`WireGuardPlus-2.1.3.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.1.3.apk) (`13.60 MB`, universal).
+1. Download [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) (`7.04 MB`), [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) (`7.14 MB`), or [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) (`13.16 MB`, universal).
 2. **Rootless (LSPatch):** Patch any supported client (**Telegram**, **Telegram Plus**, **Nagram**, **AyuGram**, **Telegraph**, **Telegram Gold**, **Telegram X**) using [JingMatrix LSPatch](https://github.com/JingMatrix/LSPatch) in **Portable** (embed WireGuard Plus + any other modules such as TeleVip) or **Local** mode, then install and open **WireGuard Plus** for one-time 6-digit Wireless Debugging pairing.
    - **Rooted (LSPosed / Vector):** Enable **WireGuard Plus** in **LSPosed / Vector -> Modules**, scope your Telegram client(s), reopen Telegram, and grant Root in WireGuard Plus for silent continuity.
 3. Open **Telegram -> Settings -> Data and Storage -> Proxy Settings -> WireGuard**, import your `.conf` / QR screenshot / clipboard, tap **Connect**, and run **Verify route & calls**.

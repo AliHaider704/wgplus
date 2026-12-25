@@ -157,4 +157,16 @@ func TestParseNotesBilingualARAndVersionNewer(t *testing.T) {
 	if !strings.Contains(ar[0], "أولوية مكالمات MASQUE") {
 		t.Fatalf("unexpected AR bullet parsing: %q", ar[0])
 	}
+
+	if !versionNewer("2.2.0", "2.1.3") || versionNewer("2.2.0", "2.2.0") || versionNewer("2.1.3", "2.2.0") {
+		t.Fatal("unexpected v2.2.0 vs v2.1.3 versionNewer comparison")
+	}
+	v220Body := "# Release Notes v2.2.0\n\n## Highlights\n" +
+		"- **Enforced Ed25519 Updater**: Mandatory minimum version gate.\n\n" +
+		"### [AR] ما الجديد في v2.2.0\n" +
+		"- **محدّث Ed25519 الإلزامي**: حماية الحد الأدنى للإصدار.\n"
+	en220, ar220 := parseNotes(v220Body)
+	if len(en220) != 1 || len(ar220) != 1 {
+		t.Fatalf("expected 1 EN and 1 AR bullet for v2.2.0, got en=%d ar=%d", len(en220), len(ar220))
+	}
 }

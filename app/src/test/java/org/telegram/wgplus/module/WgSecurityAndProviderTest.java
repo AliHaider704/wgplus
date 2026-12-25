@@ -277,6 +277,11 @@ public class WgSecurityAndProviderTest {
         assertFalse(UpdateGate.newer("2.1.2", "2.1.3"));
         assertTrue(UpdateGate.isTrustedReleaseUrl("https://github.com/AliHaider704/wgplus/releases/download/v2.1.3/WireGuardPlus-2.1.3-arm64-v8a.apk"));
         assertFalse(UpdateGate.isTrustedReleaseUrl("https://evil.example/WireGuardPlus-2.1.3.apk"));
+        assertTrue(UpdateGate.newer("2.2.0", "2.1.3"));
+        assertFalse(UpdateGate.newer("2.2.0", "2.2.0"));
+        assertFalse(UpdateGate.newer("2.1.3", "2.2.0"));
+        assertTrue(UpdateGate.isTrustedReleaseUrl("https://github.com/AliHaider704/wgplus/releases/download/v2.2.0/WireGuardPlus-2.2.0-arm64-v8a.apk"));
+        assertFalse(UpdateGate.isTrustedReleaseUrl("https://evil.example/WireGuardPlus-2.2.0.apk"));
     }
 
     private static Path resolveModuleJavaFile(String name) {

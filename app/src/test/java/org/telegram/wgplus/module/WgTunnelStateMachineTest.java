@@ -356,7 +356,8 @@ public class WgTunnelStateMachineTest {
         assertEquals(WgTunnelStateMachine.Phase.CONNECTING, reopenedPhases.get(0));
 
         ops.releaseDialLatch.countDown();
-        awaitSnapshot(2000L, s -> s.phase == WgTunnelStateMachine.Phase.CONNECTED);
+        awaitSnapshot(2000L, s -> s.phase == WgTunnelStateMachine.Phase.CONNECTED
+                && reopenedPhases.contains(WgTunnelStateMachine.Phase.CONNECTED));
         assertTrue(reopenedPhases.contains(WgTunnelStateMachine.Phase.CONNECTED));
         WgTunnelStateMachine.removeListener(l2);
     }

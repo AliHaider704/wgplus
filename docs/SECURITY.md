@@ -1,6 +1,6 @@
 # Security & Privacy Model
 
-This document states the exact cryptographic, network-isolation, and storage boundaries of **WireGuard Plus** (`v2.1.3`) across **Windows Desktop** and **Android** based on verifiable implementation behavior.
+This document states the exact cryptographic, network-isolation, and storage boundaries of **WireGuard Plus** (`v2.2.0`) across **Windows Desktop** and **Android** based on verifiable implementation behavior.
 
 ---
 
