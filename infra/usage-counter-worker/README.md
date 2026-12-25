@@ -8,10 +8,18 @@ No secrets are stored in this repository. Do **not** deploy automatically from C
 - Accepts strictly 7 JSON fields (`<= 512` bytes UTF-8): `schemaVersion`, `installHash`, `platform`, `appVersion`, `versionCode`, `osMajor`, `bucketTs`.
 - Worker application code and D1 do **not** store or log client IP addresses, `User-Agent`, or request headers.
 - Cloudflare platform invocation logs and traces are disabled in `wrangler.toml` (`enabled = false`, `invocation_logs = false`, `head_sampling_rate = 0`) so platform logs do not capture request headers or IPs.
-- `caches.default` edge deduplication and stats caching are **PoP-local** and active only on a **custom domain** (not on `*.workers.dev`).
+- `caches.default` edge deduplication and stats caching are **PoP-local** and officially guaranteed only on a **custom domain** (behavior on `*.workers.dev` is best-effort and not guaranteed across all requests or colos). Custom Cloudflare WAF rate-limiting rules strictly require a custom domain.
 - Single D1 table (`active_installs`) with zero secondary indexes.
 - Daily cron (`17 3 * * *`) purges rows older than 35 days in bounded `LIMIT 5000` batches.
 - `GET /v1/stats` returns aggregated counts only (no `install_hash` rows) and requires constant-time Bearer token auth (`STATS_READ_TOKEN`).
+
+## Live Deployment
+
+- Worker URL: `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev`
+- Public ingest endpoint: `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping`
+- D1 database: `wgplus-usage-counter` (UUID configured in `wrangler.toml`; single `active_installs` table, zero secondary indexes)
+- Operator credentials: stored strictly locally in git-ignored `.offline_keys/usage-counter.env` (auto-loaded by `scripts/fetch-usage-stats.py` when env vars are unset)
+- `caches.default` & WAF note: `caches.default` PoP-local edge caching is officially guaranteed only on a custom domain (best-effort on `*.workers.dev`, not guaranteed across all requests or colos). Custom Cloudflare WAF rate-limiting rules strictly require a custom domain and are inactive on `*.workers.dev`.
 
 ## Manual Setup Steps
 
@@ -29,7 +37,7 @@ No secrets are stored in this repository. Do **not** deploy automatically from C
    ```sh
    wrangler deploy
    ```
-4. Configure the deployed `https://.../v1/ping` URL in Android (`WgUsageCounter.DEFAULT_ENDPOINT_URL`) and Windows (`defaultUsageCounterEndpointURL`) only when ready for release.
+4. The deployed `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` URL is wired into Android (`WgUsageCounter.DEFAULT_ENDPOINT_URL`) and Windows (`defaultUsageCounterEndpointURL`).
 
 ## Recommended Cloudflare WAF Rules
 

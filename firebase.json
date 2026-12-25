@@ -1,0 +1,5 @@
+{
+  "firestore": {
+    "rules": "infra/firestore/firestore.v2.rules"
+  }
+}

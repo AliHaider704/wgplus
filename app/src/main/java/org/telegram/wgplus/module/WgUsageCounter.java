@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  */
 public final class WgUsageCounter {
 
-    public static final String DEFAULT_ENDPOINT_URL = "";
+    public static final String DEFAULT_ENDPOINT_URL = "https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping";
     public static final String COMPANION_PKG = "org.telegram.wgplus.module";
     public static final int SCHEMA_VERSION = 1;
     public static final int MAX_PAYLOAD_BYTES = 512;

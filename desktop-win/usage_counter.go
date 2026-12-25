@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	defaultUsageCounterEndpointURL = ""
+	defaultUsageCounterEndpointURL = "https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping"
 	usageCounterSchemaVersion      = 1
 	usageCounterMaxPayloadBytes    = 512
 	usageCounterMaxResponseBytes   = 2048

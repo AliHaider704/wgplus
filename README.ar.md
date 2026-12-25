@@ -185,7 +185,7 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 | تسجيل جهاز Cloudflare WARP مجاني | `https://api.cloudflareclient.com/v0a4471/reg` | فقط عند ضغط **+ توليد WARP مجاني** |
 | التحقق من التحديثات على GitHub | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | عند التشغيل / طلب التحديث |
 | تقارير أخطاء تشخيصية منقّحة (اختياري) | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (قاعدة Cloud Firestore للكتابة فقط) | يدويًا بزر الإرسال، أو تلقائيًا عند الأعطال فقط بعد الموافقة الصريحة (بمعدل محدود) |
-| عداد استخدام مجهول بسيط (إيقاف بنقرة واحدة) | خادم Cloudflare Workers + D1 ذاتي الاستضافة (معطل حتى ضبط الرابط عند الإصدار) | نبضة متكيفة (`>= 4h`، الافتراضي `6h`) ما لم يُوقَف من التشخيص: 7 حقول / `<= 512 B`، تجزئة `installHash` متغيرة مع الإصدار، بلا حفظ لعنوان IP، وفشل آمن بالكامل |
+| عداد استخدام مجهول بسيط (إيقاف بنقرة واحدة) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (خادم Cloudflare Workers + D1 ذاتي الاستضافة) | نبضة متكيفة (`>= 4h`، الافتراضي `6h`) ما لم يُوقَف من التشخيص: 7 حقول / `<= 512 B`، تجزئة `installHash` متغيرة مع الإصدار، بلا حفظ لعنوان IP، وفشل آمن بالكامل |
 
 ---
 

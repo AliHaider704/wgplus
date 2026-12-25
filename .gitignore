@@ -40,6 +40,9 @@ Thumbs.db
 *.log
 .tmp.driveupload/
 /diagnostics_archive/
+.wrangler/
+__pycache__/
+*.pyc
 
 # Graphify local artifacts
 graphify-out/manifest.json

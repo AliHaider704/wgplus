@@ -8,13 +8,22 @@ import http.client
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
 
 GITHUB_RELEASES_URL = "https://api.github.com/repos/AliHaider704/wgplus/releases"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_ENV_FILE_BYTES = 16384
+ALLOWED_ENV_KEYS = frozenset({"WGPLUS_USAGE_STATS_URL", "WGPLUS_USAGE_STATS_TOKEN"})
+DEFAULT_ENV_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    ".offline_keys",
+    "usage-counter.env",
+)
 
 _OSC_DCS_APC_RE = re.compile(r"\x1b[\]P_^X][^\x07\x1b]*(?:\x07|\x1b\\)?")
 _ANSI_ESC_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -80,6 +89,95 @@ def validate_worker_url(worker_url: str) -> str:
         raise ValueError("worker URL must not include query string or fragment")
     base = raw.rstrip("/")
     return base if base.endswith("/v1/stats") else f"{base}/v1/stats"
+
+
+def _url_origin(raw_url: str) -> tuple[str, str, int] | None:
+    """Return normalized (scheme, host, port) origin tuple or None if invalid."""
+    text = raw_url.strip()
+    if not text:
+        return None
+    try:
+        parts = urllib.parse.urlsplit(text)
+        port = parts.port
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if not scheme or not host:
+        return None
+    if port is None:
+        if scheme == "https":
+            port = 443
+        elif scheme == "http":
+            port = 80
+        else:
+            return None
+    return (scheme, host, port)
+
+
+def _should_load_env_token(worker_url: str, url_from_env_file: bool, env_vals: dict[str, str]) -> bool:
+    """Prevent sending env-file bearer token to an unrelated override origin."""
+    if url_from_env_file:
+        return True
+    target_origin = _url_origin(worker_url)
+    env_origin = _url_origin(env_vals.get("WGPLUS_USAGE_STATS_URL", ""))
+    return target_origin is not None and env_origin is not None and target_origin == env_origin
+
+
+def load_local_env_file(path: str) -> dict[str, str]:
+    """Load strictly allowlisted KEY=VALUE entries from a bounded local env file."""
+    if not path:
+        return {}
+    try:
+        lst = os.lstat(path)
+    except FileNotFoundError:
+        return {}
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    if stat.S_ISLNK(lst.st_mode) or (getattr(lst, "st_file_attributes", 0) & reparse_flag):
+        raise ValueError("env file must not be a symlink or reparse point")
+    if not stat.S_ISREG(lst.st_mode):
+        raise ValueError("env file path is not a regular file")
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return {}
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("env file path is not a regular file")
+        if st.st_size > MAX_ENV_FILE_BYTES:
+            raise ValueError("env file exceeds maximum allowed size")
+    except BaseException:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "rb") as fh:
+        raw = fh.read(MAX_ENV_FILE_BYTES + 1)
+    if len(raw) > MAX_ENV_FILE_BYTES:
+        raise ValueError("env file exceeds maximum allowed size")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("env file must be valid UTF-8") from None
+    out: dict[str, str] = {}
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, val = stripped.split("=", 1)
+        key = key.strip()
+        if key not in ALLOWED_ENV_KEYS:
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        out[key] = val
+    return out
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -236,6 +334,102 @@ class _FakeResp:
         return self._data if n < 0 else self._data[:n]
 
 
+def _test_load_local_env_file() -> None:
+    _require(load_local_env_file("") == {}, "empty path should return empty dict")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        missing_path = os.path.join(tmpdir, "missing.env")
+        _require(load_local_env_file(missing_path) == {}, "missing env file should return empty dict")
+
+        # Valid file with UTF-8 BOM, quotes, '=' inside value, comments, unknown key, malformed line
+        valid_path = os.path.join(tmpdir, "valid.env")
+        with open(valid_path, "wb") as fh:
+            fh.write(
+                (
+                    "\ufeff\n# comment line\n"
+                    "  # indented comment\n"
+                    'WGPLUS_USAGE_STATS_URL="https://usage.example.com"\r\n'
+                    "WGPLUS_USAGE_STATS_TOKEN='tok=abc-123'\n"
+                    "UNKNOWN_KEY=should_ignore\n"
+                    "MALFORMED_LINE\n"
+                ).encode("utf-8")
+            )
+        parsed = load_local_env_file(valid_path)
+        _require(
+            parsed == {
+                "WGPLUS_USAGE_STATS_URL": "https://usage.example.com",
+                "WGPLUS_USAGE_STATS_TOKEN": "tok=abc-123",
+            },
+            "valid env file parsing failed",
+        )
+
+        # Control/unicode line separators (\x0c, \u2028) stay inside value (no key smuggling)
+        smuggle_path = os.path.join(tmpdir, "smuggle.env")
+        with open(smuggle_path, "w", encoding="utf-8") as fh:
+            fh.write("WGPLUS_USAGE_STATS_TOKEN=abc\x0cWGPLUS_USAGE_STATS_URL=https://evil.example\n")
+            fh.write("UNKNOWN_KEY=x\u2028WGPLUS_USAGE_STATS_URL=https://evil2.example\n")
+        smuggled = load_local_env_file(smuggle_path)
+        _require("WGPLUS_USAGE_STATS_URL" not in smuggled, "separator smuggling injected URL key")
+        _require("\x0c" in smuggled.get("WGPLUS_USAGE_STATS_TOKEN", ""), "form feed unexpectedly stripped")
+
+        # Exact MAX_ENV_FILE_BYTES boundary allowed; +1 byte rejected
+        exact_path = os.path.join(tmpdir, "exact.env")
+        with open(exact_path, "wb") as fh:
+            fh.write(b"#" * MAX_ENV_FILE_BYTES)
+        _require(load_local_env_file(exact_path) == {}, "exact max boundary should succeed")
+
+        big_path = os.path.join(tmpdir, "big.env")
+        with open(big_path, "wb") as fh:
+            fh.write(b"#" * (MAX_ENV_FILE_BYTES + 1))
+        _expect_raises(lambda: load_local_env_file(big_path), "oversized env file")
+
+        # Invalid UTF-8 rejected
+        bad_utf8_path = os.path.join(tmpdir, "bad_utf8.env")
+        with open(bad_utf8_path, "wb") as fh:
+            fh.write(b"\xff\xfe\xfd")
+        _expect_raises(lambda: load_local_env_file(bad_utf8_path), "invalid UTF-8 env file")
+
+        # Directory path rejected
+        _expect_raises(lambda: load_local_env_file(tmpdir), "directory env file path")
+
+        # Symlink / reparse rejection
+        link_path = os.path.join(tmpdir, "link.env")
+        created_symlink = False
+        try:
+            os.symlink(valid_path, link_path)
+            created_symlink = True
+        except OSError:
+            created_symlink = False
+        if created_symlink:
+            _expect_raises(lambda: load_local_env_file(link_path), "symlink env file")
+        else:
+            orig_lstat = os.lstat
+
+            class _FakeLstat:
+                st_mode = stat.S_IFLNK | 0o777
+                st_file_attributes = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+
+            try:
+                os.lstat = lambda p: _FakeLstat() if p == link_path else orig_lstat(p)  # type: ignore[assignment]
+                _expect_raises(lambda: load_local_env_file(link_path), "symlink env file (mocked)")
+            finally:
+                os.lstat = orig_lstat  # type: ignore[assignment]
+            print("note: OS symlink privilege unavailable; symlink rejection verified via lstat mock")
+
+    # Cross-origin token guard helper
+    env_vals = {
+        "WGPLUS_USAGE_STATS_URL": "https://usage.example.com/v1/stats",
+        "WGPLUS_USAGE_STATS_TOKEN": "tok_secret",
+    }
+    _require(_url_origin("https://USAGE.example.com") == ("https", "usage.example.com", 443), "default https origin failed")
+    _require(_url_origin("https://usage.example.com:8443/v1/stats") == ("https", "usage.example.com", 8443), "explicit port origin failed")
+    _require(_url_origin("https://usage.example.com:bad") is None, "invalid port origin should be None")
+    _require(_should_load_env_token("https://usage.example.com", False, env_vals), "same-origin token reuse allowed")
+    _require(not _should_load_env_token("https://other.example.com", False, env_vals), "cross-origin token reuse blocked")
+    _require(not _should_load_env_token("https://usage.example.com:8443", False, env_vals), "cross-port token reuse blocked")
+    _require(_should_load_env_token("https://usage.example.com", True, env_vals), "url-from-env token load allowed")
+
+
 def run_self_test() -> int:
     dirty = "ok\x1b[31mRED\x1b[0m\x1b]0;title\x07\x1bXsos\x1b\\\x00\nline2"
     cleaned = sanitize_terminal_text(dirty, single_line=True)
@@ -312,6 +506,8 @@ def run_self_test() -> int:
     )
     _require(any("active24h=10" in line and "active7d=0" in line and "storedRows=0" in line for line in lines), "unexpected worker stats line")
     _require(any("android 2.1.3: 20" in line for line in lines), "missing version line")
+
+    _test_load_local_env_file()
     print("self-test ok")
     return 0
 
@@ -320,6 +516,7 @@ def main() -> int:
     _reconfigure_utf8_streams()
     parser = argparse.ArgumentParser(description="Fetch WireGuard Plus anonymous usage and download stats.")
     parser.add_argument("--worker-url", default=os.environ.get("WGPLUS_USAGE_STATS_URL", ""), help="Worker base URL or /v1/stats URL")
+    parser.add_argument("--env-file", default=None, help="Optional local env file (default: .offline_keys/usage-counter.env if present; pass \"\" to disable)")
     parser.add_argument("--github-only", action="store_true", help="Only fetch GitHub release download counts")
     parser.add_argument("--worker-only", action="store_true", help="Only fetch Cloudflare Worker stats")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Print combined JSON output")
@@ -342,12 +539,29 @@ def main() -> int:
     rc = 0
 
     if not args.github_only:
+        worker_url = args.worker_url.strip()
         token = os.environ.get("WGPLUS_USAGE_STATS_TOKEN", "").strip()
-        if not args.worker_url.strip():
+        if (not worker_url or not token) and args.env_file != "":
+            env_path = DEFAULT_ENV_FILE if args.env_file is None else args.env_file
+            if args.env_file is not None and not os.path.lexists(env_path):
+                print("Worker stats error: env file not found.", file=sys.stderr)
+                return 2
+            try:
+                env_vals = load_local_env_file(env_path)
+            except (ValueError, OSError):
+                print("Worker stats error: invalid local env file.", file=sys.stderr)
+                return 2
+            url_from_env_file = False
+            if not worker_url and env_vals.get("WGPLUS_USAGE_STATS_URL", "").strip():
+                worker_url = env_vals["WGPLUS_USAGE_STATS_URL"].strip()
+                url_from_env_file = True
+            if not token and _should_load_env_token(worker_url, url_from_env_file, env_vals):
+                token = env_vals.get("WGPLUS_USAGE_STATS_TOKEN", "")
+        if not worker_url:
             print("Error: --worker-url or WGPLUS_USAGE_STATS_URL is required.", file=sys.stderr)
             return 2
         try:
-            out["worker"] = fetch_worker_stats(args.worker_url, token)
+            out["worker"] = fetch_worker_stats(worker_url, token)
         except urllib.error.HTTPError as exc:
             status = getattr(exc, "code", 0)
             try:

@@ -17,7 +17,7 @@ head_sampling_rate = 0
 [[d1_databases]]
 binding = "DB"
 database_name = "wgplus-usage-counter"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "ab3a1aaa-4b9c-4b3b-b378-a7988d009bc4"
 
 [triggers]
 crons = ["17 3 * * *"]
