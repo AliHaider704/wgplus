@@ -14,4 +14,6 @@ Only the latest release gets fixes.
 
 Examples we want to hear about: traffic leaking outside the tunnel or kill switch, secrets stored unencrypted, the local SOCKS5 proxy reachable from other devices or apps, crashes triggered by a crafted config or QR code.
 
+For the minimal anonymous usage counter, the privacy boundary is strictly 7 fields / `<= 512 B` with no PII, keys, or IP storage, and 1-tap opt-out respected (see [docs/PRIVACY.md](docs/PRIVACY.md) and [docs/SECURITY.md](docs/SECURITY.md)).
+
 How the module routes traffic and stores keys is described in [docs/SECURITY.md](docs/SECURITY.md).

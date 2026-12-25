@@ -1,3 +1,14 @@
 ﻿# Privacy & Transparency
 
-Error reporting is **opt-in and off by default**. When enabled (or when you tap Send), a sanitized report (device model, OS, app state, relay counters; no messages, contacts, phone numbers or tokens) is uploaded to Cloud Firestore project `wgplus-qa`. Nothing else is sent. Analytics and ads are never used. This supersedes any older "zero telemetry" wording. Declining keeps automatic uploads disabled; the consent prompt intentionally re-appears on launch until explicit opt-in so users can still opt in to report blocks or crashes.
+Error reporting is **opt-in and off by default**. When enabled (or when you tap Send), a sanitized report (device model, OS, app state, relay counters; no messages, contacts, phone numbers or tokens) is uploaded to Cloud Firestore project `wgplus-qa`. Outside opt-in error reports and the opt-out minimal anonymous usage counter described below, no telemetry is sent. Ads and third-party analytics SDKs are never used. This supersedes any older "zero telemetry" wording. Declining keeps automatic uploads disabled; the consent prompt intentionally re-appears on launch until explicit opt-in so users can still opt in to report blocks or crashes.
+
+## Minimal Anonymous Usage Counter (Opt-Out)
+
+To count approximate active installs without third-party analytics or ad SDKs, WireGuard Plus includes a minimal anonymous usage counter (**disabled / no-op** until the self-hosted Cloudflare Worker endpoint URL is configured at release time).
+
+- **Strictly 7 fields / <= 512 bytes UTF-8:** `schemaVersion`, `installHash`, `platform`, `appVersion`, `versionCode`, `osMajor`, and `bucketTs`. Zero extra keys, messages, contacts, configs, keys, or identifiers are sent.
+- **Version-rotating `installHash`:** SHA-256 of a local random CSPRNG salt + platform + `appVersion`. It rotates automatically whenever `appVersion` changes and is never tied to a device ID, account, or IP address.
+- **Zero IP/header storage in Worker code & D1:** The self-hosted Cloudflare Workers application code and D1 database do not store or log client IP addresses, `User-Agent`, or request headers. Cloudflare platform invocation logs and tracing are disabled in `wrangler.toml` (`observability.enabled = false`, `invocation_logs = false`, `head_sampling_rate = 0`), and `caches.default` deduplication is PoP-local and active only when served on a custom domain (not `*.workers.dev`).
+- **Automatic retention purge:** Stale rows older than **35 days** are automatically purged by a daily scheduled job.
+- **1-tap opt-out:** Users can disable the counter anytime in Diagnostics (Android & Windows). Opting out immediately clears the local salt and stops all pings.
+- **Doze-friendly & 100% fail-open:** Pings use adaptive `nextPingSec` spacing (`>= 4h`, default `6h`, capped at `24h`) with zero wake locks, zero alarms, and zero polling loops. On `429`, `5xx`, offline, invalid JSON, or an unconfigured endpoint, the client fails open silently and backs off for at least 4 hours.

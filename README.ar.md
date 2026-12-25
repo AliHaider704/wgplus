@@ -175,7 +175,7 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 ```
 
 - **بخصوص تنبيه SmartScreen أو Defender (`!ml`):** لأن المشروع مفتوح المصدر ومجاني بدون شهادة توقيع تجارية مدفوعة، قد يُظهر ويندوز تنبيه SmartScreen عند التشغيل الأول لنسخ Go + Wails الجديدة. الملف **لا يستخدم UPX أو أي أدوات ضغط مشفرة**، ويمكن بناؤه مباشرة من المصدر أو التحقق من سجل البناء الموثّق (SLSA provenance) عبر [`.github/workflows/release-windows.yml`](.github/workflows/release-windows.yml).
-- **شفافية الاتصالات الخارجية (بلا تحليلات؛ إرسال الأخطاء اختياري، انظر docs/PRIVACY.md):** التطبيق لا يتصل بأي خادم تحليلات أو إعلانات؛ جميع اتصالاته الممكنة محصورة بالتالي فقط:
+- **شفافية الاتصالات الخارجية (تقارير أخطاء اختيارية وعداد استخدام مجهول بسيط قابل للإيقاف، انظر [docs/PRIVACY.md](docs/PRIVACY.md)):** التطبيق لا يضم أي تحليلات طرف ثالث أو إعلانات؛ جميع اتصالاته الممكنة محصورة بالتالي فقط:
 
 | الغرض | الوجهة | متى يحدث؟ |
 |-------|--------|-----------|
@@ -185,6 +185,7 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 | تسجيل جهاز Cloudflare WARP مجاني | `https://api.cloudflareclient.com/v0a4471/reg` | فقط عند ضغط **+ توليد WARP مجاني** |
 | التحقق من التحديثات على GitHub | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | عند التشغيل / طلب التحديث |
 | تقارير أخطاء تشخيصية منقّحة (اختياري) | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (قاعدة Cloud Firestore للكتابة فقط) | يدويًا بزر الإرسال، أو تلقائيًا عند الأعطال فقط بعد الموافقة الصريحة (بمعدل محدود) |
+| عداد استخدام مجهول بسيط (إيقاف بنقرة واحدة) | خادم Cloudflare Workers + D1 ذاتي الاستضافة (معطل حتى ضبط الرابط عند الإصدار) | نبضة متكيفة (`>= 4h`، الافتراضي `6h`) ما لم يُوقَف من التشخيص: 7 حقول / `<= 512 B`، تجزئة `installHash` متغيرة مع الإصدار، بلا حفظ لعنوان IP، وفشل آمن بالكامل |
 
 ---
 

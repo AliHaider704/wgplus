@@ -18,9 +18,9 @@ This document states the exact cryptographic, network-isolation, and storage bou
 
 ---
 
-## 2. Outbound Network Transparency (No Analytics; Opt-in Error Reports Only)
+## 2. Outbound Network Transparency (No Analytics; Opt-in Error Reports & Minimal Opt-Out Usage Counter)
 
-WireGuard Plus includes **no analytics SDKs, ad networks, or background crash uploaders without opt-in**. The binaries initiate external network traffic **exclusively** for these explicit purposes:
+WireGuard Plus includes **no third-party analytics SDKs, ad networks, or background crash uploaders without opt-in**. The binaries initiate external network traffic **exclusively** for these explicit purposes:
 
 | Purpose | Destination | Trigger |
 |---------|-------------|---------|
@@ -30,6 +30,7 @@ WireGuard Plus includes **no analytics SDKs, ad networks, or background crash up
 | **4. Optional Free WARP Registration** | `https://api.cloudflareclient.com/v0a4471/reg` (anonymous WireGuard / MASQUE registration) | User clicking **+ Free WARP (AWG 1.5)** |
 | **5. App Update & Release Notes Check** | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` (and `tags/v...` / GitHub redirect fallback) | App launch / manual update check |
 | **6. Optional Sanitized Error Reports** | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (write-only Cloud Firestore; see [PRIVACY.md](PRIVACY.md)) | Manual **Send** button, or automatic on crash/anomaly only after explicit opt-in (rate-limited) |
+| **7. Minimal Anonymous Usage Counter (1-Tap Opt-Out)** | Self-hosted Cloudflare Workers + D1 endpoint (disabled / no-op until configured at release time; see [PRIVACY.md](PRIVACY.md)) | Single adaptive ping (`>= 4h`, default `6h`) unless opted out in Diagnostics: strictly 7 fields / `<= 512 B`, version-rotating `installHash`, zero IP storage, 100% fail-open |
 
 > **Consent Reminder Behavior:** Automatic error uploads remain strictly disabled unless you explicitly opt in (declining persists opt-in as `false`, clears any pending auto payload on Android, and skips non-manual queued items on Windows). On both Android and Windows, the consent prompt intentionally re-appears on launch until explicit opt-in so users stay able to opt in and report blocks or crashes.
 

@@ -169,7 +169,7 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 ```
 
 - **About SmartScreen / Defender heuristic warnings (`!ml`):** As an independent open-source project without a paid commercial Authenticode certificate, new Windows Go + Wails releases can trigger an initial *"Windows protected your PC"* prompt or generic heuristic flag. The binary uses **no UPX or runtime packers** and can be built cleanly from source or verified via GitHub Actions SLSA provenance in [`.github/workflows/release-windows.yml`](.github/workflows/release-windows.yml).
-- **Outbound Network Transparency (opt-in error reports only, see docs/PRIVACY.md):** WireGuard Plus includes no analytics, ad networks, or background crash uploaders without opt-in. Every external connection is strictly one of:
+- **Outbound Network Transparency (opt-in error reports & minimal opt-out usage counter, see [docs/PRIVACY.md](docs/PRIVACY.md)):** WireGuard Plus includes no third-party analytics, ad networks, or background crash uploaders without opt-in. Every external connection is strictly one of:
 
 | Purpose | Destination | Trigger |
 |---------|-------------|---------|
@@ -179,6 +179,7 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 | Anonymous WARP device registration | `https://api.cloudflareclient.com/v0a4471/reg` | Clicking **+ Free WARP (AWG 1.5)** |
 | GitHub release update check | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | Startup / manual update check |
 | Optional sanitized error reports | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (write-only Cloud Firestore) | Manual **Send** button, or automatic on crash/anomaly only after explicit opt-in (rate-limited) |
+| Minimal anonymous usage counter (1-tap opt-out) | Self-hosted Cloudflare Workers + D1 (disabled / no-op until configured at release time) | Adaptive ping (`>= 4h`, default `6h`) unless opted out in Diagnostics: 7 fields / `<= 512 B`, rotating `installHash`, zero IP storage, 100% fail-open |
 
 ---
 
