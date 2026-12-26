@@ -1,3 +1,5 @@
+<p dir="ltr"><strong>English</strong> · <a href="USER_GUIDE.ar.md">العربية</a> · <a href="USER_GUIDE.ru.md">Русский</a> · <a href="USER_GUIDE.fa.md">فارسی</a> · <a href="USER_GUIDE.zh-CN.md">简体中文</a></p>
+
 # End-User Installation & Troubleshooting Guide
 
 **WireGuard Plus** (`v2.2.0`) runs natively on **Windows 10/11 (x64)** (userspace proxy for Telegram chats/media plus an isolated `WireGuardPlusCalls` Wintun adapter scoped strictly to Telegram VoIP CIDRs) and on **Android 5.0+** (rootless via **LSPatch** or rooted via **LSPosed** / **Vector**).
@@ -45,6 +47,7 @@ To bind a client to your encrypted local SOCKS5 listener (`127.0.0.1:48729` with
 - **Sleep/Wake & Network Recovery:** Automatically listens for Windows `WM_POWERBROADCAST` resume events and `NotifyIpInterfaceChange` IP transitions to re-resolve endpoints and restore stale handshakes without tearing down healthy sessions.
 - **Hide to Tray / Start with Windows:** Uses an optional pure-Go `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` registry key (`--minimized`) that needs no Admin elevation.
 - **Copy Diagnostics & GitHub Issues:** Click **Copy Diagnostics** in the app (on Windows or Android) to generate a sanitized diagnostic report ready to paste into the structured [GitHub Bug Report form](../.github/ISSUE_TEMPLATE/bug_report.yml).
+- **In-App Updates & Usage Counter (`v2.2.0`):** Updates are verified against offline dual-key Ed25519 signatures (`SHA256SUMS-windows.txt(.sig)`, `SHA256SUMS-android.txt(.sig)`, and `update-manifest.json(.sig)`). Windows updates safely in place with handle-locked replacement; Android Tier 3 updates use native `PackageInstaller.Session.openWrite()`. You can disable the minimal 7-field anonymous usage counter anytime with one tap in **Diagnostics** (see [PRIVACY.md](PRIVACY.md)).
 
 ### 5. Windows Troubleshooting
 
@@ -111,6 +114,6 @@ Tap **Verify route & calls** (`فحص المسار والمكالمات`) at any
 |---------|-------|----------|
 | **Handshake timed out / Route check failed** | Expired VPN peer keys, or ISP blocking UDP port `51820` | Generate fresh WireGuard credentials, enable the **Client junk preset** under DPI Obfuscation, or choose a peer endpoint on an alternative UDP port (such as `443` or `53`). |
 | **Voice & video calls shows "TCP fallback only"** | Your VPN provider blocks outbound UDP port `53` inside the tunnel or restricts UDP forwarding | Calls still connect over Telegram's TCP reflector fallback through the tunnel; switching to a full-UDP WireGuard peer enables low-latency UDP media. |
-| **WireGuard button does not appear in Proxy Settings** | Module was not embedded or scoped in LSPatch/LSPosed | Re-patch Telegram in LSPatch Portable mode with `WireGuardPlus-1.9.0.apk` (or `-arm64-v8a.apk`) checked under **Embed modules** (or enable Telegram in **Modules** scope). |
+| **WireGuard button does not appear in Proxy Settings** | Module was not embedded or scoped in LSPatch/LSPosed | Re-patch Telegram in LSPatch Portable mode with `WireGuardPlus-2.2.0.apk` (or `-arm64-v8a.apk`) checked under **Embed modules** (or enable Telegram in **Modules** scope). |
 | **Persistent "Continuity Guard Active" notification still appears** | One-time silent continuity is not yet paired/activated, so safe foreground fallback is active | Open **WireGuard Plus**, ensure **Work silently in background without notification** is ON, tap **Activate protection & battery exemptions now**, and complete the one-time 6-digit Wireless Debugging pairing (or grant Root). |
 | **Wireless Debugging option missing** | Developer Options are hidden | Open Android **Settings -> About phone -> Software information**, tap **Build number** 7 times, then tap **Activate protection & battery exemptions now** inside WireGuard Plus again. |

@@ -1,4 +1,6 @@
-﻿# Privacy & Transparency
+﻿<p dir="ltr"><strong>English</strong> · <a href="PRIVACY.ar.md">العربية</a> · <a href="PRIVACY.ru.md">Русский</a> · <a href="PRIVACY.fa.md">فارسی</a> · <a href="PRIVACY.zh-CN.md">简体中文</a></p>
+
+# Privacy & Transparency
 
 Error reporting is **opt-in and off by default**. When enabled (or when you tap Send), a sanitized report (device model, OS, app state, relay counters; no messages, contacts, phone numbers or tokens) is uploaded to Cloud Firestore project `wgplus-qa`. Outside opt-in error reports and the opt-out minimal anonymous usage counter described below, no telemetry is sent. Ads and third-party analytics SDKs are never used. This supersedes any older "zero telemetry" wording. Declining keeps automatic uploads disabled; the consent prompt intentionally re-appears on launch until explicit opt-in so users can still opt in to report blocks or crashes.
 

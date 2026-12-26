@@ -13,8 +13,9 @@
 
 **WireGuard & AmneziaWG 1.5 inside Telegram only - bypass blocks and DPI throttling on Windows (userspace chat/media with zero VPN/Tailscale conflict, Portable ready, plus isolated Telegram-only call routing) and Android (zero root, keeps Android's VPN slot free) with encrypted voice & video calls.**
 
+<p dir="ltr"><strong>English</strong> · <a href="README.ar.md">العربية</a> · <a href="README.ru.md">Русский</a> · <a href="README.fa.md">فارسی</a> · <a href="README.zh-CN.md">简体中文</a></p>
+
 <p dir="ltr">
-  <a href="README.ar.md">العربية (Arabic)</a> ·
   <a href="https://github.com/AliHaider704/wgplus/releases/latest">Download Windows / Android</a> ·
   <a href="docs/COMPARISON.md">Compare vs Proxies &amp; VPNs</a> ·
   <a href="docs/USER_GUIDE.md">User Guide</a>
@@ -24,9 +25,9 @@
 
 ---
 
-[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml/badge.svg?branch=qa/v2.1.3-cloud-verify)](https://github.com/AliHaider704/wgplus/actions/runs/47700447930) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
+[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://img.shields.io/badge/Firebase%20Test%20Lab-8%2F8%20Passed%20(v2.2.0)-1F6F54?style=flat-square)](https://github.com/AliHaider704/wgplus/actions/runs/51809713253) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
 
-> **Firebase Test Lab Status (`v2.1.3`):** **Passed (`8/8` instrumentation tests)** on real OEM devices (`houji` Xiaomi Android 15 / API 35 & `b8q` Samsung Android 17 / API 37) in [Run #47700447930](https://github.com/AliHaider704/wgplus/actions/runs/47700447930), alongside full 7/7 CI pass ([Run #47700447886](https://github.com/AliHaider704/wgplus/actions/runs/47700447886)) and local hybrid hardware verification (`109` Go tests + live Cloudflare matrix, `51` Windows tests, `71/71` Android JUnit).
+> **Release Verification (`v2.2.0` / `versionCode 30`):** **Firebase Test Lab passed (`8/8` instrumentation tests)** on real OEM phones (`houji` Xiaomi Android 15 / API 35 and `b8q` Samsung Android 17 / API 37) in [Run #51809713253](https://github.com/AliHaider704/wgplus/actions/runs/51809713253). **CI passed `8/8` jobs** in [Run #51812934322](https://github.com/AliHaider704/wgplus/actions/runs/51812934322) (Go `1.27.5` `-race`, Windows desktop runtime tests, `166/166` Android Debug and Release JUnit tests, strict `16 KB` `0x4000` ELF audit, API `28/31/34/35` emulator matrix, Python audits, and Worker tests).
 
 ## Downloads (`v2.2.0`)
 
@@ -38,7 +39,7 @@
 | **Android ARMv7 (`7.14 MB`)** | [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) | Android 5.0+ (armeabi-v7a) | 32-bit Android devices |
 | **Android Universal (`13.16 MB`)** | [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) | Android 5.0+ (arm64 + armv7a) | Universal fallback + auto-updater compatible |
 
-Verify any download against [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([Ed25519 `.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig)), watch the [Walkthrough Video (`MP4`)](https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4), or join our [Official Telegram Channel](https://t.me/wgplus_official).
+Verify downloads against [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig)), [`SHA256SUMS-android.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt.sig)), and [`update-manifest.json`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json.sig)), signed offline with dual-key Ed25519. You can also watch the [Walkthrough Video (`MP4`)](https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4) or join the [Official Telegram Channel](https://t.me/wgplus_official).
 
 ---
 
@@ -123,9 +124,13 @@ flowchart LR
 ## Core Capabilities
 
 - **True App-Level Isolation (Zero Android VPN Slot, Zero Tailscale Conflict):** Runs `wireguard-go` + `gVisor` in userspace (`desktopMode` tunes `8192`-deep netstack queues, `128`-packet batching, and `16 MB` TCP windows on PC) so OS traffic outside Telegram never enters the tunnel.
-- **AmneziaWG 1.0 / 1.5 (`I1`-`I5`) & Smart Cloudflare 2026 Engine (`MASQUE` + `WARP`, `v2.1.3`):** Supports `Jc`/`Jmin`/`Jmax`, `S1`-`S4`, `H1`-`H4`, AmneziaWG 1.5 CPS signature packets (`I1`-`I5` QUIC mimicry), single-step atomic Cloudflare MASQUE (`CurveP256` with per-endpoint TLS caches, `:443` edge priority, dedicated UDP/ICMP priority queues cutting Calls ping to `47-69 ms`, `1280` non-nested PMTUD / `<= 1240` nested safety, and automatic `HTTP/2` TCP fallback), `TCPRecovery(0)` + `NewReno`, `188.114.96-99.*` WARP recognition, `v0a4471` paced registration, unbiased multi-metric Smart Auto with bidirectional switchback and network-scoped cooldowns, and unified `Auto (4x)` multi-channel striping.
-- **Android MTProto Speed Booster, Scoped Battery Continuity & Epoch Lifecycle (`v2.1.3`):** Unlocks balanced MTProto chunk sizing and parallel DC pre-warming (`WgSpeedBooster` / `WgSpeedHooks`), includes a feature-only external speed conflict scanner, scopes battery/daemon exemptions strictly to active hooked clients with selective `DEEP_APPOPS` revocation, adds process-wide monotonic epoch Connecting/Cancel/Dismiss/Reopen state machines (`WgTunnelStateMachine` on Android + Wails tray/app lifecycle on Windows) with zero Main-Looper bridge I/O, and delivers comprehensive forensic diagnostics across Go, Android, and Windows.
-- **Armored Loopback & Keystore Security (`v1.9.0`):** On Windows, combines an `iphlpapi` Process Firewall + `WinVerifyTrust` Authenticode verification, per-install random RFC 1929 SOCKS5 credentials, and strict fail-closed Kill Switch. On Android, enforces RFC 1929 SOCKS5 auth, caller signing-certificate verification in `KeepaliveStatusProvider`, fail-closed `WgKeystoreCrypto` (`AndroidKeyStore` / `0600` AES-256-GCM fallback, never plaintext), port `9` blackhole Kill Switch fallback, and passphrase-encrypted `.wgplus` exports flagged `IS_SENSITIVE`.
+- **AmneziaWG 1.0 / 1.5 (`I1`-`I5`) & Smart Cloudflare Engine (`MASQUE` + `WARP`):** Supports `Jc`/`Jmin`/`Jmax`, `S1`-`S4`, `H1`-`H4`, AmneziaWG 1.5 CPS signature packets (`I1`-`I5` QUIC mimicry), single-step atomic Cloudflare MASQUE (`CurveP256` with per-endpoint TLS caches, `:443` edge priority, dedicated UDP/ICMP priority queues cutting Calls ping to `47-69 ms`, `1280` non-nested PMTUD / `<= 1240` nested safety, and automatic `HTTP/2` TCP fallback), `TCPRecovery(0)` + `NewReno`, `188.114.96-99.*` WARP recognition, `v0a4471` paced registration, unbiased multi-metric Smart Auto with bidirectional switchback and network-scoped cooldowns, and unified `Auto (4x)` multi-channel striping.
+- **Go `1.27.5` Engine & `16 KB` Page-Size Compliance (`v2.2.0`):** Shared Go core upgraded to `go 1.27.5` with strict `16 KB` (`0x4000`) ELF `PT_LOAD` alignment on all 64-bit Android native libraries (`libgojni.so`, `libconscrypt_jni.so`, `libspake2.so`).
+- **Instant Reconnect, Hub Leases & Battery Hygiene (`v2.2.0`):** Uses monotonic `CLOCK_BOOTTIME` hub leases with `WGP1 v2` epoch fencing, App-Freezer recovery, API 28-guarded network handoff, and tuned Go GC (`SetGCPercent(100)`, `SetMemoryLimit(96 MiB)`). Preserves Telegram caches (`acache`, `stickers`, `emoji`, `tcache`, `video_cache`) and uses relaxed background intervals (`>= 180s/300s`).
+- **Android MTProto Speed Booster, Scoped Continuity & Epoch Lifecycle:** Balances MTProto chunk sizing and parallel DC pre-warming (`WgSpeedBooster` / `WgSpeedHooks`), scans for conflicting third-party speed modules, scopes battery and daemon exemptions strictly to active hooked clients with selective `DEEP_APPOPS` revocation, and runs monotonic epoch Connecting/Cancel/Dismiss/Reopen state machines (`WgTunnelStateMachine` on Android and Wails tray/app lifecycle on Windows) with zero Main-Looper bridge I/O.
+- **Keystore Continuity, Armored Loopback & Private Diagnostics (`v2.2.0`):** On Windows, combines an `iphlpapi` Process Firewall, `WinVerifyTrust` Authenticode verification (with safe `8.3` short-path normalization via `GetLongPathNameW`), per-install random RFC 1929 SOCKS5 credentials, handle-locked `ApplySelfUpdate`, Admin-ACL `/RL HIGHEST` autostart boundaries, and a fail-closed Kill Switch. On Android, enforces RFC 1929 SOCKS5 auth, caller signing-certificate checks in `KeepaliveStatusProvider`, `WgKeystoreCrypto` continuity (never wipes the Keystore alias on transient TEE errors, with `0600` AES-256-GCM fallback), binary `0600` daemon `WRITE_FILE` IPC, `enc:m1:` AAD encrypted sync mirrors, bounded `2x512KB` private JSONL crash logs, port `9` blackhole Kill Switch fallback, and passphrase-encrypted `.wgplus` exports flagged `IS_SENSITIVE`.
+- **Enforced Dual-Key Ed25519 Updater (`v2.2.0` Minimum):** Offline-signed `update-manifest.json` sets a monotonic `minSupportedVersion` floor (`v2.2.0` / `versionCode 30` minimum), verified with `bcprov-jdk15to18:1.87` and `conscrypt-android:2.10.0`. Android installs Tier 3 updates via native `PackageInstaller.Session.openWrite()` (zero `FileProvider`), and Windows applies handle-locked in-place updates.
+- **Minimal Opt-Out Usage Counter (`v2.2.0`):** Sends a single Doze-friendly adaptive ping (`>= 4h`, default `6h`, capped at `24h`) with strictly 7 fields / `<= 512 B`, version-rotating `installHash`, zero IP/header storage in Worker code and D1, 1-tap opt-out in Diagnostics, and 100% fail-open behavior (see [docs/PRIVACY.md](docs/PRIVACY.md)).
 - **Sovereign 24/7 Sensor Engine & 0ms Instant Wake (`v2.0.3`):** Keeps sessions hot via proactive 115s background rekeys while sleeping at 0% CPU when offline, pre-warms `tgnet` on Android screen-on/unlock and Windows Modern Standby display-on (`GUID_CONSOLE_DISPLAY_STATE`), disables Windows 11 EcoQoS throttling for the background tunnel, eliminates the "Waiting for network" wake flash on verified hot tunnels, auto-caps nested VPN MTU to `1200`, and offers a 1-tap `tg://socks` bind for unpatched/non-root standalone users.
 - **Voice & Video Calls Protected (`v2.0.3`):** On Android, creates dedicated per-endpoint local `127.0.0.1` UDP/TCP VoIP relays (`voip_relay.go`) with RFC 5389/5766 STUN/TURN TCP-to-UDP bridging and simultaneous fallback clones directly inside the encrypted tunnel with P2P suppressed. On Windows, the embedded `WireGuardPlusCalls` Wintun L3 adapter (`v0.14.1`) carries `tgcalls` UDP/NAT packets strictly for Telegram's 9 call IPv4 CIDRs (filtering LAN/NetBIOS noise) with `Calls -> Peer-to-Peer: Nobody` enabled inside Telegram Desktop for full IP privacy.
 - **Zero-Touch Dynamic Auto-MTU (`v2.0.3`):** Boots safely at `1280` (or `1200` when nested inside another VPN), auto-calibrates live inner MTU in-place (`1280..1420` aligned on 16-byte WireGuard boundaries via `DF=1` ICMP probes while honoring Cloudflare WARP's `1280` cap and `S4` overhead) without dropping sockets, and automatically recalibrates or steps down across Wi-Fi/cellular switches, wake recovery, and TX stalls.
@@ -186,7 +191,7 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 ## Building from Source
 
 ```powershell
-# 1. Windows Desktop (Go 1.26+ & Wails v2.17.1): runs Go tests + builds dist/*.exe & Portable.zip
+# 1. Windows Desktop (Go 1.27.5 & Wails v2.17.1): runs Go tests + builds dist/*.exe & Portable.zip
 powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 
 # 2. Android Engine & APK (Go + NDK + gomobile + JDK 21 + Android SDK): outputs dist/*.apk
@@ -219,6 +224,8 @@ docs/           User guide, comparison, architecture, build guide, security mode
 - [Security & Privacy Model](docs/SECURITY.md)
 - [Changelog](CHANGELOG.md)
 - [Contributing & Open Tasks](CONTRIBUTING.md)
+- [Privacy & Transparency](docs/PRIVACY.md)
+- [FAQ](docs/FAQ.md)
 - [Reporting Vulnerabilities](SECURITY.md)
 
 ---

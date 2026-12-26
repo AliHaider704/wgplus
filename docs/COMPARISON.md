@@ -1,3 +1,5 @@
+<p dir="ltr"><strong>English</strong> · <a href="COMPARISON.ar.md">العربية</a> · <a href="COMPARISON.ru.md">Русский</a> · <a href="COMPARISON.fa.md">فارسی</a> · <a href="COMPARISON.zh-CN.md">简体中文</a></p>
+
 # WireGuard Plus vs Proxies & System VPNs
 
 If Telegram is blocked, throttled, or inspected by your ISP (common in **Iran, Iraq, Jordan**, and other networks using Deep Packet Inspection), there are several ways to restore access on both Windows PCs and Android phones. Each approach has real trade-offs.

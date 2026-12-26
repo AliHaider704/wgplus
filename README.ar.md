@@ -11,13 +11,14 @@
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D4?style=flat-square&logo=windows&logoColor=white)](https://github.com/AliHaider704/wgplus/releases/latest)
 [![Android 5.0+](https://img.shields.io/badge/Android-5.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/AliHaider704/wgplus/releases/latest)
 
-**نفق WireGuard و AmneziaWG 1.5 داخل تيليجرام فقط - لتجاوز الحجب وفحص الحزم (DPI) على ويندوز (بدون تعارض مع Tailscale أو الشبكات الأخرى، وبوضع محمول كامل، مع عزل مسار المكالمات لتيليجرام فقط) وعلى أندرويد (بدون روت وبدون استهلاك خانة الـ VPN) مع تمرير المكالمات الصوتية والمرئية.**
+**نفق WireGuard وAmneziaWG 1.5 داخل تيليجرام فقط - لتجاوز الحجب وخنق فحص الحزم العميق (DPI) على ويندوز (محادثات ووسائط في مساحة المستخدم دون أي تعارض مع Tailscale أو شبكات VPN الأخرى، ودعم الوضع المحمول، وتوجيه معزول لمكالمات تيليجرام فقط) وعلى أندرويد (دون روت ومع إبقاء خانة VPN فارغة) مع مكالمات صوتية ومرئية مشفرة.**
+
+<p dir="ltr"><a href="README.md">English</a> · <strong>العربية</strong> · <a href="README.ru.md">Русский</a> · <a href="README.fa.md">فارسی</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
 <p dir="ltr">
-  <a href="README.md">English</a> ·
-  <a href="https://github.com/AliHaider704/wgplus/releases/latest">Download Windows / Android</a> ·
-  <a href="docs/COMPARISON.md">Compare vs Proxies &amp; VPNs</a> ·
-  <a href="docs/USER_GUIDE.md">User Guide</a>
+  <a href="https://github.com/AliHaider704/wgplus/releases/latest">تحميل ويندوز / أندرويد</a> ·
+  <a href="docs/COMPARISON.ar.md">المقارنة مع البروكسيات والـ VPN</a> ·
+  <a href="docs/USER_GUIDE.ar.md">دليل المستخدم</a>
 </p>
 
 </div>
@@ -26,79 +27,79 @@
 
 <div dir="rtl">
 
-[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://github.com/AliHaider704/wgplus/actions/workflows/firebase-test-lab.yml/badge.svg?branch=qa/v2.1.3-cloud-verify)](https://github.com/AliHaider704/wgplus/actions/runs/47700447930) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
+[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://img.shields.io/badge/Firebase%20Test%20Lab-8%2F8%20Passed%20(v2.2.0)-1F6F54?style=flat-square)](https://github.com/AliHaider704/wgplus/actions/runs/51809713253) [QA Pipeline](docs/QA_PIPELINE.md) | [الخصوصية](docs/PRIVACY.ar.md) | [الأسئلة الشائعة](docs/FAQ.ar.md)
 
-> **حالة Firebase Test Lab (`v2.1.3`):** **ناجح (`8/8` اختبارات) على أجهزة حقيقية** (`houji` شاومي أندرويد 15 / API 35 و`b8q` سامسونج أندرويد 17 / API 37) في [التشغيل #47700447930](https://github.com/AliHaider704/wgplus/actions/runs/47700447930)، مع نجاح كامل `7/7` في [تشغيل CI #47700447886](https://github.com/AliHaider704/wgplus/actions/runs/47700447886) والتحقق المحلي على الأجهزة الفعلية (`109` اختبارات Go، و`51` اختبار ويندوز، و`71/71` اختبارات أندرويد).
+> **التحقق من الإصدار (`v2.2.0` / `versionCode 30`):** اجتاز التطبيق اختبارات **Firebase Test Lab (`8/8` اختبارات تكامل)** على هواتف حقيقية (`houji` شاومي أندرويد 15 / API 35 و`b8q` سامسونج أندرويد 17 / API 37) في [التشغيل #51809713253](https://github.com/AliHaider704/wgplus/actions/runs/51809713253). كما اجتاز **CI جميع المهام (`8/8`)** في [التشغيل #51812934322](https://github.com/AliHaider704/wgplus/actions/runs/51812934322) (اختبارات Go `1.27.5` مع `-race`، واختبارات تشغيل ويندوز، و`166/166` اختبار JUnit لأندرويد لنسختي Debug وRelease، وتدقيق محاذاة `16 KB` `0x4000` لملفات ELF، ومصفوفة محاكيات API `28/31/34/35`، وتدقيقات Python، واختبارات الـ Worker).
 
 ## التحميل (`v2.2.0`)
 
-| المنصة | رابط التحميل | المتطلبات | الملاحظات |
-|--------|--------------|-----------|-----------|
-| **ويندوز (ملف `.exe` مفرد، `22.31 MB`)** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) | ويندوز 10/11 (x64) | تشغيل مباشر، تشفير DPAPI، أيقونة شريط النظام، توجيه معزول للمكالمات |
-| **ويندوز المحمول (`.zip`، `8.65 MB`)** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) | ويندوز 10/11 (x64)، فلاش/مجلد | يحتوي `portable.flag`، حفظ محلي كامل بدون AppData |
-| **أندرويد ARM64 (`7.04 MB` - موصى به)** | [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) | أندرويد 5.0+ (arm64-v8a) | بدون روت عبر LSPatch أو التطبيق المستقل، أو بالروت عبر LSPosed / Vector |
-| **أندرويد ARMv7 (`7.14 MB`)** | [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) | أندرويد 5.0+ (armeabi-v7a) | للأجهزة ذات معمارية 32 بت |
-| **أندرويد الشاملة (`13.16 MB`)** | [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) | أندرويد 5.0+ (arm64 + armv7a) | نسخة شاملة متوافقة مع التحديثات التلقائية |
+| المنصة | التحميل | المتطلبات | الملاحظات |
+|--------|---------|-----------|-----------|
+| **ويندوز (ملف `.exe` مفرد، `22.31 MB`)** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) | ويندوز 10/11 (x64) | ملف تنفيذي واحد، خزنة DPAPI، أيقونة شريط النظام، توجيه معزول لمكالمات تيليجرام |
+| **ويندوز المحمول (`.zip`، `8.65 MB`)** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) | ويندوز 10/11 (x64)، فلاش/مجلد | يتضمن `portable.flag`، دون أي كتابة في AppData |
+| **أندرويد ARM64 (`7.04 MB`، موصى به)** | [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) | أندرويد 5.0+ (arm64-v8a) | دون روت عبر LSPatch/المصاحب أو بالروت عبر LSPosed / Vector |
+| **أندرويد ARMv7 (`7.14 MB`)** | [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) | أندرويد 5.0+ (armeabi-v7a) | أجهزة أندرويد بمعمارية 32 بت |
+| **أندرويد الشاملة (`13.16 MB`)** | [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) | أندرويد 5.0+ (arm64 + armv7a) | نسخة شاملة احتياطية ومتوافقة مع المحدّث التلقائي |
 
-تحقق من تطابق الملفات عبر [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([توقيع Ed25519 `.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig))، أو شاهد [فيديو الشرح (`MP4`)](https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4)، أو انضم إلى [قناة تيليجرام الرسمية](https://t.me/wgplus_official).
+تحقق من الملفات مقابل [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig)) و[`SHA256SUMS-android.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt.sig)) و[`update-manifest.json`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json.sig))، الموقّعة خارج الشبكة بمفتاحَي Ed25519 مزدوجين. يمكنك أيضًا مشاهدة [فيديو الشرح (`MP4`)](https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4) أو الانضمام إلى [قناة تيليجرام الرسمية](https://t.me/wgplus_official).
 
 ---
 
-## لماذا نفق وايرجارد بلس؟
+## لماذا وايرجارد بلس؟
 
-في الدول التي يُحجب فيها تيليجرام أو يخضع لفحص الحزم العميق مثل **العراق وإيران والأردن** والشبكات المقيدة المشابهة، يضطر المستخدم عادةً للاختيار بين حلّين ناقصين:
+في المناطق التي يُحجب فيها تيليجرام أو يخضع لتقييد عبر فحص الحزم العميق (مثل **إيران والعراق والأردن** والشبكات المقيدة المماثلة)، يكتفي المستخدمون عادةً بخيارين ناقصين:
 
-- **بروكسيات تيليجرام المجانية (MTProto / SOCKS5):** تُحجب بسرعة، تفرض قنوات إعلانية، لا تصمد أمام الـ DPI، وغالبًا ما تفشل في المكالمات الصوتية والمرئية أو تكشف عنوانك الحقيقي.
-- **تطبيقات VPN للنظام كله:** تنصّب تعريفات Wintun أو تشغل خانة الـ VPN الوحيدة (فتتعارض مع Tailscale أو AdGuard أو VPN العمل)، وتبطئ المتصفح والألعاب والتطبيقات المحلية.
+- **بروكسيات MTProto / SOCKS5 العامة:** تحترق سريعًا، وتحقن قنوات دعائية، وتسقط أمام DPI، وتنقطع في المكالمات الصوتية والمرئية أو تكشف عنوان IP الخاص بك.
+- **تطبيقات VPN على مستوى النظام:** تثبّت تعريفات Wintun أو تشغل خانة VPN الوحيدة في أندرويد (مما يعطل Tailscale أو AdGuard أو VPN العمل)، وتبطئ التطبيقات المحلية والألعاب، وتفرض التبديل المتكرر بين الاتصال والفصل.
 
-**نفق وايرجارد بلس** يحل المشكلتين بتشغيل محرك **WireGuard + AmneziaWG 1.5** (`wireguard-go` + `gVisor`) في مساحة المستخدم لتيليجرام فقط:
+يعالج **وايرجارد بلس** الحالتين عبر تشغيل محرك **WireGuard + AmneziaWG 1.5** في مساحة المستخدم (`wireguard-go` + `gVisor` netstack) حصريًا لتيليجرام:
 
 | الميزة | وايرجارد بلس (ويندوز + أندرويد) | تطبيق VPN للنظام | بروكسي MTProto / SOCKS5 |
 |--------|:--------------------------------:|:----------------:|:-----------------------:|
-| **يمرر تيليجرام فقط (الألعاب والمتصفح والتطبيقات البنكية لا تتأثر)** | **نعم** | بصعوبة حسب الاستثناءات | نعم (المحادثات فقط) |
-| **بدون روت على أندرويد / بدون استهلاك خانة VPN أو تعارض Tailscale** | **نعم** (توجيه معزول لتيليجرام فقط على ويندوز) | لا | نعم |
-| **دعم تعدد نسخ ويندوز (تيليجرام المحمول، AyuGram، 64Gram، Unigram)** | **نعم** | استثناءات يدوية محدودة | يدوي لكل نسخة |
-| **مكالمات صوتية ومرئية مشفرة (محول Wintun معزول لويندوز + ممرّات `127.0.0.1` لأندرويد)** | **نعم** | نعم | غير مستقر / ينقطع |
-| **تمويه AmneziaWG 1.5 (`I1`-`I5` QUIC) و WARP و DoH مشفر** | **نعم** | نادر | لا |
-| **مانع تسريب صارم + جدار حماية `iphlpapi` و Authenticode (لويندوز)** | **نعم** | للنظام كله | لا |
-| **بدون قنوات إعلانية أو إجبار اشتراك** | **نعم** | نعم | منتشر في البروكسيات |
+| **يمرر تيليجرام فقط (المتصفح والألعاب والمصارف دون مساس)** | **نعم** | عبر استثناءات تجزئة فقط | نعم (المحادثات فقط) |
+| **يبقي خانة VPN وTailscale حرة (دون روت على أندرويد)** | **نعم** (مسارات معزولة لتيليجرام فقط على ويندوز) | لا | نعم |
+| **دعم تعدد نسخ ويندوز (تيليجرام المحمول، AyuGram، 64Gram، Unigram)** | **نعم** | قواعد لكل ملف تنفيذي إن توفرت | يدوي لكل تطبيق |
+| **مكالمات صوتية ومرئية مشفرة (محول Wintun L3 لويندوز + ممرّات `127.0.0.1` لأندرويد)** | **نعم** | نعم | غير موثوق / ينقطع |
+| **تمويه AmneziaWG 1.5 (`I1`-`I5` محاكاة QUIC)، وWARP وDoH مشفر** | **نعم** | نادر | لا |
+| **قاطع اتصال صارم + جدار حماية `iphlpapi` وAuthenticode (ويندوز)** | **نعم** | على مستوى النظام | لا |
+| **صفر قنوات إعلانية / صفر إعلانات بروكسي** | **نعم** | نعم | كثيرًا ما تُحقن بإعلانات |
 
-اقرأ المقارنة التقنية الكاملة في [صفحة المقارنة (بالإنجليزية)](docs/COMPARISON.md).
+راجع التفصيل الكامل في [وايرجارد بلس مقابل البروكسيات وتطبيقات الـ VPN](docs/COMPARISON.ar.md).
 
 ---
 
 ## لقطات الشاشة والعرض التوضيحي
 
-### نسخة ويندوز (Windows Desktop)
+### ويندوز المكتبي
 
 <div align="center">
-  <img src="docs/assets/windows-showcase.png" alt="لقطات شاشة WireGuard Plus على ويندوز - النفق والمكالمات، جدار الحماية والوضع الفاتح، AmneziaWG 1.5، والواجهة العربية" width="100%" />
+  <img src="docs/assets/windows-showcase.png" alt="لقطات شاشة WireGuard Plus لسطح مكتب ويندوز - النفق والمكالمات، الوضع الفاتح وحارس العمليات، AmneziaWG 1.5 وWARP، والواجهة العربية RTL" width="100%" />
 </div>
 
 <details>
-<summary><strong>عرض متحرك لواجهة ويندوز (التشغيل بدون مسؤول، تمويه AWG 1.5، الوضع الفاتح، QR والعربية)</strong></summary>
+<summary><strong>عرض متحرك لواجهة ويندوز (تشغيل دون صلاحيات مسؤول، AWG 1.5، الوضع الفاتح، QR والعربية RTL)</strong></summary>
 
 <div align="center">
   <br />
-  <img src="docs/assets/windows-demo.gif" alt="عرض متحرك لواجهة ويندوز WireGuard Plus" width="840" />
+  <img src="docs/assets/windows-demo.gif" alt="عرض متحرك لواجهة WireGuard Plus على ويندوز" width="840" />
   <br />
-  <sub>تفضّل الفيديو عالي الدقة؟ شاهد أو حمّل <a href="https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4">WireGuardPlus-Windows-Walkthrough.mp4</a>.</sub>
+  <sub>تفضّل فيديو 720p أوضح؟ حمّل أو شاهد <a href="https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4">WireGuardPlus-Windows-Walkthrough.mp4</a>.</sub>
 </div>
 
 </details>
 
-### نسخة أندرويد (داخل تيليجرام)
+### أندرويد (داخل التطبيق)
 
 <div align="center">
-  <img src="docs/assets/screenshots-showcase.png" alt="لقطات شاشة أندرويد WireGuard Plus" width="100%" />
+  <img src="docs/assets/screenshots-showcase.png" alt="لقطات شاشة WireGuard Plus على أندرويد - الاستمرارية الصامتة، ضوابط النفق، وتمويه AmneziaWG DPI" width="100%" />
 </div>
 
 <details>
-<summary><strong>عرض متحرك لواجهة أندرويد (الوضع الداكن والفاتح، DNS المشفر، وتمويه AmneziaWG)</strong></summary>
+<summary><strong>عرض متحرك لواجهة أندرويد (الوضعان الداكن والفاتح، DNS المشفر، AmneziaWG)</strong></summary>
 
 <div align="center">
   <br />
-  <img src="docs/assets/demo.gif" alt="عرض متحرك لتطبيق أندرويد WireGuard Plus" width="380" />
+  <img src="docs/assets/demo.gif" alt="عرض تفاعلي لواجهة WireGuard Plus على أندرويد" width="380" />
 </div>
 
 </details>
@@ -111,116 +112,136 @@
 
 ```mermaid
 flowchart LR
-    WIN["نسخ تيليجرام على ويندوز<br/>(Telegram Desktop / Portable /<br/>AyuGram / 64Gram / Unigram)"] -->|"127.0.0.1 SOCKS5 + RFC 1929<br/>(جدار حماية iphlpapi)"| GS["محرك gVisor Netstack +<br/>wgbridge-go المشترك"]
-    AND["تطبيق تيليجرام على أندرويد<br/>(Telegram / Telegram Plus)"] -->|"بروكسي محلي داخل العملية<br/>(المحادثات والوسائط و tgcalls)"| GS
-    GS -->|"WireGuard + AmneziaWG 1.5<br/>(تمويه I1-I5 + DoH)"| EP["خادمك الخاص أو WARP<br/>(نفق مشفر بالكامل)"]
-    OTHER["الألعاب، المتصفح، البنوك،<br/>Tailscale و AdGuard"] -->|"اتصال مباشر /<br/>VPN النظام الحالي"| NET["الإنترنت الاعتيادي<br/>(بدون أي تعارض)"]
+    WIN["نسخ تيليجرام على ويندوز<br/>(Telegram Desktop / Portable /<br/>AyuGram / 64Gram / Unigram)"] -->|"127.0.0.1 SOCKS5 + RFC 1929<br/>(جدار عمليات iphlpapi)"| GS["gVisor Netstack +<br/>محرك wgbridge-go"]
+    AND["مضيف أندرويد<br/>(Telegram / Telegram Plus)"] -->|"SOCKS5 داخل العملية<br/>(المحادثات، الوسائط و tgcalls)"| GS
+    GS -->|"WireGuard + AmneziaWG 1.5<br/>(تمويه I1-I5 + DoH)"| EP["خادمك أو WARP<br/>(نفق مشفر)"]
+    OTHER["الألعاب، المتصفحات، المصارف،<br/>Tailscale و AdGuard"] -->|"اتصال مباشر /<br/>VPN النظام الحالي"| NET["الإنترنت العادي<br/>(دون تعارض)"]
 ```
 
 <div dir="rtl">
 
-- **ويندوز:** يكتشف تلقائيًا نسخ **Telegram Desktop** و**النسخ المحمولة Portable** و**AyuGramDesktop** و**64Gram** و**Unigram** و**Forkgram**، ويمرر المحادثات والوسائط عبر `127.0.0.1` المحمي بجدار عمليات `iphlpapi` والتحقق الرقمي Authenticode، بينما يوجّه المكالمات الصوتية والمرئية عبر محول Wintun معزول (`WireGuardPlusCalls`) مقتصر حصريًا على نطاقات تيليجرام الرسمية التسعة (`IPv4`) دون المساس بالمتصفح أو الألعاب أو Tailscale.
-- **أندرويد:** يندمج مباشرة داخل **تيليجرام الرسمي** (`org.telegram.messenger` و`.beta` و`.web`)، و**تيليجرام بلس** (`org.telegram.plus`)، و**Nagram** (`xyz.nextalone.nagram`)، و**AyuGram** (`com.radolyn.ayugram`)، و**Telegraph** (`ir.ilmili.telegraph` و`ir.p2021.telegraph`)، و**Telegram Gold** (`org.telegram.gold`)، و**Telegram X** (`org.thunderdog.challegram`)، وأي عميل مبني على `ApplicationLoader` بخطافات آمنة (`XC_MethodHook`) ليعمل عبر LSPosed / Vector / LSPatch ويتعايش مع الإضافات مثل **TeleVip** بدون تعارض.
+- **ويندوز:** يكتشف نسخ تيليجرام المثبتة والمحمولة (`Telegram.exe` و`AyuGram.exe` و`64Gram.exe` و`Unigram.exe` و`Forkgram.exe`)، ويمرر المحادثات والوسائط عبر `127.0.0.1` SOCKS5 المحمي بجدار عمليات `iphlpapi` والتحقق الرقمي Authenticode، ويوجه المكالمات الصوتية والمرئية عبر محول Wintun L3 معزول باسم `WireGuardPlusCalls` (`10.254.254.2/30`) مقتصر حصريًا على نطاقات IPv4 الرسمية التسعة لمكالمات تيليجرام، مما يبقي المتصفحات والألعاب وTailscale وتطبيقات VPN الأخرى دون مساس.
+- **أندرويد:** يندمج مباشرة داخل **تيليجرام** (`org.telegram.messenger` و`.beta` و`.web`)، و**تيليجرام بلس** (`org.telegram.plus`)، و**Nagram** (`xyz.nextalone.nagram`)، و**AyuGram** (`com.radolyn.ayugram`)، و**Telegraph** (`ir.ilmili.telegraph` و`ir.p2021.telegraph`)، و**Telegram Gold** (`org.telegram.gold`)، و**Telegram X** (`org.thunderdog.challegram`)، والتفرعات الأخرى المبنية على `ApplicationLoader` عبر خطافات `XC_MethodHook` غير تدميرية (LSPosed / Vector / LSPatch) بحيث يتعايش بانسجام مع وحدات أخرى مثل **TeleVip**.
 
 > مشروع مجتمعي غير رسمي، وليس تابعًا لتيليجرام أو WireGuard أو Cloudflare أو Amnezia.
 
 ---
 
-## المميزات الأساسية
+## القدرات الأساسية
 
-- **عزل حقيقي داخل تيليجرام (بدون خانة VPN أو تعارض الشبكات):** يشغّل `wireguard-go` و`gVisor` في مساحة المستخدم (`desktopMode` يرفع طوابير النفق إلى `8192` وتجميع `128` حزمة ونوافذ TCP حتى `16 MB` على الكمبيوتر) بحيث لا يمر أي تطبيق آخر عبر النفق.
-- **تمويه AmneziaWG 1.0 / 1.5 (`I1`-`I5`) ومحرك Cloudflare 2026 الذكي (`MASQUE` + `WARP`، `v2.1.3`):** دعم كامل لقيم `Jc`/`Jmin`/`Jmax` و`S1`-`S4` و`H1`-`H4` وحزم التوقيع `I1`-`I5` (محاكاة QUIC)، وتسجيل MASQUE بخطوة واحدة (`CurveP256` مع ذاكرة TLS معزولة لكل خادم وتقديم المنفذ `:443`، وفصل طوابير أولوية UDP/ICMP لتقليص بنغ المكالمات إلى `47-69 ms`، وسقف `1280` مع PMTUD أو `<= 1240` عند التداخل وخط رجعة تلقائي عبر `HTTP/2 TCP`)، وتعطيل `TCPRecovery(0)` مع `NewReno`، ودعم نطاقات Cloudflare `188.114.96-99.*` وواجهة `v0a4471`، واختيار تلقائي غير منحاز بمؤشرات متعددة مع تبديل ثنائي الاتجاه وعزل فترات التهدئة لكل شبكة وتعدد قنوات موحد `Auto (4x)`.
-- **مسرّع تيليجرام، استمرارية موجهة للطاقة، وآلة حالة الاتصال (`v2.1.3`):** يرفع كفاءة تنزيل ورفع MTProto مع تهيئة مسبقة لمراكز بيانات الوسائط، وكاشف تضارب ذكي لإضافات التسريع الخارجية فقط، وحصر استثناءات البطارية والـ `daemon` على نسخ تيليجرام المفعّلة والمربوطة فقط مع إزالة الانتقائية لـ `DEEP_APPOPS` دون مساس بالأذونات، وإدارة رتيبة بالحقبة (`WgTunnelStateMachine` على أندرويد ودورة الاتصال والأيقونة في ويندوز) تحفظ حالة الاتصال والتحقق وتتيح الإلغاء الفوري دون حظر الخيط الرئيسي.
-- **حماية مدرعة لمنفذ التوجيه والمفاتيح (`v1.9.0`):** على ويندوز، يجمع بين جدار `iphlpapi` والتحقق من توقيع Authenticode (`WinVerifyTrust`) ومصادقة RFC 1929 ومانع التسريب الصارم. وعلى أندرويد، يفرض مصادقة SOCKS5 محليًا، ويتحقق من شهادة توقيع التطبيقات المستدعية في `KeepaliveStatusProvider`، ويلغي التخزين النصي في `WgKeystoreCrypto` (`AndroidKeyStore` أو `0600` AES-256-GCM)، ويفرض منفذ الإغلاق `9` عند تفعيل مانع التسريب، ويشفّر النسخ الاحتياطي المصدّر بكلمة مرور (`wgplus-backup-v1`).
-- **منظومة المستشعرات السيادية 24/7 والفتح الفوري `0ms` (`v2.0.3`):** يجدد مصافحة النفق استباقيًا في الخلفية عند `115` ثانية مع سبات ذكي `0% CPU` عند انقطاع الإنترنت، ويستعد مسبقًا فور إضاءة الشاشة على أندرويد وويندوز (`GUID_CONSOLE_DISPLAY_STATE`)، ويعطل خنق الطاقة `EcoQoS` على ويندوز 11، ويُلغي ومضة «في انتظار الشبكة» عند العودة للنفق الساخن، ويضبط تلقائيًا سقف `MTU 1200` فوق شبكات الـ VPN الخارجية، مع زر ربط `tg://socks` مباشر بضغطة واحدة بدون روت للنسخة المستقلة.
-- **مكالمات صوتية ومرئية مستقرة (`v2.0.3`):** على أندرويد، ينشئ ممرّات محلية مخصصة على `127.0.0.1` (`UDP`/`TCP` عبر `voip_relay.go`) مع جسر STUN/TURN TCP-إلى-UDP ونسخ بديلة متزامنة لكل خادم مكالمة مع تعطيل P2P تلقائيًا. وعلى ويندوز، ينقل محول `WireGuardPlusCalls` (`Wintun v0.14.1`) حزم مكالمات تيليجرام فقط ضمن 9 نطاقات `IPv4` رسمية (مع حظر ضجيج الشبكة المحلية NetBIOS) وإبقاء **نظير لنظير: لا أحد** داخل تيليجرام لحماية عنوانك.
-- **ضبط MTU ديناميكي تلقائي (`v2.0.3`):** يقلع النفق بأمان عند `1280` (أو `1200` داخل VPN خارجي) ثم يعاير حجم الرزمة حيًا أثناء الاتصال (`1280..1420` بمضاعفات 16 بايت مع مراعاة سقف WARP البالغ `1280` وترويسة التمويه `S4`) ويهبط فوريًا عند التبديل بين الواي فاي والبيانات أو السكون أو التعثر بدون قطع الاتصال.
-- **DNS مشفر (DoH) وتشخيص الأخطاء عبر GitHub:** يدعم `1.1.1.1` و`1.0.0.1` و`8.8.8.8` و`9.9.9.9` أو رابط DoH مخصص مع رفض العناوين المزورة، ويفحص الـ IP الخارجي والدولة وسرعة مراكز بيانات تيليجرام `DC1/DC2/DC4/DC5` والـ `MTU` الحي وجاهزية UDP، مع نسخ تقرير تشخيصي جاهز للإرسال عبر [نموذج بلاغات GitHub](.github/ISSUE_TEMPLATE/bug_report.yml).
-- **تشفير DPAPI والوضع المحمول والنسخ الاحتياطي المشفر:** تُشفّر المفاتيح على ويندوز عبر DPAPI (`CryptProtectData`)، ووضع `portable.flag` يحفظ كل البيانات في `./wgplus-data/`، بينما ملفات `.wgplus` (Argon2id + AES-256-GCM) تنقل إعداداتك بأمان بين الأجهزة. على أندرويد تُحفظ المفاتيح في `AndroidKeyStore` وتُزال المفاتيح الخاصة من أي مشاركة مفتوحة.
-- **استمرارية موثوقة وأيقونة One UI وواجهة ثنائية اللغة:** تعافي تلقائي على ويندوز عند السكون وتغيّر الشبكة (`handleNetworkSwitch`) وأيقونة شريط النظام، وحماية صامتة على أندرويد، وأيقونة متجهة تكيفية مع دعم Monochrome لواجهة One UI، وواجهة عربية (RTL) وإنجليزية (LTR) بالوضعين الداكن والفاتح.
+- **عزل حقيقي على مستوى التطبيق (دون خانة VPN في أندرويد ودون تعارض مع Tailscale):** يشغّل `wireguard-go` و`gVisor` في مساحة المستخدم (يضبط `desktopMode` طوابير netstack بعمق `8192`، وتجميع `128` حزمة، ونوافذ TCP بحجم `16 MB` على الحاسوب) بحيث لا يدخل النفق أي مرور لنظام التشغيل خارج تيليجرام.
+- **تمويه AmneziaWG 1.0 / 1.5 (`I1`-`I5`) ومحرك Cloudflare الذكي (`MASQUE` + `WARP`):** يدعم `Jc`/`Jmin`/`Jmax` و`S1`-`S4` و`H1`-`H4` وحزم التوقيع CPS في AmneziaWG 1.5 (`I1`-`I5` لمحاكاة QUIC)، وتسجيل Cloudflare MASQUE الذري بخطوة واحدة (`CurveP256` مع ذاكرات TLS لكل نقطة نهاية، وأولوية المنفذ `:443`، وطوابير أولوية مخصصة لـ UDP/ICMP تخفض بنغ المكالمات إلى `47-69 ms`، وPMTUD بقيمة `1280` غير متداخل / سقف `<= 1240` عند التداخل، ورجوع تلقائي إلى `HTTP/2` عبر TCP)، و`TCPRecovery(0)` + `NewReno`، وتمييز نطاقات WARP `188.114.96-99.*`، والتسجيل المتدرج عبر `v0a4471`، واختيارًا تلقائيًا ذكيًا متعدد المقاييس وغير منحاز مع تبديل ثنائي الاتجاه وفترات تهدئة معزولة لكل شبكة، وتعدد قنوات موحد `Auto (4x)`.
+- **محرك Go `1.27.5` والامتثال لحجم صفحة `16 KB` (`v2.2.0`):** ترقية النواة المشتركة في Go إلى `go 1.27.5` مع محاذاة `PT_LOAD` صارمة بمقدار `16 KB` (`0x4000`) لملفات ELF في جميع مكتبات أندرويد الأصلية 64 بت (`libgojni.so` و`libconscrypt_jni.so` و`libspake2.so`).
+- **إعادة اتصال فورية وعقود Hub وتنظيم البطارية (`v2.2.0`):** يستخدم عقود Hub رتيبة تعتمد على `CLOCK_BOOTTIME` مع عزل حقبة `WGP1 v2`، والتعافي من App-Freezer، وتسليم شبكة محمي بفحص API 28، وضبط جامع الذاكرة في Go (`SetGCPercent(100)` و`SetMemoryLimit(96 MiB)`). يحافظ على ذاكرة تيليجرام المؤقتة (`acache` و`stickers` و`emoji` و`tcache` و`video_cache`) ويستخدم فواصل خلفية مريحة (`>= 180s/300s`).
+- **مسرّع سرعة MTProto لأندرويد واستمرارية مقيّدة ودورة حياة الحقبة:** يوازن أحجام مقاطع MTProto والتهيئة المسبقة المتوازية لمراكز البيانات (`WgSpeedBooster` / `WgSpeedHooks`)، ويفحص تضارب وحدات التسريع الخارجية، ويقصر استثناءات البطارية والـ daemon حصريًا على العملاء المرتبطين النشطين مع سحب انتقائي لـ `DEEP_APPOPS`، ويشغل آلات حالة رتيبة بالحقبة للاتصال والإلغاء والإغلاق وإعادة الفتح (`WgTunnelStateMachine` على أندرويد ودورة حياة التطبيق/الصينية في Wails على ويندوز) دون أي إدخال/إخراج للجسر على Main Looper.
+- **استمرارية Keystore وتحصين حلقة الاسترجاع وتشخيصات خاصة (`v2.2.0`):** على ويندوز، يجمع بين جدار عمليات `iphlpapi` والتحقق الرقمي Authenticode عبر `WinVerifyTrust` (مع تطبيع آمن للمسارات القصيرة `8.3` عبر `GetLongPathNameW`)، وبيانات اعتماد RFC 1929 عشوائية لكل تثبيت، ودالة `ApplySelfUpdate` المقفلة بالمقبض، وحدود بدء التشغيل التلقائي `/RL HIGHEST` المحصورة بقوائم ACL للمسؤولين، وقاطع اتصال يغلق عند الفشل. وعلى أندرويد، يفرض مصادقة RFC 1929 لـ SOCKS5، وفحص شهادة توقيع المستدعي في `KeepaliveStatusProvider`، واستمرارية `WgKeystoreCrypto` (لا يمسح اسم Keystore البديل عند أخطاء TEE العابرة مع احتياط `0600` AES-256-GCM)، وIPC ثنائي عبر `WRITE_FILE` بصلاحية `0600` للـ daemon، ومرايا مزامنة مشفرة `enc:m1:` مع AAD، وسجلات أعطال JSONL خاصة محدودة بحجم `2x512KB`، وقاطع اتصال احتياطي يوجه إلى المنفذ `9` الأسود، وتصدير `.wgplus` مشفر بعبارة مرور ومعلّم براية `IS_SENSITIVE`.
+- **محدّث مزدوج المفتاح Ed25519 إلزامي (حد أدنى `v2.2.0`):** يفرض ملف `update-manifest.json` الموقّع خارج الشبكة حدًا أدنى رتيبًا للإصدار `minSupportedVersion` (`v2.2.0` / `versionCode 30` كحد أدنى)، ويتحقق منه عبر `bcprov-jdk15to18:1.87` و`conscrypt-android:2.10.0`. يثبّت أندرويد تحديثات الفئة الثالثة عبر واجهة `PackageInstaller.Session.openWrite()` الأصلية (دون `FileProvider`)، بينما يطبق ويندوز تحديثات موضعية مقفلة بالمقبض.
+- **عداد استخدام بسيط قابل للإيقاف (`v2.2.0`):** يرسل نبضة متكيفة واحدة صديقة لوضع Doze (`>= 4h`، الافتراضي `6h`، بسقف `24h`) تتألف حصريًا من 7 حقول وبحجم `<= 512 B`، مع تجزئة `installHash` تتجدد مع تغير الإصدار، ودون حفظ أي عنوان IP أو ترويسات في كود Worker أو قاعدة D1، وإيقاف بنقرة واحدة من قسم التشخيص، وسلوك فشل آمن بالكامل (انظر [docs/PRIVACY.ar.md](docs/PRIVACY.ar.md)).
+- **محرك المستشعرات السيادي 24/7 وإيقاظ فوري `0ms` (`v2.0.3`):** يبقي الجلسات جاهزة عبر تجديد استباقي للمفاتيح في الخلفية كل 115 ثانية بينما ينام باستهلاك `0% CPU` عند عدم الاتصال، ويهيئ `tgnet` مسبقًا عند إضاءة/فتح شاشة أندرويد وعند عودة عرض Modern Standby في ويندوز (`GUID_CONSOLE_DISPLAY_STATE`)، ويعطل خنق EcoQoS في ويندوز 11 للنفق الخلفي، ويلغي وميض «بانتظار الشبكة» على الأنفاق الساخنة المتحقق منها، ويخفض تلقائيًا MTU النفق المتداخل إلى `1200`، ويوفر ربط `tg://socks` بنقرة واحدة للمستخدمين المستقلين دون روت أو تعديل.
+- **حماية المكالمات الصوتية والمرئية (`v2.0.3`):** على أندرويد، ينشئ ممرّات VoIP محلية مخصصة على `127.0.0.1` لـ UDP/TCP لكل نقطة نهاية (`voip_relay.go`) مع جسر RFC 5389/5766 STUN/TURN من TCP إلى UDP ونسخ احتياطية متزامنة داخل النفق المشفر مع تعطيل P2P. وعلى ويندوز، ينقل محول Wintun L3 المضمّن `WireGuardPlusCalls` (`v0.14.1`) حزم UDP/NAT لـ `tgcalls` حصريًا لنطاقات IPv4 الرسمية التسعة لمكالمات تيليجرام (مع تصفية ضجيج LAN/NetBIOS) وتفعيل **المكالمات -> نظير لنظير: لا أحد** داخل تيليجرام المكتبي لحماية كاملة لعنوان IP.
+- **ضبط MTU ديناميكي تلقائي دون تدخل (`v2.0.3`):** يقلع بأمان عند `1280` (أو `1200` عند التداخل داخل VPN آخر)، ويعاير MTU الداخلي الحي موضعيًا (`1280..1420` بمحاذاة حدود WireGuard البالغة 16 بايت عبر فحوصات ICMP بعلامة `DF=1` مع احترام سقف Cloudflare WARP البالغ `1280` وترويسة `S4`) دون إسقاط المقابس، ويعيد المعايرة أو يهبط تلقائيًا عند تبديل Wi-Fi/البيانات أو الاستيقاظ أو تعثر الإرسال.
+- **DoH مشفر، DoH مخصص، وتشخيص النفق:** يحل النقاط النهائية عبر DoH مشفر (`1.1.1.1` و`1.0.0.1` و`8.8.8.8` و`9.9.9.9` أو خادم DoH مخصص خاص بك) مع رفض عناوين bogon/sinkhole، ويتحقق من عنوان الخروج الحي والدولة وكمون مراكز بيانات تيليجرام وقيمة `activeMtu` الحية وجاهزية UDP، ويتيح لك نسخ سجلات التشخيص المنظمة مباشرة إلى [بلاغات الأخطاء على GitHub](.github/ISSUE_TEMPLATE/bug_report.yml).
+- **خزنة DPAPI والوضع المحمول والنسخ الاحتياطي بين الأجهزة:** على ويندوز، تُشفّر الأسرار عبر Windows DPAPI (`CryptProtectData`)، ويحفظ ملف Portable ZIP جميع الحالات داخل `./wgplus-data/` بجانب `portable.flag`، وتنقل نسخ `.wgplus` الاحتياطية المشفرة بعبارة مرور عبر Argon2id + AES-256-GCM الإعدادات بأمان بين الحواسيب. وعلى أندرويد، تستخدم المفاتيح `AndroidKeyStore` (`AES-256-GCM`) مع تجريد المفاتيح من مرايا المزامنة المقروءة للجميع.
+- **الاستمرارية وأيقونة One UI وواجهة ثنائية اللغة:** تعافٍ تلقائي من السكون/الاستيقاظ (`WM_POWERBROADCAST`) وتغير عنوان IP (`handleNetworkSwitch`) + أيقونة شريط النظام على ويندوز؛ واستمرارية صامتة على مدار الساعة على أندرويد؛ وأيقونة تشغيل متجهة تكيفية وأحادية اللون لواجهة Samsung One UI؛ ووضعان داكن وفاتح بالإنجليزية (LTR) والعربية (RTL).
 
 ---
 
-## التثبيت السريع
+## التثبيت
 
-### أولًا: ويندوز (خلال دقيقة)
+### التثبيت السريع على ويندوز (دقيقة واحدة)
 
-يتطلب **ويندوز 10 أو 11 (x64)**.
+يتطلب **ويندوز 10/11 (x64)** (بيئة WebView2 مثبتة مسبقًا في ويندوز 10/11).
 
-1. حمّل [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) أو فك ضغط [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip).
-2. شغّل `WireGuardPlus.exe` (ملف واحد جاهز دون تنصيب تعريفات يدوية).
-3. أضف خادمك عبر **استيراد `.conf`** أو **استيراد QR** أو **لصق (Ctrl+V)** أو اضغط **+ توليد WARP مجاني (AWG 1.5)** ثم اضغط **اتصال**.
-4. من بطاقة **تطبيقات تيليجرام على ويندوز** حدد نسختك (Telegram Desktop أو النسخة المحمولة أو AyuGramDesktop أو 64Gram أو Unigram أو أضف مسارًا يدويًا عبر **+ إضافة نسخة محمولة**) واضغط **تطبيق البروكسي**.
-5. لخصوصية المكالمات على الكمبيوتر: اضبط **الإعدادات -> الخصوصية والأمان -> المكالمات -> نظير لنظير: لا أحد** داخل تيليجرام مرة واحدة، ثم اضغط **فحص المسار والمكالمات** للتأكد من الجاهزية.
+1. حمّل [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) أو استخرج [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip).
+2. شغّل `WireGuardPlus.exe` (ملف تنفيذي واحد، ولا حاجة لتثبيت تعريف يدويًا).
+3. أضف خادمًا عبر **استيراد `.conf`** أو **استيراد QR** (صورة أو حافظة `Ctrl+V`) أو **لصق**، أو انقر **+ Free WARP (AWG 1.5)** للحصول على ملف مموه فوريًا، ثم انقر **اتصال**.
+4. في لوحة **عملاء تيليجرام على ويندوز**، اختر عميلك قيد التشغيل (Telegram Desktop أو Telegram Desktop Portable أو AyuGramDesktop Portable أو 64Gram أو Unigram، أو انقر **+ إضافة `.exe` محمول**) ثم انقر **تطبيق البروكسي**.
+5. لخصوصية المكالمات الصوتية والمرئية على سطح المكتب، اضبط **تيليجرام -> الإعدادات -> الخصوصية والأمان -> المكالمات -> نظير لنظير** على **لا أحد** مرة واحدة، ثم انقر **فحص المسار والمكالمات** داخل وايرجارد بلس.
 
-### ثانيًا: أندرويد (خلال ٣ دقائق، بدون روت أو بالروت)
+### التثبيت السريع على أندرويد (3 دقائق، دون روت أو بالروت)
 
-يتطلب **أندرويد 5.0+** (**أندرويد 11+** للتفعيل الصامت عبر التصحيح اللاسلكي).
+يتطلب **أندرويد 5.0+** (**أندرويد 11+** للتفعيل الصامت لمرة واحدة عبر التصحيح اللاسلكي).
 
 1. حمّل [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) (`7.04 MB`) أو [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) (`7.14 MB`) أو [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) (`13.16 MB`، الشاملة).
-2. **بدون روت (LSPatch):** ادمج أي نسخة مدعومة (**Telegram** أو **Telegram Plus** أو **Nagram** أو **AyuGram** أو **Telegraph** أو **Telegram Gold** أو **Telegram X**) عبر [JingMatrix LSPatch](https://github.com/JingMatrix/LSPatch) بوضع **Portable** أو **Local**، ثم ثبّت تيليجرام وافتح تطبيق **نفق وايرجارد بلس** لإكمال ربط التصحيح اللاسلكي ذي الـ 6 أرقام لمرة واحدة.
-   - **مع روت (LSPosed / Vector):** فعّل **WireGuard Plus** في **LSPosed / Vector -> Modules** وحدد تطبيقات تيليجرام ثم امنح الروت داخل التطبيق لحماية صامتة.
-3. داخل تيليجرام افتح **الإعدادات -> البيانات والتخزين -> إعدادات البروكسي -> نفق وايرجارد** وأضف ملفك واتصل.
+2. **دون روت (LSPatch):** عدّل أي عميل مدعوم (**Telegram** أو **Telegram Plus** أو **Nagram** أو **AyuGram** أو **Telegraph** أو **Telegram Gold** أو **Telegram X**) باستخدام [JingMatrix LSPatch](https://github.com/JingMatrix/LSPatch) بالوضع **Portable** (ضمّن وايرجارد بلس وأي وحدات أخرى مثل TeleVip) أو بالوضع **Local**، ثم ثبّت وافتح **وايرجارد بلس** لإكمال الاقتران لمرة واحدة برمز التصحيح اللاسلكي المكون من 6 أرقام.
+   - **بالروت (LSPosed / Vector):** فعّل **WireGuard Plus** في **LSPosed / Vector -> Modules**، وحدد نطاق عملاء تيليجرام، وأعد فتح تيليجرام، وامنح صلاحية الروت في وايرجارد بلس للاستمرارية الصامتة.
+3. افتح **تيليجرام -> الإعدادات -> البيانات والتخزين -> إعدادات البروكسي -> WireGuard**، واستورد ملف `.conf` أو لقطة QR أو الحافظة، وانقر **اتصال**، ثم شغّل **فحص المسار والمكالمات**.
 
-التفاصيل الكاملة وحلول المشاكل في [دليل المستخدم](docs/USER_GUIDE.md).
+تتوفر خطوات الإعداد وحل المشاكل الكاملة في [دليل المستخدم النهائي](docs/USER_GUIDE.ar.md).
 
 ---
 
-## التحقق من الملفات و SmartScreen وشفافية الشبكة (ويندوز)
+## التحقق من ويندوز وSmartScreen وشفافية الشبكة
 
-للتحقق من سلامة ملف ويندوز ومطابقته لملف [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([توقيع Ed25519 `.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig)) عبر PowerShell:
+تحقق من ملف ويندوز المحمّل مقابل [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([توقيع Ed25519 `.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig)) في PowerShell:
 
 ```powershell
 Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 ```
 
-- **بخصوص تنبيه SmartScreen أو Defender (`!ml`):** لأن المشروع مفتوح المصدر ومجاني بدون شهادة توقيع تجارية مدفوعة، قد يُظهر ويندوز تنبيه SmartScreen عند التشغيل الأول لنسخ Go + Wails الجديدة. الملف **لا يستخدم UPX أو أي أدوات ضغط مشفرة**، ويمكن بناؤه مباشرة من المصدر أو التحقق من سجل البناء الموثّق (SLSA provenance) عبر [`.github/workflows/release-windows.yml`](.github/workflows/release-windows.yml).
-- **شفافية الاتصالات الخارجية (تقارير أخطاء اختيارية وعداد استخدام مجهول بسيط قابل للإيقاف، انظر [docs/PRIVACY.md](docs/PRIVACY.md)):** التطبيق لا يضم أي تحليلات طرف ثالث أو إعلانات؛ جميع اتصالاته الممكنة محصورة بالتالي فقط:
+- **حول تحذيرات SmartScreen / Defender الاستدلالية (`!ml`):** بوصفه مشروعًا مستقلًا مفتوح المصدر دون شهادة Authenticode تجارية مدفوعة، قد تطلق إصدارات Go + Wails الجديدة على ويندوز رسالة أولية مثل *"Windows protected your PC"* أو تنبيهًا استدلاليًا عامًا. لا يستخدم الملف التنفيذي **UPX أو أي حزم ضغط أثناء التشغيل**، ويمكن بناؤه مباشرة من المصدر أو التحقق منه عبر توثيق SLSA من GitHub Actions في [`.github/workflows/release-windows.yml`](.github/workflows/release-windows.yml).
+- **شفافية الشبكة الصادرة (تقارير أخطاء اختيارية بموافقة صريحة وعداد استخدام بسيط قابل للإيقاف، انظر [docs/PRIVACY.ar.md](docs/PRIVACY.ar.md)):** لا يحتوي وايرجارد بلس على تحليلات طرف ثالث أو شبكات إعلانات أو أدوات رفع أعطال خلفية دون موافقة. كل اتصال خارجي يقع حصريًا ضمن أحد الأغراض التالية:
 
-| الغرض | الوجهة | متى يحدث؟ |
-|-------|--------|-----------|
-| حزم نفق WireGuard / AWG 1.5 المشفرة | عنوان خادم `.conf` الخاص بك (أو WARP) | أثناء الاتصال فقط |
-| فك اسم نطاق الخادم عبر DoH المشفر | `1.1.1.1` و `1.0.0.1` و `8.8.8.8` و `9.9.9.9` (أو خادم DoH مخصص) | عند الاتصال بنطاق DNS |
-| فحص الـ IP الخارجي ومراكز بيانات تيليجرام و UDP | `one.one.one.one/cdn-cgi/trace` و `1.1.1.1:53` ومراكز `DC1/2/4/5` عبر النفق | فقط عند ضغط **فحص المسار والمكالمات** |
-| تسجيل جهاز Cloudflare WARP مجاني | `https://api.cloudflareclient.com/v0a4471/reg` | فقط عند ضغط **+ توليد WARP مجاني** |
-| التحقق من التحديثات على GitHub | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | عند التشغيل / طلب التحديث |
-| تقارير أخطاء تشخيصية منقّحة (اختياري) | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (قاعدة Cloud Firestore للكتابة فقط) | يدويًا بزر الإرسال، أو تلقائيًا عند الأعطال فقط بعد الموافقة الصريحة (بمعدل محدود) |
-| عداد استخدام مجهول بسيط (إيقاف بنقرة واحدة) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (خادم Cloudflare Workers + D1 ذاتي الاستضافة) | نبضة متكيفة (`>= 4h`، الافتراضي `6h`) ما لم يُوقَف من التشخيص: 7 حقول / `<= 512 B`، تجزئة `installHash` متغيرة مع الإصدار، بلا حفظ لعنوان IP، وفشل آمن بالكامل |
+| الغرض | الوجهة | المحفّز |
+|-------|--------|---------|
+| حزم نفق WireGuard / AWG 1.5 المشفرة | نقطة نهاية UDP لنظير `.conf` المهيأ (أو WARP) | عند الاتصال بالنفق / النشاط |
+| حل اسم نطاق نقطة النهاية عبر DoH المشفر | `1.1.1.1` و`1.0.0.1` و`8.8.8.8` و`9.9.9.9` (أو رابط DoH المخصص) | عند الاتصال (عندما يكون المضيف نطاقًا) |
+| فحص عنوان الخروج ومراكز بيانات تيليجرام وجاهزية UDP | `one.one.one.one/cdn-cgi/trace` و`1.1.1.1:53` ومراكز تيليجرام `1/2/4/5` عبر النفق | عند النقر على **فحص المسار والمكالمات** |
+| تسجيل جهاز WARP مجهول | `https://api.cloudflareclient.com/v0a4471/reg` | عند النقر على **+ Free WARP (AWG 1.5)** |
+| فحص تحديثات إصدار GitHub | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | عند التشغيل / الفحص اليدوي للتحديث |
+| تقارير أخطاء منقّحة اختيارية | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (قاعدة Cloud Firestore للكتابة فقط) | زر **إرسال** اليدوي، أو تلقائيًا عند تعطل/شذوذ بعد موافقة صريحة فقط (مقيد بمعدل) |
+| عداد استخدام مجهول بسيط (إيقاف بنقرة واحدة) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (خادم Cloudflare Workers + D1 ذاتي الاستضافة) | نبضة متكيفة (`>= 4h`، الافتراضي `6h`) ما لم يُوقَف من التشخيص: 7 حقول / `<= 512 B`، تجزئة `installHash` متجددة، دون حفظ IP، وفشل آمن بالكامل |
 
 ---
 
 ## البناء من المصدر
 
 ```powershell
-# 1. نسخة ويندوز (يتطلب Go 1.26+ و Wails v2.17.1): يشغّل الاختبارات وينتج dist/*.exe و Portable.zip
+# 1. Windows Desktop (Go 1.27.5 & Wails v2.17.1): runs Go tests + builds dist/*.exe & Portable.zip
 powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 
-# 2. نسخة أندرويد (يتطلب Go + NDK + gomobile + JDK 21 + Android SDK): ينتج dist/*.apk
+# 2. Android Engine & APK (Go + NDK + gomobile + JDK 21 + Android SDK): outputs dist/*.apk
 powershell -ExecutionPolicy Bypass -File .\scripts\build-wgbridge.ps1
 .\gradlew.bat testReleaseUnitTest assembleRelease
 ```
 
-التفاصيل الكاملة في [دليل البناء](docs/BUILD_GUIDE.md).
+راجع [دليل البناء](docs/BUILD_GUIDE.md) للاطلاع على كامل المتطلبات المسبقة ومسارات التوثيق وتوقيع الإصدارات (`keystore.properties`).
 
 ---
 
-## التوثيق والملفات
+## هيكل المشروع
 
-- [المقارنة مع البروكسيات والـ VPN](docs/COMPARISON.md)
-- [دليل المستخدم وحل المشاكل](docs/USER_GUIDE.md)
+```text
+desktop-win/    تطبيق ويندوز المكتبي (Go + Wails v2): حارس عمليات Win32 iphlpapi، خزنة DPAPI، موزع العملاء، أيقونة الصينية وواجهة WebView2
+app/            وحدة أندرويد (Java): خطافات Xposed/LSPatch، الواجهة، تشفير Keystore، رمز QR، والاستمرارية السيادية
+wgbridge-go/    محرك Go المشترك: wireguard-go، تمويه AmneziaWG 1.0/1.5 وWARP، شبكة gVisor netstack، SOCKS5، HTTP CONNECT، DoH، وقاطع الاتصال
+scripts/        نصوص بناء قابلة لإعادة الإنتاج لويندوز (build-windows.ps1) وأندرويد (build-wgbridge.ps1)
+docs/           دليل المستخدم، المقارنة، المعمارية، دليل البناء، نموذج الأمان، صفحات GitHub، وملفات الوسائط
+```
+
+---
+
+## التوثيق
+
+- [وايرجارد بلس مقابل البروكسيات وتطبيقات الـ VPN](docs/COMPARISON.ar.md)
+- [دليل التثبيت وحل المشاكل للمستخدم النهائي](docs/USER_GUIDE.ar.md)
 - [دليل البناء](docs/BUILD_GUIDE.md)
-- [المعمارية التقنية](docs/ARCHITECTURE.md)
-- [نموذج الأمان والخصوصية](docs/SECURITY.md)
+- [المعمارية](docs/ARCHITECTURE.md)
+- [نموذج الأمان والخصوصية](docs/SECURITY.ar.md)
 - [سجل التغييرات](CHANGELOG.md)
-- [المساهمة في المشروع](CONTRIBUTING.md)
-- [الإبلاغ عن الثغرات](SECURITY.md)
+- [المساهمة والمهام المفتوحة](CONTRIBUTING.md)
+- [الخصوصية والشفافية](docs/PRIVACY.ar.md)
+- [الأسئلة الشائعة](docs/FAQ.ar.md)
+- [الإبلاغ عن الثغرات الأمنية](SECURITY.md)
 
 ---
 
-## الشكر والترخيص
+## الشكر والاعتماديات
 
-مبني على [wireguard-go](https://git.zx2c4.com/wireguard-go) و[gVisor](https://gvisor.dev) و[Wails v2](https://wails.io) و[gomobile](https://pkg.go.dev/golang.org/x/mobile) و[ZXing](https://github.com/zxing/zxing) و[gozxing](https://github.com/makiuchi-d/gozxing) و[libadb-android](https://github.com/MuntashirAkon/libadb-android) و[Conscrypt](https://conscrypt.org/) وبروتوكولات تمويه الحزم من [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go).
+مبني على [wireguard-go](https://git.zx2c4.com/wireguard-go) و[gVisor](https://gvisor.dev) و[Wails v2](https://wails.io) و[gomobile](https://pkg.go.dev/golang.org/x/mobile) و[ZXing](https://github.com/zxing/zxing) و[gozxing](https://github.com/makiuchi-d/gozxing) و[libadb-android](https://github.com/MuntashirAkon/libadb-android) و[Conscrypt](https://conscrypt.org/)، وبروتوكولات التمويه من [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go). يحتفظ كل مكون بترخيصه الخاص.
 
-الترخيص: [MIT](LICENSE)
+## الترخيص
+
+[MIT](LICENSE)
 
 </div>
