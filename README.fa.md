@@ -148,15 +148,17 @@ flowchart LR
 
 ## نصب
 
+> **زبان رابط برنامه:** رابط کاربری WireGuard Plus در حال حاضر فقط به انگلیسی و عربی ارائه می‌شود؛ بنابراین نام دکمه‌ها و بخش‌ها در ادامه مطابق رابط انگلیسی برنامه نوشته شده‌اند.
+
 ### راه‌اندازی سریع ویندوز (۱ دقیقه)
 
 نیازمند **Windows 10/11 (x64)** است (موتور WebView2 به‌طور پیش‌فرض روی Windows 10/11 نصب است).
 
 1. فایل [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) را دانلود کنید یا [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) را از حالت فشرده خارج کنید.
 2. فایل `WireGuardPlus.exe` را اجرا کنید (تک‌فایل اجرایی، بدون نیاز به نصب دستی درایور).
-3. یک سرور را با **Import `.conf`**، **Import QR** (تصویر یا `Ctrl+V` از کلیپ‌بورد) یا **Paste** اضافه کنید، یا برای ساخت سریع پروفایل مبهم‌شده روی **+ Free WARP (AWG 1.5)** کلیک کنید و سپس دکمه **Connect** را بزنید.
-4. در پنل **Windows Telegram Clients**، کلاینت در حال اجرای خود را انتخاب کنید (Telegram Desktop، Telegram Desktop Portable، AyuGramDesktop Portable، 64Gram، Unigram یا **+ Add Portable `.exe`**) و روی **Apply Proxy** کلیک کنید.
-5. برای حفظ حریم خصوصی IP در تماس‌های صوتی و تصویری دسکتاپ، یک بار در تلگرام مسیر **Settings -> Privacy and Security -> Calls -> Peer-to-Peer** را روی **Nobody** بگذارید و سپس در WireGuard Plus روی **Verify Route & Calls** کلیک کنید.
+3. یک سرور را با **Import file**، **Import QR** (تصویر یا `Ctrl+V` از کلیپ‌بورد) یا **Paste** اضافه کنید، یا برای ساخت سریع پروفایل مبهم‌شده روی **+ Smart Cloudflare** کلیک کنید و سپس دکمه **Connect** را بزنید.
+4. در پنل **Windows Telegram clients**، کلاینت در حال اجرای خود را انتخاب کنید (Telegram Desktop، Telegram Desktop Portable، AyuGramDesktop Portable، 64Gram، Unigram یا **+ Add portable app**) و روی **Apply proxy** کلیک کنید.
+5. برای حفظ حریم خصوصی IP در تماس‌های صوتی و تصویری دسکتاپ، یک بار در تلگرام مسیر **Settings -> Privacy and Security -> Calls -> Peer-to-Peer** را روی **Nobody** بگذارید و سپس در WireGuard Plus روی **Verify route & calls** کلیک کنید.
 
 ### راه‌اندازی سریع اندروید (۳ دقیقه، بدون روت یا با روت)
 
@@ -190,11 +192,11 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 |-----|------|-----------|
 | بسته‌های تونل رمزنگاری‌شده WireGuard / AWG 1.5 | Endpoint پورت UDP همتای تنظیم‌شده در `.conf` (یا WARP) | هنگام اتصال و فعالیت تونل |
 | حل رمزنگاری‌شده نام دامنه Endpoint (DoH) | `1.1.1.1`، `1.0.0.1`، `8.8.8.8`، `9.9.9.9` (یا آدرس DoH سفارشی شما) | هنگام اتصال (اگر میزبان نام دامنه باشد) |
-| بررسی IP خروجی، دیتاسنتر تلگرام و آمادگی UDP | `one.one.one.one/cdn-cgi/trace`، `1.1.1.1:53` و دیتاسنترهای `1/2/4/5` تلگرام از داخل تونل | هنگام کلیک روی **Verify Route & Calls** |
-| ثبت‌نام ناشناس دستگاه WARP | `https://api.cloudflareclient.com/v0a4471/reg` | هنگام کلیک روی **+ Free WARP (AWG 1.5)** |
+| بررسی IP خروجی، دیتاسنتر تلگرام و آمادگی UDP | `one.one.one.one/cdn-cgi/trace`، `1.1.1.1:53` و دیتاسنترهای `1/2/4/5` تلگرام از داخل تونل | هنگام کلیک روی **Verify route & calls** |
+| ثبت‌نام ناشناس دستگاه WARP | `https://api.cloudflareclient.com/v0a4471/reg` | هنگام کلیک روی **+ Smart Cloudflare** |
 | بررسی نسخه جدید در گیت‌هاب | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | هنگام اجرا یا بررسی دستی آپدیت |
-| گزارش‌های خطای پاک‌سازی‌شده (اختیاری / Opt-In) | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (پایگاه نوشتن‌محور Cloud Firestore) | دکمه دستی **Send** یا خودکار در کرش و ناهنجاری فقط پس از تایید صریح (با محدودیت نرخ) |
-| شمارنده حداقلی و ناشناس استفاده (غیرفعال‌سازی تک‌لمسی) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (میزبانی شخصی روی Cloudflare Workers + D1) | پینگ تطبیقی (`>= 4h`، پیش‌فرض `6h`) مگر در صورت غیرفعال‌سازی در Diagnostics: 7 فیلد / `<= 512 B`، مقدار چرخان `installHash`، بدون ذخیره IP، کاملاً fail-open |
+| گزارش‌های خطای پاک‌سازی‌شده (اختیاری / Opt-In) | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (پایگاه نوشتن‌محور Cloud Firestore) | دکمه دستی **Send report to developer now** یا خودکار در کرش و ناهنجاری فقط پس از تایید صریح (با محدودیت نرخ) |
+| شمارنده حداقلی و ناشناس استفاده (غیرفعال‌سازی تک‌لمسی) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (میزبانی شخصی روی Cloudflare Workers + D1) | پینگ تطبیقی (`>= 4h`، پیش‌فرض `6h`) مگر در صورت غیرفعال‌سازی در **Diagnostics**: 7 فیلد / `<= 512 B`، مقدار چرخان `installHash`، بدون ذخیره IP، کاملاً fail-open |
 
 ---
 

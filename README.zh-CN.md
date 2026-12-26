@@ -142,15 +142,17 @@ flowchart LR
 
 ## 安装
 
+> **界面语言说明：** WireGuard Plus 目前仅提供英语和阿拉伯语界面，因此下文中的按钮与菜单名称均按英文界面原文列出。
+
 ### Windows 快速上手（1 分钟）
 
 需要 **Windows 10/11 (x64)**（系统已预装 WebView2 运行时）。
 
 1. 下载 [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) 或解压 [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip)。
 2. 运行 `WireGuardPlus.exe`（单可执行文件，无需手动安装驱动）。
-3. 通过 **Import `.conf`**、**Import QR**（图片或 `Ctrl+V` 剪贴板）、**Paste** 添加服务器，或点击 **+ Free WARP (AWG 1.5)** 一键生成混淆配置，然后点击 **Connect**。
-4. 在 **Windows Telegram Clients** 面板中选择正在运行的客户端（Telegram Desktop、Telegram Desktop Portable、AyuGramDesktop Portable、64Gram、Unigram，或点击 **+ Add Portable `.exe`**），然后点击 **Apply Proxy**。
-5. 为保障桌面端语音与视频通话隐私，请在 **Telegram -> Settings -> Privacy and Security -> Calls -> Peer-to-Peer** 中一次性设为 **Nobody**，然后在 WireGuard Plus 中点击 **Verify Route & Calls**。
+3. 通过 **Import file**、**Import QR**（图片或 `Ctrl+V` 剪贴板）、**Paste** 添加服务器，或点击 **+ Smart Cloudflare** 一键生成混淆配置，然后点击 **Connect**。
+4. 在 **Windows Telegram clients** 面板中选择正在运行的客户端（Telegram Desktop、Telegram Desktop Portable、AyuGramDesktop Portable、64Gram、Unigram，或点击 **+ Add portable app**），然后点击 **Apply proxy**。
+5. 为保障桌面端语音与视频通话隐私，请在 **Telegram -> Settings -> Privacy and Security -> Calls -> Peer-to-Peer** 中一次性设为 **Nobody**，然后在 WireGuard Plus 中点击 **Verify route & calls**。
 
 ### Android 快速上手（3 分钟，免 Root 或已 Root）
 
@@ -180,11 +182,11 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 |------|----------|----------|
 | 加密 WireGuard / AWG 1.5 隧道数据包 | 你配置的 `.conf` 对端 UDP 端点（或 WARP） | 连接隧道/会话活跃时 |
 | 加密端点域名解析（DoH） | `1.1.1.1`、`1.0.0.1`、`8.8.8.8`、`9.9.9.9`（或自定义 DoH URL） | 连接时（端点为域名时） |
-| 出口 IP、Telegram DC 与 UDP 可用性检测 | 经隧道访问 `one.one.one.one/cdn-cgi/trace`、`1.1.1.1:53`、Telegram DC `1/2/4/5` | 点击 **Verify Route & Calls** |
-| 匿名 WARP 设备注册 | `https://api.cloudflareclient.com/v0a4471/reg` | 点击 **+ Free WARP (AWG 1.5)** |
+| 出口 IP、Telegram DC 与 UDP 可用性检测 | 经隧道访问 `one.one.one.one/cdn-cgi/trace`、`1.1.1.1:53`、Telegram DC `1/2/4/5` | 点击 **Verify route & calls** |
+| 匿名 WARP 设备注册 | `https://api.cloudflareclient.com/v0a4471/reg` | 点击 **+ Smart Cloudflare** |
 | GitHub 发布版本更新检查 | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | 启动时/手动检查更新 |
-| 可选脱敏错误报告 | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics`（只写 Cloud Firestore） | 手动点击 **Send**，或仅在显式开启后于崩溃/异常时自动上报（限频） |
-| 极简匿名使用计数（一键退出） | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping`（自托管 Cloudflare Workers + D1） | 未在“诊断”中退出时按自适应周期（`>= 4h`，默认 `6h`）上报：7 字段 / `<= 512 B`、轮换 `installHash`、零 IP 存储、100% 失败开放 |
+| 可选脱敏错误报告 | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics`（只写 Cloud Firestore） | 手动点击 **Send report to developer now**，或仅在显式开启后于崩溃/异常时自动上报（限频） |
+| 极简匿名使用计数（一键退出） | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping`（自托管 Cloudflare Workers + D1） | 未在 **Diagnostics** 中退出时按自适应周期（`>= 4h`，默认 `6h`）上报：7 字段 / `<= 512 B`、轮换 `installHash`、零 IP 存储、100% 失败开放 |
 
 ---
 

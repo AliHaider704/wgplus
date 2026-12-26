@@ -16,7 +16,7 @@
 | **经 Wintun 路由全部系统流量** | **否**（聊天走 SOCKS5；`WireGuardPlusCalls` 严格限定于 Telegram 9 个通话 CIDR） | 是（全局/大范围路由） | 是（驱动） | 是（驱动） | 否 |
 | **与 Tailscale、AdGuard 或公司 VPN 冲突** | **无**（不改动非 Telegram 路由） | 高（接管路由） | 中 | 高 | 无 |
 | **U 盘/独立目录便携模式（零 AppData 写入）** | **是**（`portable.flag` -> `./wgplus-data/`） | 否 | 有限 | 否 | 仅限客户端内 |
-| **便携版 Telegram、AyuGram、64Gram、Unigram** | **是**（自动检测 + `+ Add Portable .exe` + `Apply Proxy`） | 仅系统级 | 应用路径规则 | 应用分流 | 需逐客户端手动设置 |
+| **便携版 Telegram、AyuGram、64Gram、Unigram** | **是**（自动检测 + `+ Add portable app` + `Apply proxy`） | 仅系统级 | 应用路径规则 | 应用分流 | 需逐客户端手动设置 |
 | **AmneziaWG 1.5（`I1`-`I5` QUIC 伪装）+ 免费 WARP** | **是**（一键生成 + AWG 1.5） | 否（仅标准 WG） | 有限 | 是 | 否 |
 | **`iphlpapi` + Authenticode 回环进程防火墙** | **是**（拦截未授权/伪造的本地探测） | 不适用 | 不适用 | 不适用 | 无 |
 | **隧道内语音与视频通话** | **是**（隔离的 `WireGuardPlusCalls` Wintun L3 + SOCKS5 UDP；在 Telegram 内设为 P2P: Nobody） | 是 | 是 | 是 | 中断/暴露 IP |

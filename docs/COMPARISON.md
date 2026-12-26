@@ -16,7 +16,7 @@ This page explains honestly how **WireGuard Plus** compares to regular **Telegra
 | **Routes all system traffic via Wintun** | **No** (chats via SOCKS5; `WireGuardPlusCalls` scoped strictly to Telegram's 9 call CIDRs) | Yes (full/broad routes) | Yes (driver) | Yes (driver) | No |
 | **Conflict with Tailscale, AdGuard, or work VPNs** | **Zero** (leaves non-Telegram routes untouched) | High (hijacks routes) | Moderate | High | Zero |
 | **Portable USB / folder mode (zero AppData writes)** | **Yes** (`portable.flag` -> `./wgplus-data/`) | No | Limited | No | Inside client only |
-| **Portable Telegram, AyuGram, 64Gram, Unigram** | **Yes** (auto-detect + `+ Add Portable .exe` + `Apply Proxy`) | System-wide only | App path rules | App split-tunnel | Manual per client |
+| **Portable Telegram, AyuGram, 64Gram, Unigram** | **Yes** (auto-detect + `+ Add portable app` + `Apply proxy`) | System-wide only | App path rules | App split-tunnel | Manual per client |
 | **AmneziaWG 1.5 (`I1`-`I5` QUIC mimicry) + Free WARP** | **Yes** (1-click generator + AWG 1.5) | No (standard WG only) | Limited | Yes | No |
 | **`iphlpapi` + Authenticode Loopback Process Firewall** | **Yes** (blocks unauthorized/spoofed local probes) | N/A | N/A | N/A | None |
 | **Voice & video calls inside tunnel** | **Yes** (isolated `WireGuardPlusCalls` Wintun L3 + SOCKS5 UDP; set P2P: Nobody in Telegram) | Yes | Yes | Yes | Breaks / IP leak |

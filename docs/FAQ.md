@@ -12,4 +12,4 @@
 
 **Usage counter & privacy?** WireGuard Plus includes a minimal anonymous usage counter (strictly 7 fields, `<= 512 B`, version-rotating `installHash`, zero IP/header storage in Worker code and D1, 100% fail-open) that you can disable with one tap in **Diagnostics**. Error reporting is off by default and strictly opt-in. See [Privacy & Transparency](PRIVACY.md).
 
-**Reporting bugs?** Use the in-app **Send Diagnostics** or **Copy Diagnostics** button, then open an issue.
+**Reporting bugs?** Open **Diagnostics** and use **Send report to developer now** or **Copy report** (Android: **Copy Report**), then open an issue.

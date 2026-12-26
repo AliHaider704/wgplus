@@ -142,15 +142,17 @@ flowchart LR
 
 ## Установка
 
+> **Язык интерфейса:** сейчас WireGuard Plus доступен с английским и арабским интерфейсом, поэтому названия кнопок и разделов ниже приведены по английскому интерфейсу приложения.
+
 ### Быстрый старт на Windows (1 минута)
 
 Требуется **Windows 10/11 (x64)** (среда выполнения WebView2 уже предустановлена в Windows 10/11).
 
 1. Скачайте [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) или распакуйте [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip).
 2. Запустите `WireGuardPlus.exe` (один файл, вручную ставить драйверы не нужно).
-3. Добавьте сервер через **Import `.conf`**, **Import QR** (из файла или буфера обмена `Ctrl+V`), **Paste** или нажмите **+ Free WARP (AWG 1.5)** для мгновенного создания профиля с обфускацией, затем нажмите **Connect**.
-4. В блоке **Windows Telegram Clients** выберите свой запущенный клиент (Telegram Desktop, Telegram Desktop Portable, AyuGramDesktop Portable, 64Gram, Unigram или нажмите **+ Add Portable `.exe`**) и нажмите **Apply Proxy**.
-5. Для защиты IP при звонках на ПК один раз откройте **Telegram -> Settings -> Privacy and Security -> Calls -> Peer-to-Peer**, выберите **Nobody**, затем нажмите **Verify Route & Calls** в WireGuard Plus.
+3. Добавьте сервер через **Import file**, **Import QR** (из файла или буфера обмена `Ctrl+V`), **Paste** или нажмите **+ Smart Cloudflare** для мгновенного создания профиля с обфускацией, затем нажмите **Connect**.
+4. В блоке **Windows Telegram clients** выберите свой запущенный клиент (Telegram Desktop, Telegram Desktop Portable, AyuGramDesktop Portable, 64Gram, Unigram или нажмите **+ Add portable app**) и нажмите **Apply proxy**.
+5. Для защиты IP при звонках на ПК один раз откройте **Telegram -> Settings -> Privacy and Security -> Calls -> Peer-to-Peer**, выберите **Nobody**, затем нажмите **Verify route & calls** в WireGuard Plus.
 
 ### Быстрый старт на Android (3 минуты, с root или без)
 
@@ -180,11 +182,11 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 |---------|-------------|---------|
 | Шифрованные пакеты туннеля WireGuard / AWG 1.5 | UDP-эндпоинт пира из вашего `.conf` (или WARP) | Подключение / активная сессия |
 | Шифрованное разрешение доменного имени эндпоинта (DoH) | `1.1.1.1`, `1.0.0.1`, `8.8.8.8`, `9.9.9.9` (или ваш DoH URL) | Подключение (если адрес задан доменом) |
-| Проверка Exit IP, DC Telegram и готовности UDP | `one.one.one.one/cdn-cgi/trace`, `1.1.1.1:53`, DC Telegram `1/2/4/5` внутри туннеля | Нажатие **Verify Route & Calls** |
-| Анонимная регистрация устройства WARP | `https://api.cloudflareclient.com/v0a4471/reg` | Нажатие **+ Free WARP (AWG 1.5)** |
+| Проверка Exit IP, DC Telegram и готовности UDP | `one.one.one.one/cdn-cgi/trace`, `1.1.1.1:53`, DC Telegram `1/2/4/5` внутри туннеля | Нажатие **Verify route & calls** |
+| Анонимная регистрация устройства WARP | `https://api.cloudflareclient.com/v0a4471/reg` | Нажатие **+ Smart Cloudflare** |
 | Проверка обновлений на GitHub | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | Запуск / ручная проверка обновлений |
-| Необязательные обезличенные отчеты об ошибках | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (Cloud Firestore только на запись) | Кнопка **Send**, либо автоматически при сбое/аномалии строго после явного согласия (с лимитом частоты) |
-| Минимальный анонимный счетчик установок (отказ в 1 тап) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (свой Cloudflare Workers + D1) | Адаптивный пинг (`>= 4h`, по умолчанию `6h`), если не отключен в Diagnostics: 7 полей / `<= 512 B`, меняющийся `installHash`, IP не хранится, 100% fail-open |
+| Необязательные обезличенные отчеты об ошибках | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (Cloud Firestore только на запись) | Кнопка **Send report to developer now**, либо автоматически при сбое/аномалии строго после явного согласия (с лимитом частоты) |
+| Минимальный анонимный счетчик установок (отказ в 1 тап) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (свой Cloudflare Workers + D1) | Адаптивный пинг (`>= 4h`, по умолчанию `6h`), если не отключен в **Diagnostics**: 7 полей / `<= 512 B`, меняющийся `installHash`, IP не хранится, 100% fail-open |
 
 ---
 

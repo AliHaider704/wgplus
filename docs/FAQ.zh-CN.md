@@ -12,4 +12,4 @@
 
 **使用计数与隐私情况如何？** WireGuard Plus 包含一个极简匿名使用计数（严格 7 个字段、`<= 512 B`、随版本轮换的 `installHash`、Worker 代码与 D1 零 IP/请求头存储、100% 失败开放），你可随时在 **Diagnostics** 中一键关闭。错误报告默认关闭，仅在显式开启后上报。详见 [隐私与透明度](PRIVACY.zh-CN.md)。
 
-**如何报告 Bug？** 使用应用内的 **Send Diagnostics** 或 **Copy Diagnostics** 按钮收集信息，然后提交 Issue。
+**如何报告 Bug？** 打开 **Diagnostics**，使用 **Send report to developer now** 或 **Copy report**（Android：**Copy Report**）收集信息，然后提交 Issue。

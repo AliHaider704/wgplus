@@ -154,9 +154,9 @@ flowchart LR
 
 1. حمّل [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) أو استخرج [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip).
 2. شغّل `WireGuardPlus.exe` (ملف تنفيذي واحد، ولا حاجة لتثبيت تعريف يدويًا).
-3. أضف خادمًا عبر **استيراد `.conf`** أو **استيراد QR** (صورة أو حافظة `Ctrl+V`) أو **لصق**، أو انقر **+ Free WARP (AWG 1.5)** للحصول على ملف مموه فوريًا، ثم انقر **اتصال**.
-4. في لوحة **عملاء تيليجرام على ويندوز**، اختر عميلك قيد التشغيل (Telegram Desktop أو Telegram Desktop Portable أو AyuGramDesktop Portable أو 64Gram أو Unigram، أو انقر **+ إضافة `.exe` محمول**) ثم انقر **تطبيق البروكسي**.
-5. لخصوصية المكالمات الصوتية والمرئية على سطح المكتب، اضبط **تيليجرام -> الإعدادات -> الخصوصية والأمان -> المكالمات -> نظير لنظير** على **لا أحد** مرة واحدة، ثم انقر **فحص المسار والمكالمات** داخل وايرجارد بلس.
+3. أضف خادمًا عبر **استيراد ملف** أو **استيراد رمز مربع** (صورة أو حافظة `Ctrl+V`) أو **لصق نص أو رمز**، أو انقر **+ اتصال Cloudflare ذكي** للحصول على ملف مموه فوريًا، ثم انقر **اتصال**.
+4. في لوحة **تطبيقات تيليجرام على ويندوز**، اختر عميلك قيد التشغيل (Telegram Desktop أو Telegram Desktop Portable أو AyuGramDesktop Portable أو 64Gram أو Unigram، أو انقر **+ إضافة نسخة محمولة**) ثم انقر **تطبيق البروكسي**.
+5. لخصوصية المكالمات الصوتية والمرئية على سطح المكتب، اضبط **تيليجرام -> الإعدادات -> الخصوصية والأمان -> المكالمات -> نظير لنظير** على **لا أحد** مرة واحدة، ثم انقر **فحص المسار والمكالمات** داخل نفق وايرجارد بلس.
 
 ### التثبيت السريع على أندرويد (3 دقائق، دون روت أو بالروت)
 
@@ -165,7 +165,7 @@ flowchart LR
 1. حمّل [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) (`7.04 MB`) أو [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) (`7.14 MB`) أو [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) (`13.16 MB`، الشاملة).
 2. **دون روت (LSPatch):** عدّل أي عميل مدعوم (**Telegram** أو **Telegram Plus** أو **Nagram** أو **AyuGram** أو **Telegraph** أو **Telegram Gold** أو **Telegram X**) باستخدام [JingMatrix LSPatch](https://github.com/JingMatrix/LSPatch) بالوضع **Portable** (ضمّن وايرجارد بلس وأي وحدات أخرى مثل TeleVip) أو بالوضع **Local**، ثم ثبّت وافتح **وايرجارد بلس** لإكمال الاقتران لمرة واحدة برمز التصحيح اللاسلكي المكون من 6 أرقام.
    - **بالروت (LSPosed / Vector):** فعّل **WireGuard Plus** في **LSPosed / Vector -> Modules**، وحدد نطاق عملاء تيليجرام، وأعد فتح تيليجرام، وامنح صلاحية الروت في وايرجارد بلس للاستمرارية الصامتة.
-3. افتح **تيليجرام -> الإعدادات -> البيانات والتخزين -> إعدادات البروكسي -> WireGuard**، واستورد ملف `.conf` أو لقطة QR أو الحافظة، وانقر **اتصال**، ثم شغّل **فحص المسار والمكالمات**.
+3. افتح **تيليجرام -> الإعدادات -> البيانات والتخزين -> إعدادات البروكسي -> نفق وايرجارد**، واستورد ملف `.conf` أو **صورة رمز** أو اضغط **لصق**، وانقر **اتصال**، ثم شغّل **فحص المسار والمكالمات**.
 
 تتوفر خطوات الإعداد وحل المشاكل الكاملة في [دليل المستخدم النهائي](docs/USER_GUIDE.ar.md).
 
@@ -187,10 +187,10 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 | حزم نفق WireGuard / AWG 1.5 المشفرة | نقطة نهاية UDP لنظير `.conf` المهيأ (أو WARP) | عند الاتصال بالنفق / النشاط |
 | حل اسم نطاق نقطة النهاية عبر DoH المشفر | `1.1.1.1` و`1.0.0.1` و`8.8.8.8` و`9.9.9.9` (أو رابط DoH المخصص) | عند الاتصال (عندما يكون المضيف نطاقًا) |
 | فحص عنوان الخروج ومراكز بيانات تيليجرام وجاهزية UDP | `one.one.one.one/cdn-cgi/trace` و`1.1.1.1:53` ومراكز تيليجرام `1/2/4/5` عبر النفق | عند النقر على **فحص المسار والمكالمات** |
-| تسجيل جهاز WARP مجهول | `https://api.cloudflareclient.com/v0a4471/reg` | عند النقر على **+ Free WARP (AWG 1.5)** |
+| تسجيل جهاز WARP مجهول | `https://api.cloudflareclient.com/v0a4471/reg` | عند النقر على **+ اتصال Cloudflare ذكي** |
 | فحص تحديثات إصدار GitHub | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | عند التشغيل / الفحص اليدوي للتحديث |
-| تقارير أخطاء منقّحة اختيارية | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (قاعدة Cloud Firestore للكتابة فقط) | زر **إرسال** اليدوي، أو تلقائيًا عند تعطل/شذوذ بعد موافقة صريحة فقط (مقيد بمعدل) |
-| عداد استخدام مجهول بسيط (إيقاف بنقرة واحدة) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (خادم Cloudflare Workers + D1 ذاتي الاستضافة) | نبضة متكيفة (`>= 4h`، الافتراضي `6h`) ما لم يُوقَف من التشخيص: 7 حقول / `<= 512 B`، تجزئة `installHash` متجددة، دون حفظ IP، وفشل آمن بالكامل |
+| تقارير أخطاء منقّحة اختيارية | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (قاعدة Cloud Firestore للكتابة فقط) | زر **إرسال التقرير للمطور الآن** اليدوي، أو تلقائيًا عند تعطل/شذوذ بعد موافقة صريحة فقط (مقيد بمعدل) |
+| عداد استخدام مجهول بسيط (إيقاف بنقرة واحدة) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (خادم Cloudflare Workers + D1 ذاتي الاستضافة) | نبضة متكيفة (`>= 4h`، الافتراضي `6h`) ما لم يُوقَف من **التشخيص والأخطاء**: 7 حقول / `<= 512 B`، تجزئة `installHash` متجددة، دون حفظ IP، وفشل آمن بالكامل |
 
 ---
 

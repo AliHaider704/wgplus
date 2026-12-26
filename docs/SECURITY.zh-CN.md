@@ -13,7 +13,7 @@
 | **Windows Telegram 客户端（聊天、媒体与下载）** | **是** | Telegram Desktop / 便携版 / AyuGram / 64Gram / Forkgram / Unigram -> `127.0.0.1:48729`（RFC 1929 SOCKS5 + `iphlpapi` 与 Authenticode 进程防护）-> `gVisor netstack` -> `wireguard-go`。 |
 | **Windows 语音与视频通话** | **是** | 内嵌的 `WireGuardPlusCalls` Wintun L3 虚拟网卡（`10.254.254.2/30`，MTU `1280`）严格仅路由 Telegram 官方 9 个 VoIP IPv4 CIDR（`91.108.4.0/22`、`91.108.8.0/21`、`91.108.12.0/22`、`91.108.16.0/22`、`91.108.20.0/22`、`91.108.56.0/22`、`149.154.160.0/20`、`91.105.192.0/23`、`185.76.151.0/24`）并排除端点回环，同时配合 SOCKS5 `UDP ASSOCIATE 0x03`。在桌面端 Telegram 中设置 **Calls -> Peer-to-Peer: Nobody** 可防止直连 P2P 暴露 IP。 |
 | **Android 消息、聊天、频道与媒体** | **是** | 覆盖账号 `0..3` 的 `ConnectionsManager.setProxySettings` + `native_setProxySettings` -> 连接至 `127.0.0.1:<port>` 的认证 RFC 1929 SOCKS5（`SOCKS5 CONNECT 0x01`，或在断网保护布防且未连接时指向黑洞端口 `9`）-> `gVisor netstack` -> `wireguard-go`。 |
-| **Android 语音与视频通话（`1 对 1` 与群组通话）** | **是**（当 *Route voice and video calls* 开启时，默认开启） | `"mainconfig"` 中设置 `proxy_enabled_calls = true`，并通过 `Instance.makeNativeInstance` / `VoIPController.start` 钩子注入经认证的 `Instance$Proxy`，将非回环 VoIP 端点重写为本地 `127.0.0.1` UDP/TCP 中继（`StartVoipEndpointRelay` -> `gVisor netstack` -> `wireguard-go`）。 |
+| **Android 语音与视频通话（`1 对 1` 与群组通话）** | **是**（当 *Route voice & video calls* 开启时，默认开启） | `"mainconfig"` 中设置 `proxy_enabled_calls = true`，并通过 `Instance.makeNativeInstance` / `VoIPController.start` 钩子注入经认证的 `Instance$Proxy`，将非回环 VoIP 端点重写为本地 `127.0.0.1` UDP/TCP 中继（`StartVoipEndpointRelay` -> `gVisor netstack` -> `wireguard-go`）。 |
 | **代理连接的应用内 DNS 解析** | **是** | 通过 SOCKS5（`ATYP = 0x03`）或 HTTP CONNECT 发送的域名目标会在 `gVisor netstack` 内经加密 WireGuard 链路使用你配置的隧道 DNS 服务器解析（开启 `BlockIPv6` 时可抑制 IPv6 AAAA 记录）。 |
 | **初始 WireGuard 端点域名解析** | **加密 DoH** | `doh.go` 通过 HTTPS（`1.1.1.1`、`1.0.0.1`、`8.8.8.8`、`9.9.9.9` 或自定义 DoH 解析器）以 RFC 8484 二进制格式直接解析端点域名，并拒绝黑洞/bogon IP（`0.0.0.0`、`127.0.0.0/8`），避免明文 53 端口向 ISP 泄漏。 |
 | **外部浏览器、游戏与其他系统应用** | **否** | 其他 Windows 可执行文件和外部 Android 浏览器保持走系统默认路由（或 Tailscale / AdGuard / 公司 VPN）。`WireGuardPlusCalls` 仅路由 Telegram 的 9 个通话 CIDR，且在 `Strict` 模式下，任何非 Telegram Windows 应用尝试连接本地代理都会被 `iphlpapi` + Authenticode 检查拦截。 |
@@ -26,13 +26,13 @@ WireGuard Plus **不包含任何第三方统计 SDK、广告网络，也不会�
 
 | 用途 | 目标地址 | 触发时机 |
 |------|----------|----------|
-| **1. 加密隧道传输** | 你配置的 `.conf` 对端 UDP `Endpoint`（或 Cloudflare WARP 节点） | 连接隧道 / 活跃会话 / 显式点击 **Ping All** |
+| **1. 加密隧道传输** | 你配置的 `.conf` 对端 UDP `Endpoint`（或 Cloudflare WARP 节点） | 连接隧道 / 活跃会话 / 显式点击 **Ping all** |
 | **2. 加密 DoH 端点解析** | `1.1.1.1`、`1.0.0.1`、`8.8.8.8`、`9.9.9.9`（`RFC 8484` HTTPS）或用户自定义的 DoH | 启用 DoH 且 `Endpoint` 为域名时发起连接 |
-| **3. 路由与 VoIP 验证** | **经由**活跃隧道访问 `one.one.one.one/cdn-cgi/trace`、`1.1.1.1:53`（UDP）及 Telegram DC `1/2/4/5`（外加 `1.0.0.1:443` / `8.8.8.8:53` 可达性探测） | 用户点击 **Verify Route & Calls** |
-| **4. 可选免费 WARP 注册** | `https://api.cloudflareclient.com/v0a4471/reg`（匿名 WireGuard / MASQUE 注册） | 用户点击 **+ Free WARP (AWG 1.5)** |
+| **3. 路由与 VoIP 验证** | **经由**活跃隧道访问 `one.one.one.one/cdn-cgi/trace`、`1.1.1.1:53`（UDP）及 Telegram DC `1/2/4/5`（外加 `1.0.0.1:443` / `8.8.8.8:53` 可达性探测） | 用户点击 **Verify route & calls** |
+| **4. 可选免费 WARP 注册** | `https://api.cloudflareclient.com/v0a4471/reg`（匿名 WireGuard / MASQUE 注册） | 用户点击 **+ Smart Cloudflare** |
 | **5. 应用更新与发行说明检查** | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest`（以及 `update-manifest.json` + 离线双密钥 Ed25519 `.sig`） | 应用启动 / 手动检查更新；强制校验单调递增的 `minSupportedVersion` 下限（`v2.2.0` / `versionCode 30`） |
-| **6. 可选脱敏错误报告** | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics`（只写 Cloud Firestore，见 [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md)） | 手动点击 **Send**，或仅在显式开启后于崩溃/异常时自动上报（限频） |
-| **7. 极简匿名使用计数（一键退出）** | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping`（自托管 Cloudflare Workers + D1，见 [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md)） | 未在“诊断”中退出时发送单次自适应心跳（`>= 4h`，默认 `6h`）：严格 7 字段 / `<= 512 B`、随版本轮换的 `installHash`、零 IP 存储、100% 失败开放 |
+| **6. 可选脱敏错误报告** | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics`（只写 Cloud Firestore，见 [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md)） | 手动点击 **Send report to developer now**，或仅在显式开启后于崩溃/异常时自动上报（限频） |
+| **7. 极简匿名使用计数（一键退出）** | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping`（自托管 Cloudflare Workers + D1，见 [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md)） | 未在 **Diagnostics** 中退出时发送单次自适应心跳（`>= 4h`，默认 `6h`）：严格 7 字段 / `<= 512 B`、随版本轮换的 `installHash`、零 IP 存储、100% 失败开放 |
 
 > **同意提示行为：** 除非你显式开启，否则自动错误上传严格保持禁用（拒绝后将持久化保存为 `false`，在 Android 上清除所有待发送的自动载荷，在 Windows 上跳过非手动队列项）。在 Android 与 Windows 上，同意提示仍按设计在启动时再次出现，直到用户显式开启，以确保用户始终可以上报封锁或崩溃问题。
 
