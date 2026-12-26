@@ -1,4 +1,4 @@
-﻿<p dir="ltr"><strong>English</strong> · <a href="PRIVACY.ar.md">العربية</a> · <a href="PRIVACY.ru.md">Русский</a> · <a href="PRIVACY.fa.md">فارسی</a> · <a href="PRIVACY.zh-CN.md">简体中文</a></p>
+﻿<p dir="ltr"><strong>English</strong> · <a href="PRIVACY.ar.md">العربية</a> · <a href="PRIVACY.ru.md">Русский</a> · <a href="PRIVACY.fa.md">فارسی</a> · <a href="PRIVACY.zh-CN.md">简体中文</a> · <a href="PRIVACY.zh-TW.md">繁體中文</a></p>
 
 # Privacy & Transparency
 

@@ -13,7 +13,7 @@
 
 **仅在 Telegram 内运行 WireGuard 与 AmneziaWG 1.5：在 Windows（用户态聊天/媒体代理，不与 VPN/Tailscale 冲突，支持便携版，并配有隔离的 Telegram 专用通话路由）和 Android（免 Root，不占用系统 VPN 插槽）上绕过封锁与 DPI 限速，并保护加密语音与视频通话。**
 
-<p dir="ltr"><a href="README.md">English</a> · <a href="README.ar.md">العربية</a> · <a href="README.ru.md">Русский</a> · <a href="README.fa.md">فارسی</a> · <strong>简体中文</strong></p>
+<p dir="ltr"><a href="README.md">English</a> · <a href="README.ar.md">العربية</a> · <a href="README.ru.md">Русский</a> · <a href="README.fa.md">فارسی</a> · <strong>简体中文</strong> · <a href="README.zh-TW.md">繁體中文</a></p>
 
 <p dir="ltr">
   <a href="https://github.com/AliHaider704/wgplus/releases/latest">下载 Windows / Android</a> ·

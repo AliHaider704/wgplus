@@ -13,7 +13,7 @@
 
 **WireGuard и AmneziaWG 1.5 только внутри Telegram: обход блокировок и DPI-троттлинга на Windows (чаты и медиа в userspace без конфликтов с VPN и Tailscale, портативный режим, изолированная маршрутизация звонков Telegram) и Android (без root, слот системного VPN остается свободным) с шифрованными голосовыми и видеозвонками.**
 
-<p dir="ltr"><a href="README.md">English</a> · <a href="README.ar.md">العربية</a> · <strong>Русский</strong> · <a href="README.fa.md">فارسی</a> · <a href="README.zh-CN.md">简体中文</a></p>
+<p dir="ltr"><a href="README.md">English</a> · <a href="README.ar.md">العربية</a> · <strong>Русский</strong> · <a href="README.fa.md">فارسی</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a></p>
 
 <p dir="ltr">
   <a href="https://github.com/AliHaider704/wgplus/releases/latest">Скачать для Windows / Android</a> ·

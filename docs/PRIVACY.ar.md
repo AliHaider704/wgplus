@@ -1,4 +1,4 @@
-<p dir="ltr"><a href="PRIVACY.md">English</a> · <strong>العربية</strong> · <a href="PRIVACY.ru.md">Русский</a> · <a href="PRIVACY.fa.md">فارسی</a> · <a href="PRIVACY.zh-CN.md">简体中文</a></p>
+<p dir="ltr"><a href="PRIVACY.md">English</a> · <strong>العربية</strong> · <a href="PRIVACY.ru.md">Русский</a> · <a href="PRIVACY.fa.md">فارسی</a> · <a href="PRIVACY.zh-CN.md">简体中文</a> · <a href="PRIVACY.zh-TW.md">繁體中文</a></p>
 
 <div dir="rtl">
 

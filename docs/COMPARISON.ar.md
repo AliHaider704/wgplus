@@ -1,4 +1,4 @@
-<p dir="ltr"><a href="COMPARISON.md">English</a> · <strong>العربية</strong> · <a href="COMPARISON.ru.md">Русский</a> · <a href="COMPARISON.fa.md">فارسی</a> · <a href="COMPARISON.zh-CN.md">简体中文</a></p>
+<p dir="ltr"><a href="COMPARISON.md">English</a> · <strong>العربية</strong> · <a href="COMPARISON.ru.md">Русский</a> · <a href="COMPARISON.fa.md">فارسی</a> · <a href="COMPARISON.zh-CN.md">简体中文</a> · <a href="COMPARISON.zh-TW.md">繁體中文</a></p>
 
 <div dir="rtl">
 

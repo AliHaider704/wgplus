@@ -1,4 +1,4 @@
-<p dir="ltr"><a href="FAQ.md">English</a> · <a href="FAQ.ar.md">العربية</a> · <a href="FAQ.ru.md">Русский</a> · <a href="FAQ.fa.md">فارسی</a> · <strong>简体中文</strong></p>
+<p dir="ltr"><a href="FAQ.md">English</a> · <a href="FAQ.ar.md">العربية</a> · <a href="FAQ.ru.md">Русский</a> · <a href="FAQ.fa.md">فارسی</a> · <strong>简体中文</strong> · <a href="FAQ.zh-TW.md">繁體中文</a></p>
 
 # 常见问题（FAQ）
 

@@ -1,4 +1,4 @@
-<p dir="ltr"><a href="SECURITY.md">English</a> · <strong>العربية</strong> · <a href="SECURITY.ru.md">Русский</a> · <a href="SECURITY.fa.md">فارسی</a> · <a href="SECURITY.zh-CN.md">简体中文</a></p>
+<p dir="ltr"><a href="SECURITY.md">English</a> · <strong>العربية</strong> · <a href="SECURITY.ru.md">Русский</a> · <a href="SECURITY.fa.md">فارسی</a> · <a href="SECURITY.zh-CN.md">简体中文</a> · <a href="SECURITY.zh-TW.md">繁體中文</a></p>
 
 <div dir="rtl">
 

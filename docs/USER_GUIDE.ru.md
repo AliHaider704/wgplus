@@ -1,4 +1,4 @@
-<p dir="ltr"><a href="USER_GUIDE.md">English</a> · <a href="USER_GUIDE.ar.md">العربية</a> · <strong>Русский</strong> · <a href="USER_GUIDE.fa.md">فارسی</a> · <a href="USER_GUIDE.zh-CN.md">简体中文</a></p>
+<p dir="ltr"><a href="USER_GUIDE.md">English</a> · <a href="USER_GUIDE.ar.md">العربية</a> · <strong>Русский</strong> · <a href="USER_GUIDE.fa.md">فارسی</a> · <a href="USER_GUIDE.zh-CN.md">简体中文</a> · <a href="USER_GUIDE.zh-TW.md">繁體中文</a></p>
 
 # Руководство по установке и решению проблем
 

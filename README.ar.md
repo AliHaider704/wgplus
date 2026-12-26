@@ -13,7 +13,7 @@
 
 **نفق WireGuard وAmneziaWG 1.5 داخل تيليجرام فقط - لتجاوز الحجب وخنق فحص الحزم العميق (DPI) على ويندوز (محادثات ووسائط في مساحة المستخدم دون أي تعارض مع Tailscale أو شبكات VPN الأخرى، ودعم الوضع المحمول، وتوجيه معزول لمكالمات تيليجرام فقط) وعلى أندرويد (دون روت ومع إبقاء خانة VPN فارغة) مع مكالمات صوتية ومرئية مشفرة.**
 
-<p dir="ltr"><a href="README.md">English</a> · <strong>العربية</strong> · <a href="README.ru.md">Русский</a> · <a href="README.fa.md">فارسی</a> · <a href="README.zh-CN.md">简体中文</a></p>
+<p dir="ltr"><a href="README.md">English</a> · <strong>العربية</strong> · <a href="README.ru.md">Русский</a> · <a href="README.fa.md">فارسی</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a></p>
 
 <p dir="ltr">
   <a href="https://github.com/AliHaider704/wgplus/releases/latest">تحميل ويندوز / أندرويد</a> ·

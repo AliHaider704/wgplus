@@ -1,4 +1,4 @@
-<p dir="ltr"><a href="USER_GUIDE.md">English</a> · <a href="USER_GUIDE.ar.md">العربية</a> · <a href="USER_GUIDE.ru.md">Русский</a> · <a href="USER_GUIDE.fa.md">فارسی</a> · <strong>简体中文</strong></p>
+<p dir="ltr"><a href="USER_GUIDE.md">English</a> · <a href="USER_GUIDE.ar.md">العربية</a> · <a href="USER_GUIDE.ru.md">Русский</a> · <a href="USER_GUIDE.fa.md">فارسی</a> · <strong>简体中文</strong> · <a href="USER_GUIDE.zh-TW.md">繁體中文</a></p>
 
 # 最终用户安装与排错指南
 

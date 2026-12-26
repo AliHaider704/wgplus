@@ -1,4 +1,4 @@
-<p dir="ltr"><strong>English</strong> · <a href="docs/SECURITY.md">Full Model (EN)</a> · <a href="docs/SECURITY.ar.md">العربية</a> · <a href="docs/SECURITY.ru.md">Русский</a> · <a href="docs/SECURITY.fa.md">فارسی</a> · <a href="docs/SECURITY.zh-CN.md">简体中文</a></p>
+<p dir="ltr"><strong>English</strong> · <a href="docs/SECURITY.md">Full Model (EN)</a> · <a href="docs/SECURITY.ar.md">العربية</a> · <a href="docs/SECURITY.ru.md">Русский</a> · <a href="docs/SECURITY.fa.md">فارسی</a> · <a href="docs/SECURITY.zh-CN.md">简体中文</a> · <a href="docs/SECURITY.zh-TW.md">繁體中文</a></p>
 
 # Security Policy
 

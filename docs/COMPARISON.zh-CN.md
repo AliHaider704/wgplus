@@ -1,4 +1,4 @@
-<p dir="ltr"><a href="COMPARISON.md">English</a> · <a href="COMPARISON.ar.md">العربية</a> · <a href="COMPARISON.ru.md">Русский</a> · <a href="COMPARISON.fa.md">فارسی</a> · <strong>简体中文</strong></p>
+<p dir="ltr"><a href="COMPARISON.md">English</a> · <a href="COMPARISON.ar.md">العربية</a> · <a href="COMPARISON.ru.md">Русский</a> · <a href="COMPARISON.fa.md">فارسی</a> · <strong>简体中文</strong> · <a href="COMPARISON.zh-TW.md">繁體中文</a></p>
 
 # WireGuard Plus 与代理及系统 VPN 对比
 

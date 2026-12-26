@@ -1,4 +1,4 @@
-<p dir="ltr"><a href="SECURITY.md">English</a> · <a href="SECURITY.ar.md">العربية</a> · <strong>Русский</strong> · <a href="SECURITY.fa.md">فارسی</a> · <a href="SECURITY.zh-CN.md">简体中文</a></p>
+<p dir="ltr"><a href="SECURITY.md">English</a> · <a href="SECURITY.ar.md">العربية</a> · <strong>Русский</strong> · <a href="SECURITY.fa.md">فارسی</a> · <a href="SECURITY.zh-CN.md">简体中文</a> · <a href="SECURITY.zh-TW.md">繁體中文</a></p>
 
 # Модель безопасности и конфиденциальности
 

@@ -1,4 +1,4 @@
-<p dir="ltr"><a href="SECURITY.md">English</a> · <a href="SECURITY.ar.md">العربية</a> · <a href="SECURITY.ru.md">Русский</a> · <a href="SECURITY.fa.md">فارسی</a> · <strong>简体中文</strong></p>
+<p dir="ltr"><a href="SECURITY.md">English</a> · <a href="SECURITY.ar.md">العربية</a> · <a href="SECURITY.ru.md">Русский</a> · <a href="SECURITY.fa.md">فارسی</a> · <strong>简体中文</strong> · <a href="SECURITY.zh-TW.md">繁體中文</a></p>
 
 # 安全与隐私模型
 
