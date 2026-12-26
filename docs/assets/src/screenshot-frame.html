@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en" data-theme="{{THEME}}">
+<head>
+  <meta charset="utf-8">
+  <title>{{TITLE}}</title>
+  <link rel="stylesheet" href="{{TOKENS_CSS_URL}}">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      --frame-bg: var(--wgp-dark-bg);
+      --frame-surface: var(--wgp-dark-surface);
+      --frame-ink: var(--wgp-dark-ink);
+      --frame-muted: var(--wgp-dark-muted);
+      --frame-border: var(--wgp-dark-border);
+    }
+
+    html[data-theme="light"] {
+      --frame-bg: var(--wgp-light-bg);
+      --frame-surface: var(--wgp-light-surface);
+      --frame-ink: var(--wgp-light-ink);
+      --frame-muted: var(--wgp-light-muted);
+      --frame-border: var(--wgp-light-border);
+    }
+
+    html, body {
+      width: {{CANVAS_WIDTH}}px;
+      height: {{CANVAS_HEIGHT}}px;
+      overflow: hidden;
+      background: var(--frame-bg);
+      color: var(--frame-ink);
+      font-family: var(--wgp-font-family);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .frame {
+      width: 100%;
+      height: 100%;
+      background: var(--frame-bg);
+      border: 1px solid var(--frame-border);
+      padding: 44px 48px 48px 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 24px;
+      border-bottom: 1px solid var(--frame-border);
+      padding-bottom: 16px;
+    }
+
+    .heading-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .title {
+      font-size: 26px;
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      color: var(--frame-ink);
+    }
+
+    .subtitle {
+      font-size: 16px;
+      font-weight: 400;
+      line-height: 1.3;
+      color: var(--frame-muted);
+    }
+
+    .subtitle:empty {
+      display: none;
+    }
+
+    .brand-tag {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--frame-muted);
+      white-space: nowrap;
+    }
+
+    .media-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--frame-surface);
+      border: 1px solid var(--frame-border);
+      border-radius: 6px;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .media-wrap img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+  </style>
+</head>
+<body>
+  <main class="frame">
+    <header class="header">
+      <div class="heading-group">
+        <h1 class="title">{{TITLE}}</h1>
+        <p class="subtitle">{{SUBTITLE}}</p>
+      </div>
+      <span class="brand-tag">WireGuard Plus</span>
+    </header>
+    <div class="media-wrap">
+      <img src="{{IMAGE_URL}}" alt="{{TITLE}}">
+    </div>
+  </main>
+</body>
+</html>

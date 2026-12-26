@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="WireGuard Plus - WireGuard & AmneziaWG Inside Telegram for Windows and Android" width="100%" />
+<img src="docs/assets/banner.webp" alt="WireGuard Plus: WireGuard و AmneziaWG فقط داخل تلگرام برای ویندوز و اندروید" width="100%" />
 
 <h1>WireGuard Plus - WireGuard &amp; AmneziaWG Inside Telegram</h1>
 
@@ -21,27 +21,42 @@
   <a href="docs/USER_GUIDE.fa.md">راهنمای کاربری</a>
 </p>
 
+| `0 روت` | `0 اسلات VPN` | `9 رنج VoIP` | `16 KB ELF` |
+|:-------:|:-------------:|:------------:|:-----------:|
+| LSPatch / Companion | آزاد نگه‌داشتن Tailscale و AdGuard | مسیرهای ایزوله تماس ویندوز | هم‌ترازی کتابخانه‌های 64 بیتی |
+
 </div>
 
 ---
 
 <div dir="rtl">
 
-[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://img.shields.io/badge/Firebase%20Test%20Lab-8%2F8%20Passed%20(v2.2.0)-1F6F54?style=flat-square)](https://github.com/AliHaider704/wgplus/actions/runs/51809713253) [خط لوله QA](docs/QA_PIPELINE.md) | [حریم خصوصی](docs/PRIVACY.fa.md) | [پرسش‌های متداول](docs/FAQ.fa.md)
+[![Test Lab](https://img.shields.io/badge/Firebase%20Test%20Lab-8%2F8%20Passed%20(v2.2.0)-1F6F54?style=flat-square)](https://github.com/AliHaider704/wgplus/actions/runs/51809713253) [خط لوله QA](docs/QA_PIPELINE.md) | [حریم خصوصی](docs/PRIVACY.fa.md) | [پرسش‌های متداول](docs/FAQ.fa.md)
 
 > **راستی‌آزمایی انتشار (`v2.2.0` / `versionCode 30`):** آزمون‌های **Firebase Test Lab (`8/8` تست ابزارسازی)** روی گوشی‌های واقعی سازندگان (`houji` شیائومی با اندروید 15 / API 35 و `b8q` سامسونگ با اندروید 17 / API 37) در [اجرای #51809713253](https://github.com/AliHaider704/wgplus/actions/runs/51809713253) با موفقیت گذرانده شدند. همچنین **CI در `8/8` جاب** در [اجرای #51812934322](https://github.com/AliHaider704/wgplus/actions/runs/51812934322) سبز شد (تست `-race` با Go `1.27.5`، تست‌های زمان اجرای دسکتاپ ویندوز، `166/166` تست JUnit نسخه‌های Debug و Release اندروید، ممیزی سخت‌گیرانه هم‌ترازی ELF برابر با `16 KB` / `0x4000`، ماتریس شبیه‌ساز API `28/31/34/35`، ممیزی‌های پایتون و تست‌های Worker).
 
+> **منابع رسمی و راستی‌آزمایی:** WireGuard Plus را فقط از [انتشارهای رسمی گیت‌هاب](https://github.com/AliHaider704/wgplus/releases/latest) یا اطلاعیه‌های [کانال رسمی تلگرام](https://t.me/wgplus_official) (`@wgplus_official`) دانلود کنید. هر فایل را با فهرست‌های چک‌سام `SHA-256` و فایل‌های امضای آفلاین دوکلیدی `Ed25519` (`.sig`) منتشرشده در هر نسخه مطابقت دهید و از نسخه‌های بازبسته‌بندی‌شده توسط منابع غیررسمی دوری کنید.
+
+| هدف | از اینجا شروع کنید |
+|-----|--------------------|
+| راه‌اندازی روی ویندوز 10/11 | [راه‌اندازی سریع ویندوز](#راه‌اندازی-سریع-ویندوز-۱-دقیقه) و [راهنمای کاربری](docs/USER_GUIDE.fa.md) |
+| راه‌اندازی روی اندروید (بدون روت یا با روت) | [راه‌اندازی سریع اندروید](#راه‌اندازی-سریع-اندروید-۳-دقیقه-بدون-روت-یا-با-روت) و [راهنمای کاربری](docs/USER_GUIDE.fa.md) |
+| مقایسه با پروکسی‌ها و VPNهای سیستمی | [راهنمای مقایسه](docs/COMPARISON.fa.md) |
+| بررسی حریم خصوصی، تله‌متری و امضا | [حریم خصوصی](docs/PRIVACY.fa.md) و [مدل امنیتی](docs/SECURITY.fa.md) |
+
+---
+
 ## دانلودها (`v2.2.0`)
 
-| پلتفرم | فایل دانلود | پیش‌نیازها | توضیحات |
-|--------|-------------|------------|---------|
-| **دسکتاپ ویندوز (تک‌فایل `.exe`، `22.31 MB`)** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) | Windows 10/11 x64 | تک‌فایل اجرایی، گاوصندوق DPAPI، آیکون System Tray، مسیریابی ایزوله تماس‌های تلگرام |
-| **نسخه پرتابل ویندوز (`.zip`، `8.65 MB`)** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) | Windows 10/11 x64، فلش USB یا پوشه دلخواه | شامل `portable.flag`، بدون هیچ‌گونه نوشتن در AppData |
-| **اندروید ARM64 (`7.04 MB`، پیشنهادی)** | [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) | Android 5.0+ (arm64-v8a) | بدون روت با LSPatch/Companion یا با روت از طریق LSPosed / Vector |
-| **اندروید ARMv7 (`7.14 MB`)** | [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) | Android 5.0+ (armeabi-v7a) | مناسب دستگاه‌های اندرویدی 32 بیتی |
-| **اندروید Universal (`13.16 MB`)** | [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) | Android 5.0+ (arm64 + armv7a) | نسخه جامع پشتیبان و سازگار با به‌روزرسانی خودکار |
+| پلتفرم | دانلود و حجم | توضیحات |
+|--------|--------------|---------|
+| **دسکتاپ ویندوز** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) (`22.31 MB`) | Windows 10/11 x64. تک‌فایل اجرایی، گاوصندوق DPAPI، آیکون System Tray، مسیریابی ایزوله تماس‌های تلگرام |
+| **نسخه پرتابل ویندوز** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) (`8.65 MB`) | Windows 10/11 x64، فلش USB یا پوشه دلخواه. شامل `portable.flag`، بدون هیچ‌گونه نوشتن در AppData |
+| **اندروید ARM64 (پیشنهادی)** | [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) (`7.04 MB`) | Android 5.0+ (arm64-v8a). بدون روت با LSPatch/Companion یا با روت از طریق LSPosed / Vector |
+| **اندروید ARMv7** | [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) (`7.14 MB`) | Android 5.0+ (armeabi-v7a). مناسب دستگاه‌های اندرویدی 32 بیتی |
+| **اندروید Universal** | [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) (`13.16 MB`) | Android 5.0+ (arm64 + armv7a). نسخه جامع پشتیبان و سازگار با به‌روزرسانی خودکار |
 
-فایل‌های دانلودشده را با [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig))، [`SHA256SUMS-android.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt.sig)) و [`update-manifest.json`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json.sig)) که به‌صورت آفلاین با دو کلید Ed25519 امضا شده‌اند، بررسی کنید. همچنین می‌توانید [ویدیوی راهنمای ویندوز (`MP4`)](https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4) را ببینید یا به [کانال رسمی تلگرام](https://t.me/wgplus_official) بپیوندید.
+فایل‌های دانلودشده را با [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig))، [`SHA256SUMS-android.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt.sig)) و [`update-manifest.json`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json.sig)) که به‌صورت آفلاین با دو کلید Ed25519 امضا شده‌اند، بررسی کنید. به‌روزرسانی‌ها و اطلاعیه‌ها در [کانال رسمی تلگرام](https://t.me/wgplus_official) منتشر می‌شوند.
 
 ---
 
@@ -68,41 +83,54 @@
 
 ---
 
-## تصاویر و پیش‌نمایش
+## تصاویر برنامه
 
-### دسکتاپ ویندوز
+### دسکتاپ ویندوز (`v2.2.0`)
 
 <div align="center">
-  <img src="docs/assets/windows-showcase.png" alt="تصاویر دسکتاپ ویندوز WireGuard Plus شامل تونل و تماس‌ها، حالت روشن و Process Guard، AmneziaWG 1.5 و WARP و رابط راست‌به‌چپ" width="100%" />
+  <img src="docs/assets/screens/win-dark-v220.webp" alt="نمای تم تیره WireGuard Plus v2.2.0 در دسکتاپ ویندوز شامل تونل متصل Smart Cloudflare، فهرست سرورها، کلاینت‌های تلگرام و تنظیمات اصلی" width="100%" />
 </div>
 
 <details>
-<summary><strong>پیش‌نمایش متحرک رابط کاربری ویندوز (اجرای بدون ادمین، AWG 1.5، تم روشن، QR و رابط عربی RTL)</strong></summary>
+<summary><strong>نماهای بیشتر ویندوز: تم روشن، رابط عربی RTL (تیره و روشن)، پنجره Diagnostics</strong></summary>
 
-<div align="center">
-  <br />
-  <img src="docs/assets/windows-demo.gif" alt="پیش‌نمایش متحرک دسکتاپ ویندوز WireGuard Plus" width="840" />
-  <br />
-  <sub>ویدیوی باکیفیت 720p را ترجیح می‌دهید؟ فایل <a href="https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4">WireGuardPlus-Windows-Walkthrough.mp4</a> را دانلود یا پخش کنید.</sub>
-</div>
+<p align="center">
+  <img src="docs/assets/screens/win-light-v220.webp" alt="نمای تم روشن WireGuard Plus v2.2.0 در ویندوز" width="100%" />
+</p>
+<p align="center">
+  <img src="docs/assets/screens/win-diag-v220.webp" alt="پنجره Diagnostics و گزارش نمایشی WireGuard Plus v2.2.0 در ویندوز" width="100%" />
+</p>
+<p align="center">
+  <img src="docs/assets/screens/win-ar-v220.webp" alt="رابط عربی راست‌به‌چپ WireGuard Plus v2.2.0 در ویندوز با تم تیره" width="100%" />
+</p>
+<p align="center">
+  <img src="docs/assets/screens/win-ar-light-v220.webp" alt="رابط عربی راست‌به‌چپ WireGuard Plus v2.2.0 در ویندوز با تم روشن" width="100%" />
+</p>
 
 </details>
-
-### اندروید (درون‌برنامه‌ای)
-
-<div align="center">
-  <img src="docs/assets/screenshots-showcase.png" alt="تصاویر اندروید WireGuard Plus شامل پایداری بی‌صدا، کنترل‌های تونل و پنهان‌سازی DPI با AmneziaWG" width="100%" />
-</div>
 
 <details>
-<summary><strong>پیش‌نمایش متحرک رابط کاربری اندروید (تم تیره و روشن، DNS رمزنگاری‌شده، AmneziaWG)</strong></summary>
+<summary><strong>نمای متحرک برنامه (WebP متحرک 4K بدون افت کیفیت، 1.07 MB، 3840x2580): تم‌های تیره و روشن، رابط انگلیسی و عربی RTL و Diagnostics</strong></summary>
 
-<div align="center">
-  <br />
-  <img src="docs/assets/demo.gif" alt="پیش‌نمایش تعاملی اندروید WireGuard Plus" width="380" />
-</div>
+<p align="center">
+  <img src="docs/assets/windows-demo-v220.webp" alt="نمای متحرک WebP با دقت 4K بدون افت کیفیت (3840x2580) از WireGuard Plus v2.2.0 در دسکتاپ ویندوز شامل تم‌های تیره و روشن، رابط‌های انگلیسی و عربی راست‌به‌چپ RTL و پنجره Diagnostics" width="100%" />
+</p>
 
 </details>
+
+### اندروید (دیالوگ درون‌برنامه‌ای، `v2.2.0`)
+
+<p align="center">
+  <img src="docs/assets/screens/android-dialog-v220.webp" alt="دیالوگ درون‌تلگرام WireGuard Plus v2.2.0 در اندروید با تم تیره" width="42%" />
+  <img src="docs/assets/screens/android-dialog-light-v220.webp" alt="دیالوگ درون‌تلگرام WireGuard Plus v2.2.0 در اندروید با تم روشن" width="42%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/screens/android-companion-dark-v220.webp" alt="اپ همراه WireGuard Plus v2.2.0 در اندروید با تم تیره، ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35)" width="31%" />
+  <img src="docs/assets/screens/android-companion-light-v220.webp" alt="اپ همراه WireGuard Plus v2.2.0 در اندروید با تم روشن، ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35)" width="31%" />
+  <img src="docs/assets/screens/android-companion-ar-v220.webp" alt="اپ همراه WireGuard Plus v2.2.0 در اندروید با رابط عربی RTL، ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35)" width="31%" />
+</p>
+<p align="center"><sub>تصاویر اپ همراه، ثبت‌شده روی گوشی واقعی Xiaomi 14 (<code>houji</code>، اندروید 15 / API 35) از طریق Firebase Test Lab (تم تیره، روشن و رابط عربی RTL).</sub></p>
 
 ---
 
@@ -110,13 +138,11 @@
 
 </div>
 
-```mermaid
-flowchart LR
-    WIN["Windows Clients<br/>(Telegram Desktop / Portable /<br/>AyuGram / 64Gram / Unigram)"] -->|"127.0.0.1 SOCKS5 + RFC 1929<br/>(iphlpapi Process Firewall)"| GS["gVisor Netstack +<br/>wgbridge-go Engine"]
-    AND["Android Host<br/>(Telegram / Telegram Plus)"] -->|"In-Process SOCKS5<br/>(Chats, Media & tgcalls)"| GS
-    GS -->|"WireGuard + AmneziaWG 1.5<br/>(I1-I5 Mimicry + DoH)"| EP["Your Peer or WARP<br/>(Encrypted Tunnel)"]
-    OTHER["Games, Browsers, Banking,<br/>Tailscale & AdGuard"] -->|"Direct Connection /<br/>Existing System VPN"| NET["Normal Internet<br/>(Zero Conflict)"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/arch-light.svg" />
+  <img src="docs/assets/arch-light.svg" alt="معماری WireGuard Plus: هدایت کلاینت‌های تلگرام از طریق gVisor netstack و موتور wgbridge-go با WireGuard و AmneziaWG 1.5 و اتصال مستقیم سایر برنامه‌ها" width="100%" />
+</picture>
 
 <div dir="rtl">
 
@@ -128,6 +154,9 @@ flowchart LR
 ---
 
 ## قابلیت‌های کلیدی
+
+<details>
+<summary><strong>مشاهده تمام 14 قابلیت کلیدی (موتور، دورزدن DPI، تماس‌ها، امنیت، باتری)</strong></summary>
 
 - **ایزوله‌سازی واقعی در سطح اپلیکیشن (بدون اشغال اسلات VPN اندروید، بدون تداخل با Tailscale):** موتور `wireguard-go` به‌همراه `gVisor` را در فضای کاربری اجرا می‌کند (حالت `desktopMode` در کامپیوتر صف‌های netstack با عمق `8192`، دسته‌بندی `128` بسته و پنجره‌های TCP تا `16 MB` را تنظیم می‌کند) تا هیچ ترافیکی از سیستم‌عامل خارج از تلگرام وارد تونل نشود.
 - **پشتیبانی از AmneziaWG 1.0 / 1.5 (`I1`-`I5`) و موتور هوشمند Cloudflare (`MASQUE` + `WARP`):** پشتیبانی کامل از `Jc`/`Jmin`/`Jmax`، `S1`-`S4`، `H1`-`H4`، بسته‌های امضای CPS در AmneziaWG 1.5 (شبیه‌سازی QUIC با `I1`-`I5`)، اتصال اتمی تک‌مرحله‌ای Cloudflare MASQUE (`CurveP256` با کش TLS به‌ازای هر Endpoint، اولویت پورت `:443` لبه، صف‌های اولویت اختصاصی UDP/ICMP برای کاهش پینگ تماس به `47-69 ms`، تنظیم PMTUD برابر با `1280` در حالت غیرتودرتو / `<= 1240` در حالت تودرتو و بازگشت خودکار به `HTTP/2` روی TCP)، `TCPRecovery(0)` به‌همراه `NewReno`، تشخیص خودکار رنج `188.114.96-99.*` در WARP، ثبت‌نام زمان‌بندی‌شده `v0a4471`، انتخاب هوشمند چندمعیاره بدون سوگیری با جابه‌جایی دوسویه و کول‌داون وابسته به شبکه، و حالت یکپارچه چندکاناله `Auto (4x)`.
@@ -143,6 +172,8 @@ flowchart LR
 - **DoH رمزنگاری‌شده، DoH سفارشی و عیب‌یابی تونل:** نام دامنه Endpoint را از طریق DoH رمزنگاری‌شده (`1.1.1.1`، `1.0.0.1`، `8.8.8.8`، `9.9.9.9` یا آدرس DoH سفارشی شما) حل می‌کند و IPهای bogon/sinkhole را رد می‌کند؛ همچنین IP خروجی، کشور، تاخیر دیتاسنترهای تلگرام، `activeMtu` زنده و آمادگی UDP را بررسی می‌کند و امکان کپی مستقیم گزارش‌های ساختاریافته برای ثبت در [فرم گزارش باگ گیت‌هاب](.github/ISSUE_TEMPLATE/bug_report.yml) را می‌دهد.
 - **گاوصندوق DPAPI، حالت پرتابل و پشتیبان‌گیری میان‌دستگاهی:** در ویندوز، کلیدها و اسرار با DPAPI ویندوز (`CryptProtectData`) رمزنگاری می‌شوند، فایل ZIP پرتابل تمام داده‌ها را داخل `./wgplus-data/` کنار `portable.flag` نگه می‌دارد و پشتیبان‌های `.wgplus` مبتنی بر Argon2id + AES-256-GCM با رمز عبور امکان انتقال امن تنظیمات میان کامپیوترها را فراهم می‌کنند. در اندروید، کلیدها از `AndroidKeyStore` (`AES-256-GCM`) استفاده می‌کنند و از آینه‌های همگام‌سازی عمومی حذف می‌شوند.
 - **پایداری، آیکون One UI و رابط کاربری دوزبانه:** بازیابی خودکار پس از Sleep/Wake (`WM_POWERBROADCAST`) و تغییر IP (`handleNetworkSwitch`) به‌همراه System Tray در ویندوز؛ پایداری بی‌صدای 24/7 در اندروید؛ آیکون برداری تطبیقی و تک‌رنگ برای Samsung One UI؛ تم‌های تیره و روشن به زبان انگلیسی (LTR) و عربی (RTL).
+
+</details>
 
 ---
 
@@ -186,7 +217,11 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 <div dir="rtl">
 
 - **درباره هشدارهای SmartScreen و اکتشافی Defender (`!ml`):** از آن‌جا که این پروژه به‌صورت متن‌باز و مستقل بدون گواهی تجاری پولی Authenticode منتشر می‌شود، نسخه‌های جدید ویندوز مبتنی بر Go + Wails ممکن است ابتدا پیام *«Windows protected your PC»* یا هشدار اکتشافی عمومی نشان دهند. این باینری از **هیچ بسته‌بندی UPX یا فشرده‌ساز زمان اجرا** استفاده نمی‌کند و می‌توانید آن را از سورس بسازید یا اصالت آن را از طریق SLSA در [`.github/workflows/release-windows.yml`](.github/workflows/release-windows.yml) بررسی کنید.
-- **شفافیت شبکه خروجی (گزارش خطای اختیاری و شمارنده حداقلی قابل غیرفعال‌سازی؛ [docs/PRIVACY.fa.md](docs/PRIVACY.fa.md) را ببینید):** WireGuard Plus هیچ‌گونه آنالیتیکس شخص ثالث، شبکه تبلیغاتی یا آپلود خودکار کرش بدون تایید کاربر ندارد. هر اتصال خارجی صرفاً یکی از موارد زیر است:
+
+<details>
+<summary><strong>شفافیت شبکه خروجی (تمام مقصدهای خارجی، docs/PRIVACY.fa.md را ببینید)</strong></summary>
+
+WireGuard Plus هیچ‌گونه آنالیتیکس شخص ثالث، شبکه تبلیغاتی یا آپلود خودکار کرش بدون تایید کاربر ندارد. هر اتصال خارجی صرفاً یکی از موارد زیر است:
 
 | هدف | مقصد | زمان اجرا |
 |-----|------|-----------|
@@ -197,6 +232,10 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 | بررسی نسخه جدید در گیت‌هاب | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | هنگام اجرا یا بررسی دستی آپدیت |
 | گزارش‌های خطای پاک‌سازی‌شده (اختیاری / Opt-In) | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (پایگاه نوشتن‌محور Cloud Firestore) | دکمه دستی **Send report to developer now** یا خودکار در کرش و ناهنجاری فقط پس از تایید صریح (با محدودیت نرخ) |
 | شمارنده حداقلی و ناشناس استفاده (غیرفعال‌سازی تک‌لمسی) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (میزبانی شخصی روی Cloudflare Workers + D1) | پینگ تطبیقی (`>= 4h`، پیش‌فرض `6h`) مگر در صورت غیرفعال‌سازی در **Diagnostics**: 7 فیلد / `<= 512 B`، مقدار چرخان `installHash`، بدون ذخیره IP، کاملاً fail-open |
+
+جزئیات کامل در [docs/PRIVACY.fa.md](docs/PRIVACY.fa.md) آمده است.
+
+</details>
 
 ---
 
@@ -244,6 +283,7 @@ docs/           User guide, comparison, architecture, build guide, security mode
 - [مدل امنیتی و حریم خصوصی](docs/SECURITY.fa.md)
 - [فهرست تغییرات](CHANGELOG.md)
 - [مشارکت و وظایف باز](CONTRIBUTING.md)
+- [منشور رفتار](CODE_OF_CONDUCT.md)
 - [حریم خصوصی و شفافیت](docs/PRIVACY.fa.md)
 - [پرسش‌های متداول](docs/FAQ.fa.md)
 - [گزارش آسیب‌پذیری‌های امنیتی](SECURITY.md)

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="WireGuard Plus - WireGuard & AmneziaWG Inside Telegram for Windows and Android" width="100%" />
+<img src="docs/assets/banner.webp" alt="WireGuard Plus: WireGuard and AmneziaWG inside Telegram for Windows and Android" width="100%" />
 
 <h1>WireGuard Plus - WireGuard &amp; AmneziaWG Inside Telegram</h1>
 
@@ -11,7 +11,7 @@
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D4?style=flat-square&logo=windows&logoColor=white)](https://github.com/AliHaider704/wgplus/releases/latest)
 [![Android 5.0+](https://img.shields.io/badge/Android-5.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/AliHaider704/wgplus/releases/latest)
 
-**WireGuard & AmneziaWG 1.5 inside Telegram only - bypass blocks and DPI throttling on Windows (userspace chat/media with zero VPN/Tailscale conflict, Portable ready, plus isolated Telegram-only call routing) and Android (zero root, keeps Android's VPN slot free) with encrypted voice & video calls.**
+**WireGuard & AmneziaWG 1.5 inside Telegram only: bypass blocks and DPI throttling on Windows (userspace chat/media with zero VPN/Tailscale conflict, Portable ready, plus isolated Telegram-only call routing) and Android (zero root, keeps Android's VPN slot free) with encrypted voice & video calls.**
 
 <p dir="ltr"><strong>English</strong> · <a href="README.ar.md">العربية</a> · <a href="README.ru.md">Русский</a> · <a href="README.fa.md">فارسی</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a></p>
 
@@ -21,25 +21,40 @@
   <a href="docs/USER_GUIDE.md">User Guide</a>
 </p>
 
+| `0 Root` | `0 VPN Slot` | `9 VoIP CIDRs` | `16 KB ELF` |
+|:--------:|:------------:|:--------------:|:-----------:|
+| LSPatch / Companion | Keeps Tailscale & AdGuard free | Isolated Windows call routes | Aligned 64-bit native libs |
+
 </div>
 
 ---
 
-[![CI](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AliHaider704/wgplus/actions/workflows/ci.yml) [![Test Lab](https://img.shields.io/badge/Firebase%20Test%20Lab-8%2F8%20Passed%20(v2.2.0)-1F6F54?style=flat-square)](https://github.com/AliHaider704/wgplus/actions/runs/51809713253) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
+[![Test Lab](https://img.shields.io/badge/Firebase%20Test%20Lab-8%2F8%20Passed%20(v2.2.0)-1F6F54?style=flat-square)](https://github.com/AliHaider704/wgplus/actions/runs/51809713253) [QA Pipeline](docs/QA_PIPELINE.md) | [Privacy](docs/PRIVACY.md) | [FAQ](docs/FAQ.md)
 
 > **Release Verification (`v2.2.0` / `versionCode 30`):** **Firebase Test Lab passed (`8/8` instrumentation tests)** on real OEM phones (`houji` Xiaomi Android 15 / API 35 and `b8q` Samsung Android 17 / API 37) in [Run #51809713253](https://github.com/AliHaider704/wgplus/actions/runs/51809713253). **CI passed `8/8` jobs** in [Run #51812934322](https://github.com/AliHaider704/wgplus/actions/runs/51812934322) (Go `1.27.5` `-race`, Windows desktop runtime tests, `166/166` Android Debug and Release JUnit tests, strict `16 KB` `0x4000` ELF audit, API `28/31/34/35` emulator matrix, Python audits, and Worker tests).
 
+> **Official Sources & Verification:** Download WireGuard Plus only from official [GitHub Releases](https://github.com/AliHaider704/wgplus/releases/latest) or announcements in the official Telegram channel [`@wgplus_official`](https://t.me/wgplus_official). Check every file against the `SHA-256` checksum lists and dual-key offline `Ed25519` `.sig` files published with each release. Avoid third-party repacks.
+
+| Goal | Start here |
+|------|------------|
+| Set up on Windows 10/11 | [Windows Quickstart](#windows-quickstart-1-minute) and [User Guide](docs/USER_GUIDE.md) |
+| Set up on Android (rootless or rooted) | [Android Quickstart](#android-quickstart-3-minutes-rootless-or-rooted) and [User Guide](docs/USER_GUIDE.md) |
+| Compare against proxies and system VPNs | [Comparison Guide](docs/COMPARISON.md) |
+| Audit privacy, telemetry, and signing | [Privacy](docs/PRIVACY.md) and [Security Model](docs/SECURITY.md) |
+
+---
+
 ## Downloads (`v2.2.0`)
 
-| Platform | Download | Requirements | Notes |
-|----------|----------|--------------|-------|
-| **Windows Desktop (Single `.exe`, `22.31 MB`)** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) | Windows 10/11 x64 | Single executable, DPAPI vault, System Tray, isolated Telegram call routing |
-| **Windows Portable (`.zip`, `8.65 MB`)** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) | Windows 10/11 x64, USB/folder | Includes `portable.flag`, zero AppData writes |
-| **Android ARM64 (`7.04 MB`, Recommended)** | [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) | Android 5.0+ (arm64-v8a) | Rootless via LSPatch/Companion or Rooted via LSPosed / Vector |
-| **Android ARMv7 (`7.14 MB`)** | [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) | Android 5.0+ (armeabi-v7a) | 32-bit Android devices |
-| **Android Universal (`13.16 MB`)** | [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) | Android 5.0+ (arm64 + armv7a) | Universal fallback + auto-updater compatible |
+| Platform | Download & Size | Notes |
+|----------|-----------------|-------|
+| **Windows Desktop** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) (`22.31 MB`) | Windows 10/11 x64. Single executable, DPAPI vault, System Tray, isolated Telegram call routing |
+| **Windows Portable** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) (`8.65 MB`) | Windows 10/11 x64, USB/folder. Includes `portable.flag`, zero AppData writes |
+| **Android ARM64 (Recommended)** | [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) (`7.04 MB`) | Android 5.0+ (arm64-v8a). Rootless via LSPatch/Companion or Rooted via LSPosed / Vector |
+| **Android ARMv7** | [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) (`7.14 MB`) | Android 5.0+ (armeabi-v7a). 32-bit Android devices |
+| **Android Universal** | [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) (`13.16 MB`) | Android 5.0+ (arm64 + armv7a). Universal fallback + auto-updater compatible |
 
-Verify downloads against [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig)), [`SHA256SUMS-android.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt.sig)), and [`update-manifest.json`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json.sig)), signed offline with dual-key Ed25519. You can also watch the [Walkthrough Video (`MP4`)](https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4) or join the [Official Telegram Channel](https://t.me/wgplus_official).
+Verify downloads against [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig)), [`SHA256SUMS-android.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt.sig)), and [`update-manifest.json`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json.sig)), signed offline with dual-key Ed25519. Updates and notices are posted in the [Official Telegram Channel](https://t.me/wgplus_official).
 
 ---
 
@@ -66,53 +81,64 @@ See the full breakdown in [WireGuard Plus vs Proxies & System VPNs](docs/COMPARI
 
 ---
 
-## Screenshots & Walkthrough
+## Screenshots
 
-### Windows Desktop
+### Windows Desktop (`v2.2.0`)
 
 <div align="center">
-  <img src="docs/assets/windows-showcase.png" alt="WireGuard Plus Windows Desktop Screenshots - Tunnel & Calls, Light Mode & Process Guard, AmneziaWG 1.5 & WARP, and Arabic RTL" width="100%" />
+  <img src="docs/assets/screens/win-dark-v220.webp" alt="WireGuard Plus v2.2.0 Windows desktop dark theme showing connected Smart Cloudflare tunnel, server list, Telegram client selector, and essential settings" width="100%" />
 </div>
 
 <details>
-<summary><strong>Animated Windows UI walkthrough (Zero-Admin launch, AWG 1.5, Light theme, QR & Arabic RTL)</strong></summary>
+<summary><strong>More Windows views: Light, Arabic RTL Dark &amp; Light, Diagnostics</strong></summary>
 
-<div align="center">
-  <br />
-  <img src="docs/assets/windows-demo.gif" alt="WireGuard Plus Windows Desktop Animated Walkthrough" width="840" />
-  <br />
-  <sub>Prefer crisp 720p video? Download or stream <a href="https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4">WireGuardPlus-Windows-Walkthrough.mp4</a>.</sub>
-</div>
+<p align="center">
+  <img src="docs/assets/screens/win-light-v220.webp" alt="WireGuard Plus v2.2.0 Windows desktop light theme" width="100%" />
+</p>
+<p align="center">
+  <img src="docs/assets/screens/win-diag-v220.webp" alt="WireGuard Plus v2.2.0 Windows diagnostics and synthetic report modal" width="100%" />
+</p>
+<p align="center">
+  <img src="docs/assets/screens/win-ar-v220.webp" alt="WireGuard Plus v2.2.0 Windows desktop Arabic RTL dark theme" width="100%" />
+</p>
+<p align="center">
+  <img src="docs/assets/screens/win-ar-light-v220.webp" alt="WireGuard Plus v2.2.0 Windows desktop Arabic RTL light theme" width="100%" />
+</p>
 
 </details>
-
-### Android (In-App)
-
-<div align="center">
-  <img src="docs/assets/screenshots-showcase.png" alt="WireGuard Plus Android Screenshots - Silent Continuity, Tunnel Controls, and AmneziaWG DPI Obfuscation" width="100%" />
-</div>
 
 <details>
-<summary><strong>Animated Android UI walkthrough (Dark & Light themes, Encrypted DNS, AmneziaWG)</strong></summary>
+<summary><strong>Animated walkthrough (4K lossless WebP, 1.07 MB, 3840x2580): Dark &amp; Light, English &amp; Arabic RTL, Diagnostics</strong></summary>
 
-<div align="center">
-  <br />
-  <img src="docs/assets/demo.gif" alt="WireGuard Plus Android Interactive Walkthrough" width="380" />
-</div>
+<p align="center">
+  <img src="docs/assets/windows-demo-v220.webp" alt="4K lossless animated WebP walkthrough of WireGuard Plus v2.2.0 for Windows (3840x2580) showing Dark and Light themes, English and Arabic RTL interfaces, and the Diagnostics modal" width="100%" />
+</p>
 
 </details>
+
+### Android (In-App Dialog, `v2.2.0`)
+
+<p align="center">
+  <img src="docs/assets/screens/android-dialog-v220.webp" alt="WireGuard Plus v2.2.0 Android in-Telegram dialog in dark theme" width="42%" />
+  <img src="docs/assets/screens/android-dialog-light-v220.webp" alt="WireGuard Plus v2.2.0 Android in-Telegram dialog in light theme" width="42%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/screens/android-companion-dark-v220.webp" alt="WireGuard Plus v2.2.0 Android Companion app dark theme captured on Xiaomi 14 (houji, Android 15 / API 35)" width="31%" />
+  <img src="docs/assets/screens/android-companion-light-v220.webp" alt="WireGuard Plus v2.2.0 Android Companion app light theme captured on Xiaomi 14 (houji, Android 15 / API 35)" width="31%" />
+  <img src="docs/assets/screens/android-companion-ar-v220.webp" alt="WireGuard Plus v2.2.0 Android Companion app Arabic RTL interface captured on Xiaomi 14 (houji, Android 15 / API 35)" width="31%" />
+</p>
+<p align="center"><sub>Companion app screenshots captured on a real Xiaomi 14 (<code>houji</code>, Android 15 / API 35) via Firebase Test Lab (Dark, Light, and Arabic RTL).</sub></p>
 
 ---
 
 ## How It Works
 
-```mermaid
-flowchart LR
-    WIN["Windows Clients<br/>(Telegram Desktop / Portable /<br/>AyuGram / 64Gram / Unigram)"] -->|"127.0.0.1 SOCKS5 + RFC 1929<br/>(iphlpapi Process Firewall)"| GS["gVisor Netstack +<br/>wgbridge-go Engine"]
-    AND["Android Host<br/>(Telegram / Telegram Plus)"] -->|"In-Process SOCKS5<br/>(Chats, Media & tgcalls)"| GS
-    GS -->|"WireGuard + AmneziaWG 1.5<br/>(I1-I5 Mimicry + DoH)"| EP["Your Peer or WARP<br/>(Encrypted Tunnel)"]
-    OTHER["Games, Browsers, Banking,<br/>Tailscale & AdGuard"] -->|"Direct Connection /<br/>Existing System VPN"| NET["Normal Internet<br/>(Zero Conflict)"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/arch-light.svg" />
+  <img src="docs/assets/arch-light.svg" alt="WireGuard Plus architecture: Telegram clients route through gVisor netstack and wgbridge-go with WireGuard/AmneziaWG 1.5 while other apps connect directly" width="100%" />
+</picture>
 
 - **Windows**: Detects installed & portable Telegram clients (`Telegram.exe`, `AyuGram.exe`, `64Gram.exe`, `Unigram.exe`, `Forkgram.exe`), tunnels chats/media via `127.0.0.1` SOCKS5 protected by an `iphlpapi` + Authenticode Loopback Process Firewall, and routes voice/video calls through an isolated `WireGuardPlusCalls` Wintun L3 adapter (`10.254.254.2/30`) scoped strictly to Telegram's 9 official call IPv4 CIDRs so browsers, games, Tailscale, and system VPNs stay untouched.
 - **Android**: Embeds directly inside **Telegram** (`org.telegram.messenger`, `.beta`, `.web`), **Telegram Plus** (`org.telegram.plus`), **Nagram** (`xyz.nextalone.nagram`), **AyuGram** (`com.radolyn.ayugram`), **Telegraph** (`ir.ilmili.telegraph`, `ir.p2021.telegraph`), **Telegram Gold** (`org.telegram.gold`), **Telegram X** (`org.thunderdog.challegram`), and other `ApplicationLoader`-based forks via non-destructive `XC_MethodHook` hooks (LSPosed / Vector / LSPatch) so it coexists cleanly with modules like **TeleVip**.
@@ -122,6 +148,9 @@ flowchart LR
 ---
 
 ## Core Capabilities
+
+<details>
+<summary><strong>Expand all 14 core capabilities (Engine, DPI bypass, Call routing, Security, Battery)</strong></summary>
 
 - **True App-Level Isolation (Zero Android VPN Slot, Zero Tailscale Conflict):** Runs `wireguard-go` + `gVisor` in userspace (`desktopMode` tunes `8192`-deep netstack queues, `128`-packet batching, and `16 MB` TCP windows on PC) so OS traffic outside Telegram never enters the tunnel.
 - **AmneziaWG 1.0 / 1.5 (`I1`-`I5`) & Smart Cloudflare Engine (`MASQUE` + `WARP`):** Supports `Jc`/`Jmin`/`Jmax`, `S1`-`S4`, `H1`-`H4`, AmneziaWG 1.5 CPS signature packets (`I1`-`I5` QUIC mimicry), single-step atomic Cloudflare MASQUE (`CurveP256` with per-endpoint TLS caches, `:443` edge priority, dedicated UDP/ICMP priority queues cutting Calls ping to `47-69 ms`, `1280` non-nested PMTUD / `<= 1240` nested safety, and automatic `HTTP/2` TCP fallback), `TCPRecovery(0)` + `NewReno`, `188.114.96-99.*` WARP recognition, `v0a4471` paced registration, unbiased multi-metric Smart Auto with bidirectional switchback and network-scoped cooldowns, and unified `Auto (4x)` multi-channel striping.
@@ -137,6 +166,8 @@ flowchart LR
 - **Encrypted DoH, Custom DoH & Tunnel Diagnostics:** Resolves endpoints over encrypted DoH (`1.1.1.1`, `1.0.0.1`, `8.8.8.8`, `9.9.9.9`, or your own custom DoH resolver) rejecting bogon/sinkhole IPs, verifies live Exit IP, Country, Telegram DC latency, live `activeMtu`, and UDP readiness, and lets you copy structured diagnostic logs directly into [GitHub Bug Reports](.github/ISSUE_TEMPLATE/bug_report.yml).
 - **DPAPI Vault, Portable Mode & Cross-Device Backups:** On Windows, secrets are encrypted with Windows DPAPI (`CryptProtectData`), Portable ZIP keeps all state inside `./wgplus-data/` beside `portable.flag`, and Argon2id + AES-256-GCM `.wgplus` passphrase backups transfer configs safely between PCs. On Android, keys use `AndroidKeyStore` (`AES-256-GCM`) and keys are stripped from world-readable sync mirrors.
 - **Continuity, One UI Icon & Bilingual UI:** Automatic Sleep/Wake (`WM_POWERBROADCAST`) and IP change recovery (`handleNetworkSwitch`) + System Tray on Windows; 24/7 silent continuity on Android; adaptive + monochrome vector launcher icon for Samsung One UI; Dark & Light themes in English (LTR) and Arabic (RTL).
+
+</details>
 
 ---
 
@@ -174,7 +205,11 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 ```
 
 - **About SmartScreen / Defender heuristic warnings (`!ml`):** As an independent open-source project without a paid commercial Authenticode certificate, new Windows Go + Wails releases can trigger an initial *"Windows protected your PC"* prompt or generic heuristic flag. The binary uses **no UPX or runtime packers** and can be built cleanly from source or verified via GitHub Actions SLSA provenance in [`.github/workflows/release-windows.yml`](.github/workflows/release-windows.yml).
-- **Outbound Network Transparency (opt-in error reports & minimal opt-out usage counter, see [docs/PRIVACY.md](docs/PRIVACY.md)):** WireGuard Plus includes no third-party analytics, ad networks, or background crash uploaders without opt-in. Every external connection is strictly one of:
+
+<details>
+<summary><strong>Outbound Network Transparency (every external endpoint, see docs/PRIVACY.md)</strong></summary>
+
+WireGuard Plus includes no third-party analytics, ad networks, or background crash uploaders without opt-in. Every external connection is strictly one of:
 
 | Purpose | Destination | Trigger |
 |---------|-------------|---------|
@@ -185,6 +220,10 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 | GitHub release update check | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | Startup / manual update check |
 | Optional sanitized error reports | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (write-only Cloud Firestore) | Manual **Send report to developer now** button, or automatic on crash/anomaly only after explicit opt-in (rate-limited) |
 | Minimal anonymous usage counter (1-tap opt-out) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (self-hosted Cloudflare Workers + D1) | Adaptive ping (`>= 4h`, default `6h`) unless opted out in **Diagnostics**: 7 fields / `<= 512 B`, rotating `installHash`, zero IP storage, 100% fail-open |
+
+See [docs/PRIVACY.md](docs/PRIVACY.md) for full details.
+
+</details>
 
 ---
 
@@ -224,6 +263,7 @@ docs/           User guide, comparison, architecture, build guide, security mode
 - [Security & Privacy Model](docs/SECURITY.md)
 - [Changelog](CHANGELOG.md)
 - [Contributing & Open Tasks](CONTRIBUTING.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Privacy & Transparency](docs/PRIVACY.md)
 - [FAQ](docs/FAQ.md)
 - [Reporting Vulnerabilities](SECURITY.md)

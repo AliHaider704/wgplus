@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>WireGuard Plus Social Preview</title>
+  <link rel="stylesheet" href="tokens.css">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 1280px;
+      height: 640px;
+      overflow: hidden;
+      background: var(--wgp-dark-bg);
+      color: var(--wgp-dark-ink);
+      font-family: var(--wgp-font-family);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: geometricPrecision;
+    }
+
+    .canvas {
+      position: relative;
+      width: 1280px;
+      height: 640px;
+      background: var(--wgp-dark-bg);
+      display: grid;
+      grid-template-columns: 740px 1fr;
+      align-items: center;
+      padding: 64px 80px 56px 84px;
+      gap: 48px;
+      overflow: hidden;
+    }
+
+    .left-col {
+      height: 100%;
+      padding-block: 38px 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .identity {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .signal-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 44px;
+    }
+
+    .signal-blue {
+      width: 84px;
+      height: 4px;
+      background: var(--wgp-brand-blue, #156CBC);
+    }
+
+    .signal-emerald {
+      width: 56px;
+      height: 4px;
+      background: var(--wgp-brand-emerald-dark, #29CC97);
+    }
+
+    h1 {
+      font-size: 86px;
+      font-weight: 700;
+      line-height: 1.02;
+      letter-spacing: -0.036em;
+      color: var(--wgp-dark-ink);
+      margin-bottom: 26px;
+      white-space: nowrap;
+    }
+
+    .subtitle {
+      font-size: 27px;
+      font-weight: 400;
+      line-height: 1.38;
+      letter-spacing: -0.012em;
+      color: var(--wgp-dark-muted);
+      white-space: nowrap;
+    }
+
+    .footer {
+      border-top: 1px solid var(--wgp-dark-border);
+      padding-top: 24px;
+      font-size: 20px;
+      font-weight: 500;
+      color: var(--wgp-dark-muted);
+      letter-spacing: 0.006em;
+      white-space: nowrap;
+    }
+
+    .right-col {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 100%;
+    }
+
+    .mark {
+      width: 284px;
+      height: 284px;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <main class="canvas">
+    <section class="left-col">
+      <div class="identity">
+        <div class="signal-bar" aria-hidden="true">
+          <span class="signal-blue"></span>
+          <span class="signal-emerald"></span>
+        </div>
+        <h1>WireGuard Plus</h1>
+        <p class="subtitle">Encrypted WireGuard tunnel for Telegram only.</p>
+      </div>
+      <footer class="footer">Windows &middot; Android &middot; 6 Languages &middot; Open Source</footer>
+    </section>
+
+    <section class="right-col">
+      <img class="mark" src="../logo.svg" alt="WireGuard Plus" width="284" height="284">
+    </section>
+  </main>
+</body>
+</html>

@@ -1,27 +1,29 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="google-site-verification" content="Qk5F-VjXIiN1s5CW5J2zwNPzfk2xSi3a1W97-wXXnFE" />
-  <title>WireGuard Plus (wgplus) - WireGuard &amp; AmneziaWG Inside Telegram for Windows &amp; Android</title>
-  <meta name="description" content="WireGuard &amp; AmneziaWG 1.5 tunnel inside Telegram only on Windows (Portable, zero VPN/Tailscale conflict, isolated call routing) and Android (zero root, keeps VPN slot free) with encrypted voice &amp; video calls." />
-  <meta name="keywords" content="WireGuard Plus, wgplus, Telegram WireGuard, AmneziaWG 1.5, Telegram Desktop VPN, AyuGram proxy, Windows portable WireGuard, Telegram DPI evasion, LSPatch, LSPosed, per-app VPN Telegram" />
+  <title>WireGuard Plus v2.2.0 - WireGuard, AmneziaWG &amp; MASQUE for Telegram</title>
+  <meta name="description" content="Encrypted WireGuard, AmneziaWG 1.5, and MASQUE tunnel strictly for Telegram on Windows (portable, zero admin, isolated call routing) and Android (zero root, keeps VPN slot free)." />
+  <meta name="keywords" content="WireGuard Plus, wgplus, Telegram WireGuard, AmneziaWG 1.5, MASQUE, Telegram Desktop VPN, AyuGram proxy, Windows portable WireGuard, LSPatch, LSPosed, per-app VPN Telegram" />
   <meta name="robots" content="index, follow" />
+  <meta name="color-scheme" content="light dark" />
   <link rel="canonical" href="https://alihaider704.github.io/wgplus/" />
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
 
   <!-- Open Graph -->
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://alihaider704.github.io/wgplus/" />
-  <meta property="og:title" content="WireGuard Plus - WireGuard &amp; AmneziaWG Inside Telegram (Windows &amp; Android)" />
-  <meta property="og:description" content="Encrypted WireGuard &amp; AmneziaWG 1.5 tunnel for Telegram only on Windows (Zero Admin, Portable, zero Wintun conflict) and Android (zero root, keeps VPN slot free)." />
-  <meta property="og:image" content="https://alihaider704.github.io/wgplus/assets/banner.png" />
+  <meta property="og:title" content="WireGuard Plus v2.2.0 - WireGuard, AmneziaWG &amp; MASQUE for Telegram" />
+  <meta property="og:description" content="Encrypted WireGuard, AmneziaWG 1.5, and MASQUE tunnel strictly for Telegram on Windows (portable, zero admin) and Android (zero root, keeps VPN slot free)." />
+  <meta property="og:image" content="https://alihaider704.github.io/wgplus/assets/social-preview.png" />
 
   <!-- Twitter -->
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="WireGuard Plus - WireGuard &amp; AmneziaWG Inside Telegram (Windows &amp; Android)" />
-  <meta name="twitter:description" content="Encrypted WireGuard &amp; AmneziaWG 1.5 tunnel inside Telegram only for Windows &amp; Android (Zero Admin/Root, Portable, DPI stealth, calls)." />
-  <meta name="twitter:image" content="https://alihaider704.github.io/wgplus/assets/banner.png" />
+  <meta name="twitter:title" content="WireGuard Plus v2.2.0 - WireGuard, AmneziaWG &amp; MASQUE for Telegram" />
+  <meta name="twitter:description" content="Encrypted WireGuard, AmneziaWG 1.5, and MASQUE tunnel strictly for Telegram on Windows and Android." />
+  <meta name="twitter:image" content="https://alihaider704.github.io/wgplus/assets/social-preview.png" />
 
   <!-- Structured Data -->
   <script type="application/ld+json">
@@ -35,8 +37,8 @@
     "applicationCategory": "CommunicationApplication",
     "license": "https://opensource.org/licenses/MIT",
     "url": "https://github.com/AliHaider704/wgplus",
-    "downloadUrl": "https://github.com/AliHaider704/wgplus/releases/latest",
-    "description": "WireGuard & AmneziaWG 1.5 tunnel inside Telegram only for Windows (zero Admin, zero Wintun/Tailscale conflict, Portable) and Android (zero root, keeps Android VPN slot free) with encrypted voice & video calls.",
+    "downloadUrl": "https://github.com/AliHaider704/wgplus/releases/tag/v2.2.0",
+    "description": "Encrypted WireGuard, AmneziaWG 1.5, and MASQUE tunnel strictly for Telegram on Windows (zero admin, zero Wintun/Tailscale conflict, portable) and Android (zero root, keeps Android VPN slot free) with isolated voice and video call routing.",
     "author": {
       "@type": "Person",
       "name": "Ali Hayder",
@@ -50,210 +52,318 @@
   }
   </script>
 
-  <style>
-    :root {
-      --bg: #0d1117;
-      --surface: #161b22;
-      --border: #30363d;
-      --text: #e6edf3;
-      --muted: #8b949e;
-      --accent: #2f81f7;
-      --accent-hover: #58a6ff;
-      --green: #238636;
-      --green-hover: #2ea043;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.65;
-    }
-    .container {
-      max-width: 960px;
-      margin: 0 auto;
-      padding: 2rem 1.25rem 4rem;
-    }
-    .banner {
-      width: 100%;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      display: block;
-    }
-    header {
-      text-align: center;
-      margin-bottom: 2.5rem;
-    }
-    h1 {
-      font-size: clamp(1.6rem, 3.5vw, 2.25rem);
-      margin: 1.5rem 0 0.75rem;
-      line-height: 1.25;
-    }
-    .lead {
-      color: var(--muted);
-      font-size: 1.05rem;
-      max-width: 780px;
-      margin: 0 auto 1.5rem;
-    }
-    .actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.75rem;
-      justify-content: center;
-      margin-top: 1.25rem;
-    }
-    .btn {
-      display: inline-block;
-      padding: 0.65rem 1.2rem;
-      border-radius: 8px;
-      text-decoration: none;
-      font-weight: 600;
-      font-size: 0.95rem;
-      border: 1px solid var(--border);
-      color: var(--text);
-      background: var(--surface);
-      transition: background 0.15s ease, border-color 0.15s ease;
-    }
-    .btn:hover { border-color: var(--accent); color: var(--accent-hover); }
-    .btn-primary {
-      background: var(--green);
-      border-color: var(--green);
-      color: #fff;
-    }
-    .btn-primary:hover { background: var(--green-hover); border-color: var(--green-hover); color: #fff; }
-    .btn-accent {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #fff;
-    }
-    .btn-accent:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
-    section {
-      margin-top: 2.75rem;
-    }
-    h2 {
-      font-size: 1.4rem;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 0.5rem;
-      margin-bottom: 1rem;
-    }
-    h3.subhead {
-      font-size: 1.05rem;
-      color: var(--muted);
-      margin: 1.5rem 0 0.5rem;
-    }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 1rem;
-    }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 1.15rem;
-    }
-    .card h3 {
-      margin: 0 0 0.45rem;
-      font-size: 1.05rem;
-    }
-    .card p {
-      margin: 0;
-      color: var(--muted);
-      font-size: 0.93rem;
-    }
-    .showcase {
-      width: 100%;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      display: block;
-      margin-top: 1rem;
-    }
-    footer {
-      margin-top: 3.5rem;
-      padding-top: 1.5rem;
-      border-top: 1px solid var(--border);
-      text-align: center;
-      color: var(--muted);
-      font-size: 0.9rem;
-    }
-    footer a { color: var(--accent-hover); text-decoration: none; }
-    footer a:hover { text-decoration: underline; }
-  </style>
+  <script>
+    (function () {
+      try {
+        var root = document.documentElement;
+        var savedTheme = localStorage.getItem('wgplus-theme');
+        var theme = (savedTheme === 'dark' || savedTheme === 'light')
+          ? savedTheme
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        root.setAttribute('data-theme', theme);
+        var params = new URLSearchParams(window.location.search);
+        var qLang = params.get('lang');
+        var valid = ['en', 'ar', 'ru', 'fa', 'zh-CN', 'zh-TW'];
+        var savedLang = localStorage.getItem('wgplus-lang');
+        var lang = valid.indexOf(qLang) !== -1 ? qLang : (valid.indexOf(savedLang) !== -1 ? savedLang : 'en');
+        root.setAttribute('lang', lang);
+        root.setAttribute('dir', (lang === 'ar' || lang === 'fa') ? 'rtl' : 'ltr');
+      } catch (e) {}
+    })();
+  </script>
+
+  <link rel="stylesheet" href="site.css" />
+  <script src="site.js" defer></script>
 </head>
 <body>
-  <main class="container">
-    <header>
-      <img class="banner" src="assets/banner.png" alt="WireGuard Plus - WireGuard &amp; AmneziaWG Inside Telegram for Windows and Android" />
-      <h1>WireGuard Plus - WireGuard &amp; AmneziaWG Inside Telegram</h1>
-      <p class="lead">
-        Encrypted WireGuard &amp; AmneziaWG 1.5 tunnel strictly for Telegram on Windows (zero VPN/Tailscale conflict, Portable USB mode, isolated call routing) and Android (zero root, keeps Android's VPN slot free) with encrypted voice &amp; video calls.
-      </p>
-      <div class="actions">
-        <a class="btn btn-primary" href="https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe">Download for Windows</a>
-        <a class="btn btn-primary" href="https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip">Windows Portable (.zip)</a>
-        <a class="btn btn-accent" href="https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk">Download Android (ARM64, 7.04 MB)</a>
-        <a class="btn" href="https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk">Android Universal APK</a>
-        <a class="btn" href="https://t.me/wgplus_official">Telegram Channel</a>
-        <a class="btn" href="https://github.com/AliHaider704/wgplus">View on GitHub</a>
-        <a class="btn" href="https://github.com/AliHaider704/wgplus/blob/main/docs/USER_GUIDE.md">User Guide</a>
-        <a class="btn" href="https://github.com/AliHaider704/wgplus/blob/main/docs/COMPARISON.md">Compare vs Proxies &amp; VPNs</a>
-        <a class="btn" href="https://github.com/AliHaider704/wgplus/blob/main/README.ar.md">العربية (Arabic)</a>
+  <a class="skip-link" href="#main-content" data-i18n="skipToMain">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="WireGuard Plus v2.2.0">
+        <img class="brand-logo" src="assets/logo.svg" alt="WireGuard Plus logo" width="28" height="28" />
+        <span class="brand-name">WireGuard Plus</span>
+        <span class="brand-version" dir="ltr">v2.2.0</span>
+      </a>
+
+      <nav class="header-controls" aria-label="Site controls">
+        <label class="sr-only" for="lang-select" data-i18n="languageLabel">Language</label>
+        <select id="lang-select" class="control-select" aria-label="Language">
+          <option value="en">English</option>
+          <option value="ar">العربية</option>
+          <option value="ru">Русский</option>
+          <option value="fa">فارسی</option>
+          <option value="zh-CN">简体中文</option>
+          <option value="zh-TW">繁體中文</option>
+        </select>
+
+        <button id="theme-toggle" class="control-btn" type="button" aria-pressed="false" data-i18n-aria="themeToggleAria">
+          <span id="theme-toggle-label" data-i18n="themeDark">Dark</span>
+        </button>
+
+        <a class="control-link" href="https://github.com/AliHaider704/wgplus" rel="noopener noreferrer" data-i18n="githubLink">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <section id="top" class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title" data-i18n="heroTitle">Encrypted tunnel for Telegram only</h1>
+        <p class="hero-lead" data-i18n="heroLead">
+          Shared userspace WireGuard, AmneziaWG 1.5, and MASQUE core for Windows and Android. Your browser, games, Tailscale, and corporate VPN stay untouched while Telegram chats and calls run through the tunnel.
+        </p>
+
+        <dl class="metrics" aria-label="Key architecture metrics">
+          <div class="metric-item">
+            <dt data-i18n="metricRootLabel">Android Root</dt>
+            <dd dir="ltr" data-i18n="metricRootValue">0 Root</dd>
+          </div>
+          <div class="metric-item">
+            <dt data-i18n="metricVpnLabel">OS VPN Slot</dt>
+            <dd dir="ltr" data-i18n="metricVpnValue">0 VPN Slot</dd>
+          </div>
+          <div class="metric-item">
+            <dt data-i18n="metricVoipLabel">Call Routing</dt>
+            <dd dir="ltr" data-i18n="metricVoipValue">9 VoIP CIDRs</dd>
+          </div>
+          <div class="metric-item">
+            <dt data-i18n="metricElfLabel">Android ELF</dt>
+            <dd dir="ltr" data-i18n="metricElfValue">16 KB ELF</dd>
+          </div>
+        </dl>
       </div>
-    </header>
 
-    <section>
-      <h2>Why WireGuard Plus?</h2>
-      <div class="grid">
-        <div class="card">
-          <h3>Zero VPN Slot &amp; Tailscale Conflict</h3>
-          <p>Runs chats and media in userspace via <code>wireguard-go</code> + <code>gVisor</code> netstack, keeps Android's <code>VpnService</code> slot free, and isolates Windows calls strictly to Telegram's 9 IPv4 CIDRs so browsers, games, and Tailscale run untouched.</p>
+      <aside class="download-panel" aria-labelledby="download-heading">
+        <div class="download-head">
+          <h2 id="download-heading" class="panel-title" data-i18n="downloadTitle">Download v2.2.0</h2>
+          <span class="detected-label" id="os-detected-note" data-i18n="detectedNote">Verified release assets</span>
         </div>
-        <div class="card">
-          <h3>Multi-Client Windows + Portable USB Mode</h3>
-          <p>Detects Telegram Desktop, Telegram Portable, AyuGramDesktop, 64Gram, Forkgram, and Unigram automatically. Portable ZIP stores everything inside <code>./wgplus-data/</code> with zero AppData writes.</p>
+
+        <div class="segmented" role="tablist" aria-label="Operating system">
+          <button type="button" role="tab" class="seg-btn" id="os-tab-windows" aria-selected="true" aria-controls="os-panel-windows" data-os="windows">
+            Windows
+          </button>
+          <button type="button" role="tab" class="seg-btn" id="os-tab-android" aria-selected="false" aria-controls="os-panel-android" data-os="android">
+            Android
+          </button>
         </div>
-        <div class="card">
-          <h3>Armored Loopback &amp; Keystore Security</h3>
-          <p>Windows enforces <code>iphlpapi</code> + <code>WinVerifyTrust</code> Authenticode checks, RFC 1929 auth, and DPAPI encryption. Android enforces local SOCKS5 auth, caller signing-cert checks, fail-closed AES-GCM keys, and encrypted <code>.wgplus</code> backups.</p>
+
+        <div id="os-panel-windows" class="download-list" role="tabpanel" aria-labelledby="os-tab-windows">
+          <div class="asset-row asset-primary">
+            <div class="asset-info">
+              <div class="asset-name" data-i18n="winExeLabel">Windows x64 Installer / App</div>
+              <div class="asset-meta"><span dir="ltr">WireGuardPlus-Windows-x64.exe</span> · <span dir="ltr">22.31 MB</span></div>
+              <code class="asset-hash" dir="ltr">f4492744964186ab918f3c99155b2e7fd09c838e716138005a32167c3c0b5e92</code>
+            </div>
+            <div class="asset-actions">
+              <a class="btn btn-primary" href="https://github.com/AliHaider704/wgplus/releases/download/v2.2.0/WireGuardPlus-Windows-x64.exe" data-i18n="downloadBtn">Download</a>
+              <button class="btn btn-copy" type="button" data-copy-hash="f4492744964186ab918f3c99155b2e7fd09c838e716138005a32167c3c0b5e92" data-i18n="copyHashBtn">Copy SHA-256</button>
+            </div>
+          </div>
+
+          <div class="asset-row">
+            <div class="asset-info">
+              <div class="asset-name" data-i18n="winZipLabel">Windows x64 Portable</div>
+              <div class="asset-meta"><span dir="ltr">WireGuardPlus-Windows-x64-Portable.zip</span> · <span dir="ltr">8.65 MB</span></div>
+              <code class="asset-hash" dir="ltr">b68b0bcd9d4906c81f68b95bcd8a1314bd319936c246d6096f6e199b00b797ed</code>
+            </div>
+            <div class="asset-actions">
+              <a class="btn" href="https://github.com/AliHaider704/wgplus/releases/download/v2.2.0/WireGuardPlus-Windows-x64-Portable.zip" data-i18n="downloadBtn">Download</a>
+              <button class="btn btn-copy" type="button" data-copy-hash="b68b0bcd9d4906c81f68b95bcd8a1314bd319936c246d6096f6e199b00b797ed" data-i18n="copyHashBtn">Copy SHA-256</button>
+            </div>
+          </div>
         </div>
-        <div class="card">
-          <h3>AmneziaWG 1.5 &amp; 1-Click Free WARP</h3>
-          <p>Supports <code>Jc</code>/<code>Jmin</code>/<code>Jmax</code>, <code>S1</code>-<code>S4</code>, <code>H1</code>-<code>H4</code>, AWG 1.5 QUIC mimicry (<code>I1</code>-<code>I5</code>), Cloudflare WARP <code>Reserved</code> header bytes, and direct-IP Encrypted DoH lookup.</p>
+
+        <div id="os-panel-android" class="download-list" role="tabpanel" aria-labelledby="os-tab-android" hidden>
+          <div class="asset-row asset-primary">
+            <div class="asset-info">
+              <div class="asset-name" data-i18n="apkArm64Label">Android ARM64 (recommended)</div>
+              <div class="asset-meta"><span dir="ltr">WireGuardPlus-2.2.0-arm64-v8a.apk</span> · <span dir="ltr">7.04 MB</span></div>
+              <code class="asset-hash" dir="ltr">6704d472b567550e32e14087708f99629dc97add0158d70638769acf4616515c</code>
+            </div>
+            <div class="asset-actions">
+              <a class="btn btn-primary" href="https://github.com/AliHaider704/wgplus/releases/download/v2.2.0/WireGuardPlus-2.2.0-arm64-v8a.apk" data-i18n="downloadBtn">Download</a>
+              <button class="btn btn-copy" type="button" data-copy-hash="6704d472b567550e32e14087708f99629dc97add0158d70638769acf4616515c" data-i18n="copyHashBtn">Copy SHA-256</button>
+            </div>
+          </div>
+
+          <div class="asset-row">
+            <div class="asset-info">
+              <div class="asset-name" data-i18n="apkArmv7Label">Android ARMv7 (32-bit)</div>
+              <div class="asset-meta"><span dir="ltr">WireGuardPlus-2.2.0-armeabi-v7a.apk</span> · <span dir="ltr">7.14 MB</span></div>
+              <code class="asset-hash" dir="ltr">1319132fd34f6ad7f0a872452671a991139d9a4e1c3612c3e37b08046b0dbf10</code>
+            </div>
+            <div class="asset-actions">
+              <a class="btn" href="https://github.com/AliHaider704/wgplus/releases/download/v2.2.0/WireGuardPlus-2.2.0-armeabi-v7a.apk" data-i18n="downloadBtn">Download</a>
+              <button class="btn btn-copy" type="button" data-copy-hash="1319132fd34f6ad7f0a872452671a991139d9a4e1c3612c3e37b08046b0dbf10" data-i18n="copyHashBtn">Copy SHA-256</button>
+            </div>
+          </div>
+
+          <div class="asset-row">
+            <div class="asset-info">
+              <div class="asset-name" data-i18n="apkUniversalLabel">Android Universal</div>
+              <div class="asset-meta"><span dir="ltr">WireGuardPlus-2.2.0.apk</span> · <span dir="ltr">13.16 MB</span></div>
+              <code class="asset-hash" dir="ltr">dab2e2ce18a5f47ca1915e743ddde5a99075b9597d4313464719846afcb8b4a4</code>
+            </div>
+            <div class="asset-actions">
+              <a class="btn" href="https://github.com/AliHaider704/wgplus/releases/download/v2.2.0/WireGuardPlus-2.2.0.apk" data-i18n="downloadBtn">Download</a>
+              <button class="btn btn-copy" type="button" data-copy-hash="dab2e2ce18a5f47ca1915e743ddde5a99075b9597d4313464719846afcb8b4a4" data-i18n="copyHashBtn">Copy SHA-256</button>
+            </div>
+          </div>
         </div>
-        <div class="card">
-          <h3>Encrypted Voice &amp; Video Calls</h3>
-          <p>Android runs local <code>127.0.0.1</code> UDP/TCP VoIP relays for <code>tgcalls</code>, while Windows routes strictly Telegram's 9 call IPv4 CIDRs via an isolated <code>WireGuardPlusCalls</code> Wintun adapter with fail-closed Kill Switch protection.</p>
+
+        <div class="verify-strip">
+          <span class="verify-title" data-i18n="verifyLinksTitle">Offline Ed25519 verification:</span>
+          <div class="verify-links" dir="ltr">
+            <a id="sig-sums-link" href="https://github.com/AliHaider704/wgplus/releases/download/v2.2.0/SHA256SUMS-windows.txt">SHA256SUMS-windows.txt</a>
+            <a id="sig-file-link" href="https://github.com/AliHaider704/wgplus/releases/download/v2.2.0/SHA256SUMS-windows.txt.sig">.sig</a>
+            <a href="https://github.com/AliHaider704/wgplus/releases/download/v2.2.0/update-manifest.json">update-manifest.json</a>
+            <a href="https://github.com/AliHaider704/wgplus/releases/download/v2.2.0/update-manifest.json.sig">.sig</a>
+          </div>
         </div>
-        <div class="card">
-          <h3>Bilingual UI, One UI Icon &amp; Diagnostics</h3>
-          <p>Full English (LTR) and Arabic (RTL) Dark/Light UI, adaptive + monochrome vector One UI icon, and 1-click diagnostic log export tailored for GitHub bug reports.</p>
-        </div>
+        <p class="sr-only" id="copy-live" aria-live="polite"></p>
+      </aside>
+    </section>
+
+    <section class="section" aria-labelledby="routing-title">
+      <div class="section-head">
+        <h2 id="routing-title" data-i18n="routingTitle">Split-tunnel routing and transport modes</h2>
+        <p class="section-lead" data-i18n="routingLead">Inspect how each transport carries Telegram traffic while direct OS traffic bypasses the tunnel.</p>
+      </div>
+
+      <figure class="arch-frame">
+        <img id="arch-diagram" src="assets/arch-light.svg" alt="WireGuard Plus split-tunnel routing schematic showing Telegram routed through the encrypted tunnel while other apps stay direct" width="1200" height="340" fetchpriority="high" />
+      </figure>
+
+      <div class="protocol-tabs" role="tablist" aria-label="Transport protocols">
+        <button type="button" role="tab" class="proto-tab" id="proto-tab-SMART_AUTO" aria-selected="true" aria-controls="proto-detail" data-proto="SMART_AUTO" dir="ltr">SMART_AUTO</button>
+        <button type="button" role="tab" class="proto-tab" id="proto-tab-MASQUE_H3" aria-selected="false" aria-controls="proto-detail" data-proto="MASQUE_H3" dir="ltr">MASQUE_H3</button>
+        <button type="button" role="tab" class="proto-tab" id="proto-tab-MASQUE_H2" aria-selected="false" aria-controls="proto-detail" data-proto="MASQUE_H2" dir="ltr">MASQUE_H2</button>
+        <button type="button" role="tab" class="proto-tab" id="proto-tab-WARP_AWG" aria-selected="false" aria-controls="proto-detail" data-proto="WARP_AWG" dir="ltr">WARP_AWG</button>
+      </div>
+
+      <div id="proto-detail" class="proto-panel" role="tabpanel" aria-labelledby="proto-tab-SMART_AUTO">
+        <dl class="spec-grid">
+          <div class="spec-cell">
+            <dt data-i18n="specTransport">Transport</dt>
+            <dd id="proto-transport">Dynamic probe across WireGuard/WARP and MASQUE candidates</dd>
+          </div>
+          <div class="spec-cell">
+            <dt data-i18n="specObfuscation">DPI and obfuscation</dt>
+            <dd id="proto-obfuscation">Switches automatically between AmneziaWG/QUIC mimicry and HTTP/3 or HTTP/2 CONNECT-IP</dd>
+          </div>
+          <div class="spec-cell">
+            <dt data-i18n="specMtu">MTU ceiling</dt>
+            <dd id="proto-mtu" dir="ltr">1180 (MASQUE) / 1200 (nested VPN) / 1280..1420 (AWG)</dd>
+          </div>
+          <div class="spec-cell">
+            <dt data-i18n="specFallback">Fallback path</dt>
+            <dd id="proto-fallback">WARP port rotation (2408, 4500, 500, 1701), then MASQUE_H3 to MASQUE_H2</dd>
+          </div>
+          <div class="spec-cell spec-cell-wide">
+            <dt data-i18n="specBestFor">Best for</dt>
+            <dd id="proto-best-for">Default mode when switching between home Wi-Fi, mobile carrier networks, and restricted hotspots</dd>
+          </div>
+        </dl>
       </div>
     </section>
 
-    <section>
-      <h2>Windows Desktop Showcase &amp; Walkthrough</h2>
-      <img class="showcase" src="assets/windows-showcase.png" alt="WireGuard Plus Windows Desktop Screenshots - Tunnel & Calls, Light Mode & Process Guard, AmneziaWG 1.5 & WARP, and Arabic RTL" />
-      <h3 class="subhead">Video Walkthrough (8K H.264)</h3>
-      <video controls playsinline preload="metadata" poster="assets/windows-showcase.png" style="width:100%;border-radius:12px;border:1px solid var(--border);margin-top:0.5rem;">
-        <source src="https://github.com/AliHaider704/wgplus/releases/download/v1.7.3/WireGuardPlus-Windows-Walkthrough.mp4" type="video/mp4" />
-      </video>
+    <section class="section" aria-labelledby="gallery-title">
+      <div class="section-head">
+        <h2 id="gallery-title" data-i18n="galleryTitle">v2.2.0 interface screenshots</h2>
+        <p class="section-lead" data-i18n="galleryLead">Captured directly from the Windows desktop client, the Android Companion app (Xiaomi 14, Android 15), and the Android in-app module dialog.</p>
+      </div>
+
+      <div class="gallery-layout">
+        <div class="gallery-tabs" id="gallery-tabs" role="tablist" aria-label="Application screenshots">
+          <button type="button" role="tab" class="gallery-tab" aria-selected="true" aria-controls="gallery-stage" data-screen="0">Windows Dark</button>
+          <button type="button" role="tab" class="gallery-tab" aria-selected="false" aria-controls="gallery-stage" data-screen="1">Windows Light</button>
+          <button type="button" role="tab" class="gallery-tab" aria-selected="false" aria-controls="gallery-stage" data-screen="2">Windows Arabic RTL</button>
+          <button type="button" role="tab" class="gallery-tab" aria-selected="false" aria-controls="gallery-stage" data-screen="3">Windows Arabic Light RTL</button>
+          <button type="button" role="tab" class="gallery-tab" aria-selected="false" aria-controls="gallery-stage" data-screen="4">Windows Diagnostics</button>
+          <button type="button" role="tab" class="gallery-tab" aria-selected="false" aria-controls="gallery-stage" data-screen="5">Windows 4K Animated WebP Walkthrough</button>
+          <button type="button" role="tab" class="gallery-tab" aria-selected="false" aria-controls="gallery-stage" data-screen="6">Android In-App Dark</button>
+          <button type="button" role="tab" class="gallery-tab" aria-selected="false" aria-controls="gallery-stage" data-screen="7">Android In-App Light</button>
+          <button type="button" role="tab" class="gallery-tab" aria-selected="false" aria-controls="gallery-stage" data-screen="8">Android Companion Dark</button>
+          <button type="button" role="tab" class="gallery-tab" aria-selected="false" aria-controls="gallery-stage" data-screen="9">Android Companion Light</button>
+          <button type="button" role="tab" class="gallery-tab" aria-selected="false" aria-controls="gallery-stage" data-screen="10">Android Companion Arabic RTL</button>
+        </div>
+
+        <figure id="gallery-stage" class="gallery-stage" role="tabpanel">
+          <div class="gallery-viewport">
+            <img id="gallery-img" src="assets/screens/win-dark-v220.webp" alt="WireGuard Plus v2.2.0 Windows desktop interface in dark theme" width="2800" height="1880" loading="lazy" />
+          </div>
+          <figcaption class="gallery-caption">
+            <span id="gallery-caption-text">Windows desktop client in dark theme showing active tunnel status, transport controls, and client routing.</span>
+            <button id="gallery-zoom-btn" class="gallery-zoom-btn" type="button" data-i18n="galleryZoomBtn" data-i18n-aria="galleryZoomAria" aria-haspopup="dialog" aria-controls="lightbox" aria-label="Open full-resolution screenshot">Full size</button>
+          </figcaption>
+        </figure>
+      </div>
     </section>
 
-    <section>
-      <h2>Android In-App Showcase</h2>
-      <img class="showcase" src="assets/screenshots-showcase.png" alt="WireGuard Plus Android Screenshots - Silent Continuity, Tunnel Controls, and AmneziaWG DPI Obfuscation" />
-    </section>
+    <section class="section" aria-labelledby="features-title">
+      <div class="section-head">
+        <h2 id="features-title" data-i18n="featuresTitle">Core engineering guarantees</h2>
+      </div>
 
-    <footer>
-      <p>
-        Open-source under the MIT License ·
-        <a href="https://github.com/AliHaider704/wgplus">GitHub Repository</a> ·
-        <a href="https://github.com/AliHaider704/wgplus/releases">Releases</a> ·
-        <a href="https://github.com/AliHaider704/wgplus/issues">Issues</a>
-      </p>
-    </footer>
+      <dl class="feature-list">
+        <div class="feature-row">
+          <dt data-i18n="feat1Title">Isolated per-app tunnel and VoIP</dt>
+          <dd data-i18n="feat1Body">Chats and media travel over loopback SOCKS5 (127.0.0.1) backed by wireguard-go and gVisor netstack. Windows voice and video calls route only Telegram's 9 IPv4 CIDRs through an embedded WireGuardPlusCalls Wintun adapter, while Android runs local UDP/TCP VoIP relays without touching VpnService.</dd>
+        </div>
+        <div class="feature-row">
+          <dt data-i18n="feat2Title">Multi-client Windows and portable mode</dt>
+          <dd data-i18n="feat2Body">Detects Telegram Desktop, Telegram Portable, AyuGramDesktop, 64Gram, Forkgram, and Microsoft Store Unigram. The portable ZIP keeps state inside ./wgplus-data/ with DPAPI-encrypted secrets and zero AppData writes.</dd>
+        </div>
+        <div class="feature-row">
+          <dt data-i18n="feat3Title">Verified loopback security and backups</dt>
+          <dd data-i18n="feat3Body">Windows checks local callers via iphlpapi and Authenticode WinVerifyTrust with per-install RFC 1929 auth. Android enforces caller signing-cert approval, Keystore AES-GCM encryption, and password-protected .wgplus backups.</dd>
+        </div>
+        <div class="feature-row">
+          <dt data-i18n="feat4Title">Offline Ed25519 updates and opt-out counter</dt>
+          <dd data-i18n="feat4Body">Release manifests and SHA-256 lists carry offline dual-key Ed25519 signatures. The optional install counter sends a minimal 7-field payload with a version-rotating hash and one-tap opt-out, with zero advertising or user tracking.</dd>
+        </div>
+      </dl>
+    </section>
   </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-verify">
+        <h2 class="footer-heading" data-i18n="officialTitle">Official sources only</h2>
+        <p data-i18n="officialBody">
+          Download WireGuard Plus only from GitHub Releases or the official Telegram channel @wgplus_official, and verify checksums against the offline Ed25519 .sig files before installing.
+        </p>
+        <div class="footer-channels" dir="ltr">
+          <a href="https://github.com/AliHaider704/wgplus/releases/tag/v2.2.0">GitHub Releases v2.2.0</a>
+          <a href="https://t.me/wgplus_official">@wgplus_official</a>
+        </div>
+      </div>
+
+      <div class="footer-links-group">
+        <h2 class="footer-heading" data-i18n="docsTitle">Documentation</h2>
+        <ul class="footer-links" id="footer-doc-links">
+          <li><a data-doc="USER_GUIDE" href="https://github.com/AliHaider704/wgplus/blob/main/docs/USER_GUIDE.md" data-i18n="docUserGuide">User Guide</a></li>
+          <li><a data-doc="COMPARISON" href="https://github.com/AliHaider704/wgplus/blob/main/docs/COMPARISON.md" data-i18n="docComparison">Comparison</a></li>
+          <li><a data-doc="PRIVACY" href="https://github.com/AliHaider704/wgplus/blob/main/docs/PRIVACY.md" data-i18n="docPrivacy">Privacy</a></li>
+          <li><a data-doc="SECURITY" href="https://github.com/AliHaider704/wgplus/blob/main/docs/SECURITY.md" data-i18n="docSecurity">Security</a></li>
+          <li><a data-doc="FAQ" href="https://github.com/AliHaider704/wgplus/blob/main/docs/FAQ.md" data-i18n="docFaq">FAQ</a></li>
+          <li><a href="https://github.com/AliHaider704/wgplus/blob/main/LICENSE" data-i18n="docLicense">MIT License</a></li>
+          <li><a href="https://github.com/AliHaider704/wgplus/blob/main/CODE_OF_CONDUCT.md" data-i18n="docCoc">Code of Conduct</a></li>
+        </ul>
+      </div>
+    </div>
+  </footer>
+
+  <dialog id="lightbox" class="lightbox" data-i18n-aria="lightboxAria" aria-label="Full-resolution screenshot viewer" aria-describedby="lightbox-caption">
+    <div class="lightbox-bar">
+      <p id="lightbox-caption" class="lightbox-caption"></p>
+      <button id="lightbox-close" class="lightbox-close" type="button" data-i18n="lightboxClose" data-i18n-aria="lightboxCloseAria" aria-label="Close full-resolution preview">Close</button>
+    </div>
+    <div id="lightbox-body" class="lightbox-body">
+      <img id="lightbox-img" alt="" />
+    </div>
+  </dialog>
 </body>
 </html>
