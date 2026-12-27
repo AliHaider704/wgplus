@@ -2,6 +2,17 @@
 
 All notable changes to **WireGuard Plus** (`Windows Desktop` & `Android org.telegram.wgplus.module`) are documented in this file following the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [2.2.1] - 2026-12-27
+
+### Added
+- **6-Language Modular App UI (`en`, `ar`, `ru`, `fa`, `zh-CN`, `zh-TW`)**:
+  - **Android (`app/src/main/java/org/telegram/wgplus/module/i18n/`)**: Isolated all 6 locales into dedicated `WgLocale*` classes behind a slimmed `WgStrings` facade (`897` LOC, keeping LSPatch/Xposed compatibility without `R.string`), extracted previously hardcoded `UpdateGate`, `WgSpeedBooster`, and `XposedInit` strings, generalized `isRtl()` to cover both `ar` and `fa`, added `zh-Hans`/`zh-CN`/`zh-SG` vs `zh-Hant`/`zh-TW`/`zh-HK`/`zh-MO` normalization, and added an icon-free native-script 6-language picker (`WgDialogModals.showLanguagePickerDialog`).
+  - **Windows (`desktop-win/frontend/dist/i18n/`, `desktop-win/internal/config/lang.go`, `desktop-win/internal/syswin/tray_i18n.go`)**: Split `i18n.js` into offline-bundled per-locale ES modules with deterministic `en` fallback, added a keyboard-accessible 6-language selector with offline per-language system font stacks and RTL-safe `dir="rtl"` (`ar` + `fa`), kept diagnostic/URI blocks LTR in RTL mode, and localized system tray menus and tooltips across all 6 languages.
+- **Automated Parity & Linguistic Audits (`WgI18nSixLanguageParityTest.java`, `desktop-win/frontend/dist/i18n.test.mjs`, `desktop-win/i18n_test.go`, `scripts/audit-android-apk.py`)**: Enforced 1:1 key parity (`366` Android strings + `61` countries; `254` Windows keys), format-specifier safety, runtime `String.format` smoke checks, `WgLocale*` DEX descriptor presence, `<1500` LOC caps on `WgStrings.java` and `i18n/*.java`, zero `U+2014`, Arabic `تيليجرام` + `\u064B\u0627`, Persian ZWNJ + `تلگرام`, and zero Mainland leaks in `zh-TW`.
+
+### Changed
+- **Synchronized Version Bump (`v2.2.1` / `versionCode 31`)**: Updated Android (`app/build.gradle`, `WgStrings.VERSION_LABEL`, `WgUsageCounter.FALLBACK_VERSION_CODE`) and Windows (`desktop-win/updater.go`, `desktop-win/wails.json`) while keeping `minSupportedVersion` locked at `2.2.0` (`versionCode 30`) for smooth upgrades from `v2.2.0`.
+
 ## [2.2.0] - 2026-12-25
 
 ### Added
