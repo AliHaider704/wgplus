@@ -491,9 +491,10 @@ final class UpdateGate {
             final Activity act, final Release r, final boolean mandatory, final boolean optionalUpdate,
             final String moduleApkPath, final ClassLoader hostCl, final Runnable onDone
     ) {
-        final boolean ar = WireGuardManager.isArabic(act);
+        final String lang = WireGuardManager.getLanguage(act);
+        final boolean isRtl = WgStrings.isRtl(lang);
         final WgTheme th = WgTheme.of(WireGuardManager.isDarkTheme(act));
-        final List<String> notes = ar ? r.ar : r.en;
+        final List<String> notes = (WgStrings.LANG_AR.equals(lang) && !r.ar.isEmpty()) ? r.ar : r.en;
         if (!mandatory && !optionalUpdate && notes.isEmpty()) {
             if (onDone != null) onDone.run();
             return;
@@ -532,10 +533,10 @@ final class UpdateGate {
         card.setPadding(p, p, p, p);
         card.setBackground(WgTheme.cardBackground(act, th.surfaceCard, th.borderSubtle, 16));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            card.setLayoutDirection(ar ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            card.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         }
 
-        TextView badge = text(act, ar ? WgStrings.ltr("v" + r.version) : ("v" + r.version),
+        TextView badge = text(act, isRtl ? WgStrings.ltr("v" + r.version) : ("v" + r.version),
                 12, th.accentPrimary, true);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
             badge.setTextDirection(View.TEXT_DIRECTION_LTR);
@@ -546,24 +547,18 @@ final class UpdateGate {
 
         String titleText, subText;
         if (mandatory) {
-            titleText = ar ? "تحديث مطلوب" : "Update required";
+            titleText = WgStrings.updateTitleMandatory(lang);
             if (lspMode == WgUpdateEnforcer.LspatchMode.LSPATCH_PORTABLE) {
-                subText = ar
-                        ? "الإصدار الحالي غير مدعوم. أعد دمج الحزمة المحدّثة يدوي\u064B\u0627 من صفحة الإصدار أو أوقف النفق للاستمرار."
-                        : "This version is no longer supported. Re-patch the updated module manually from the release page.";
+                subText = WgStrings.updateSubMandatoryPortable(lang);
             } else {
-                subText = ar
-                        ? "الإصدار الحالي غير مدعوم أمني\u064B\u0627. يرجى التحديث للاستمرار."
-                        : "This version is no longer supported. Update now to continue using the tunnel.";
+                subText = WgStrings.updateSubMandatory(lang);
             }
         } else if (optionalUpdate) {
-            titleText = ar ? "تحديث متاح" : "Update available";
-            subText = ar
-                    ? "يتوفر إصدار أحدث مع تحسينات وإصلاحات. يمكنك التحديث الآن أو لاحق\u064B\u0627."
-                    : "A newer version is available. You can update now or later.";
+            titleText = WgStrings.updateTitleOptional(lang);
+            subText = WgStrings.updateSubOptional(lang);
         } else {
-            titleText = ar ? "ما الجديد" : "What's new";
-            subText = ar ? "تم تحديث التطبيق. هذه أبرز التغييرات." : "The app was updated. Here is what changed.";
+            titleText = WgStrings.updateTitleWhatsNew(lang);
+            subText = WgStrings.updateSubWhatsNew(lang);
         }
 
         TextView title = text(act, titleText, 20, th.textPrimary, true);
@@ -593,7 +588,7 @@ final class UpdateGate {
         final Button releaseFallbackBtn = new Button(act);
         releaseFallbackBtn.setAllCaps(false);
         releaseFallbackBtn.setTextColor(th.textPrimary);
-        releaseFallbackBtn.setText(ar ? "فتح صفحة الإصدار" : "Open release page");
+        releaseFallbackBtn.setText(WgStrings.updateOpenReleasePageBtn(lang));
         releaseFallbackBtn.setBackground(WgTheme.cardBackground(act, th.surfaceInput, th.borderSubtle, 10));
         releaseFallbackBtn.setVisibility(View.GONE);
         releaseFallbackBtn.setOnClickListener(v -> openTrustedReleasePage(act, r.pageUrl));
@@ -602,13 +597,13 @@ final class UpdateGate {
         primary.setAllCaps(false);
         primary.setTextColor(th.onAccent);
         if (!isUpdatePrompt) {
-            primary.setText(ar ? "متابعة" : "Continue");
+            primary.setText(WgStrings.updateContinueBtn(lang));
         } else if (canInApp) {
-            primary.setText(ar ? "تحديث الآن" : "Update now");
+            primary.setText(WgStrings.updateNowBtn(lang));
         } else if (!isCompanion && lspMode != WgUpdateEnforcer.LspatchMode.LSPATCH_PORTABLE) {
-            primary.setText(ar ? "فتح التطبيق المرافق للتحديث" : "Open companion to update");
+            primary.setText(WgStrings.updateOpenCompanionBtn(lang));
         } else {
-            primary.setText(ar ? "فتح صفحة الإصدار" : "Open release page");
+            primary.setText(WgStrings.updateOpenReleasePageBtn(lang));
         }
         primary.setBackground(WgTheme.cardBackground(act, th.accentPrimary, th.accentPrimary, 10));
         primary.setOnClickListener(v -> {
@@ -619,7 +614,7 @@ final class UpdateGate {
             }
             if (canInApp) {
                 primary.setEnabled(false);
-                primary.setText(ar ? "جارٍ التنزيل والتحقق..." : "Downloading & verifying...");
+                primary.setText(WgStrings.updateDownloadingVerifying(lang));
                 final Context appCtx = act.getApplicationContext() != null ? act.getApplicationContext() : act;
                 UPDATE_DL_EXEC.execute(() -> {
                     final String cur = resolveModuleVersion(appCtx);
@@ -630,10 +625,9 @@ final class UpdateGate {
                                 public void onProgress(long downloadedBytes, long totalBytes) {
                                     if (totalBytes <= 0L) return;
                                     int pct = (int) Math.min(100L, (downloadedBytes * 100L) / totalBytes);
-                                    String pctStr = ar ? WgStrings.ltr(pct + "%") : (pct + "%");
                                     MAIN_HANDLER.post(() -> {
                                         if (!isActivityGone(act)) {
-                                            primary.setText(ar ? ("جارٍ التنزيل " + pctStr) : ("Downloading " + pctStr));
+                                            primary.setText(WgStrings.updateDownloadingPct(lang, pct));
                                         }
                                     });
                                 }
@@ -642,9 +636,9 @@ final class UpdateGate {
                                     MAIN_HANDLER.post(() -> {
                                         if (isActivityGone(act)) return;
                                         if ("verifying".equals(stage)) {
-                                            primary.setText(ar ? "جارٍ التحقق من التوقيع..." : "Verifying signature...");
+                                            primary.setText(WgStrings.updateVerifyingSig(lang));
                                         } else if ("installing".equals(stage)) {
-                                            primary.setText(ar ? "جارٍ التثبيت..." : "Installing...");
+                                            primary.setText(WgStrings.updateInstalling(lang));
                                         }
                                     });
                                 }
@@ -654,18 +648,16 @@ final class UpdateGate {
                         if (out.ok) {
                             if ("package_installer".equals(out.tier)) {
                                 primary.setEnabled(true);
-                                primary.setText(ar ? "متابعة التثبيت" : "Continue install");
+                                primary.setText(WgStrings.updateContinueInstall(lang));
                                 releaseFallbackBtn.setVisibility(View.VISIBLE);
                             } else {
-                                primary.setText(ar ? "تم بدء التثبيت" : "Install started");
+                                primary.setText(WgStrings.updateInstallStarted(lang));
                             }
                             if (!mandatory) d.dismiss();
                         } else {
                             primary.setEnabled(true);
-                            primary.setText(ar ? "إعادة المحاولة" : "Retry update");
-                            sub.setText(ar
-                                    ? "تعذّر التحديث التلقائي. يمكنك الفتح من صفحة الإصدار."
-                                    : "In-app update failed. You can open the release page instead.");
+                            primary.setText(WgStrings.updateRetryBtn(lang));
+                            sub.setText(WgStrings.updateInAppFailedSub(lang));
                             releaseFallbackBtn.setVisibility(View.VISIBLE);
                         }
                     });
@@ -688,7 +680,7 @@ final class UpdateGate {
             Button quit = new Button(act);
             quit.setAllCaps(false);
             quit.setTextColor(th.textSecondary);
-            quit.setText(ar ? "إغلاق" : "Quit");
+            quit.setText(WgStrings.updateQuitBtn(lang));
             quit.setBackground(null);
             quit.setOnClickListener(v -> { d.dismiss(); act.finishAffinity(); });
             card.addView(quit, new LinearLayout.LayoutParams(-1, WgTheme.dp(act, 44)));
@@ -696,9 +688,7 @@ final class UpdateGate {
             Button escape = new Button(act);
             escape.setAllCaps(false);
             escape.setTextColor(th.textSecondary);
-            escape.setText(ar
-                    ? "إيقاف النفق واستخدام تيليجرام مباشرة\u064B"
-                    : "Disable tunnel & use Telegram directly");
+            escape.setText(WgStrings.updateEscapeDirectTelegramBtn(lang));
             escape.setBackground(null);
             escape.setOnClickListener(v -> {
                 escape.setEnabled(false);
@@ -712,7 +702,7 @@ final class UpdateGate {
             Button later = new Button(act);
             later.setAllCaps(false);
             later.setTextColor(th.textSecondary);
-            later.setText(ar ? "لاحق\u064B\u0627" : "Later");
+            later.setText(WgStrings.updateLaterBtn(lang));
             later.setBackground(null);
             later.setOnClickListener(v -> { if (onDone != null) onDone.run(); d.dismiss(); });
             card.addView(later, new LinearLayout.LayoutParams(-1, WgTheme.dp(act, 44)));

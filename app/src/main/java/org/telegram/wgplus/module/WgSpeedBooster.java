@@ -1023,7 +1023,7 @@ final class WgSpeedBooster {
         }
     }
 
-    private static void recheckConflictAsync(Context ctx, boolean isAr, Runnable onDismissOrDoneMain) {
+    private static void recheckConflictAsync(Context ctx, String lang, Runnable onDismissOrDoneMain) {
         if (ctx == null) {
             return;
         }
@@ -1058,8 +1058,8 @@ final class WgSpeedBooster {
                     Toast.makeText(
                             appCtx,
                             effectiveActive
-                                    ? (isAr ? "لا يزال خيار التسريع الخارجي مفعل\u064B\u0627." : "External speed option is still active.")
-                                    : (isAr ? "تم التحقق: لا يوجد تعارض في التسريع." : "Verified: no speed conflict detected."),
+                                    ? WgStrings.speedRecheckStillActiveToast(lang)
+                                    : WgStrings.speedRecheckClearToast(lang),
                             Toast.LENGTH_SHORT
                     ).show();
                     if (onDismissOrDoneMain != null) {
@@ -1088,7 +1088,8 @@ final class WgSpeedBooster {
         if (existing != null && existing.isShowing()) {
             return;
         }
-        final boolean isAr = WireGuardManager.isArabic(act);
+        final String lang = WireGuardManager.getLanguage(act);
+        final boolean isRtl = WgStrings.isRtl(lang);
         final WgTheme theme = WgTheme.of(WireGuardManager.isDarkTheme(act));
         final WgSpeedConflictScanner.ScanReport scan = preScanned != null
                 ? preScanned
@@ -1097,23 +1098,23 @@ final class WgSpeedBooster {
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            box.setLayoutDirection(isAr ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            box.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         }
         box.setBackground(WgTheme.cardBackground(act, theme.stoppedBg, theme.stoppedBorder, 14f));
         int p = WgTheme.dp(act, 18);
         box.setPadding(p, p, p, p);
 
         TextView title = new TextView(act);
-        WgDialogWidgets.applyProseTextStyle(title, isAr, theme.stoppedText, 15.5f, true);
-        title.setText(conflictBannerTitle(isAr));
+        WgDialogWidgets.applyProseTextStyle(title, isRtl, theme.stoppedText, 15.5f, true);
+        title.setText(conflictBannerTitle(lang));
         box.addView(title);
 
         TextView body = new TextView(act);
-        WgDialogWidgets.applyProseTextStyle(body, isAr, theme.textSecondary, 13f, false);
+        WgDialogWidgets.applyProseTextStyle(body, isRtl, theme.textSecondary, 13f, false);
         String modalSrc = (scan.sourceLabel != null && !scan.sourceLabel.isEmpty())
                 ? scan.sourceLabel
                 : getConflictSourceLabel();
-        body.setText(conflictBannerBody(isAr, modalSrc));
+        body.setText(conflictBannerBody(lang, modalSrc));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
@@ -1128,7 +1129,7 @@ final class WgSpeedBooster {
 
         Button primaryBtn = WgDialogWidgets.createPrimaryAccentButton(
                 act,
-                conflictModalPrimaryBtn(isAr, scan.canDisableInApp),
+                conflictModalPrimaryBtn(lang, scan.canDisableInApp),
                 theme
         );
         LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
@@ -1163,13 +1164,13 @@ final class WgSpeedBooster {
                                 }
                                 Toast.makeText(
                                         appCtx,
-                                        isAr ? "تم إيقاف خيار التسريع الخارجي واستعادة الوضع الافتراضي." : "External speed option turned off; built-in boost restored.",
+                                        WgStrings.speedConflictDisabledToast(lang),
                                         Toast.LENGTH_SHORT
                                 ).show();
                             } else {
                                 Toast.makeText(
                                         appCtx,
-                                        isAr ? "تعذر إيقاف خيار التسريع الخارجي تلقائي\u064B\u0627." : "Could not turn off the external speed option automatically.",
+                                        WgStrings.speedConflictDisableFailedToast(lang),
                                         Toast.LENGTH_SHORT
                                 ).show();
                             }
@@ -1187,14 +1188,14 @@ final class WgSpeedBooster {
         });
         box.addView(primaryBtn, pLp);
 
-        Button recheckBtn = WgDialogWidgets.createSecondaryButton(act, conflictModalRecheckBtn(isAr), theme);
+        Button recheckBtn = WgDialogWidgets.createSecondaryButton(act, conflictModalRecheckBtn(lang), theme);
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
         rLp.topMargin = WgTheme.dp(act, 8);
         recheckBtn.setOnClickListener(v -> {
             recheckBtn.setEnabled(false);
-            recheckConflictAsync(act, isAr, () -> {
+            recheckConflictAsync(act, lang, () -> {
                 boolean actDead = act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed());
                 recheckBtn.setEnabled(true);
                 if (!actDead && !hasAnyExternalConflictFlag()) {
@@ -1207,7 +1208,7 @@ final class WgSpeedBooster {
         });
         box.addView(recheckBtn, rLp);
 
-        Button laterBtn = WgDialogWidgets.createSecondaryButton(act, conflictModalLaterBtn(isAr), theme);
+        Button laterBtn = WgDialogWidgets.createSecondaryButton(act, conflictModalLaterBtn(lang), theme);
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
@@ -1254,40 +1255,41 @@ final class WgSpeedBooster {
         }
     }
 
-    static LinearLayout createConflictBannerIfNeeded(Context ctx, boolean isAr, WgTheme theme) {
-        return createConflictBannerIfNeeded(ctx, isAr, theme, null);
+    static LinearLayout createConflictBannerIfNeeded(Context ctx, String lang, WgTheme theme) {
+        return createConflictBannerIfNeeded(ctx, lang, theme, null);
     }
 
     static LinearLayout createConflictBannerIfNeeded(
             Context ctx,
-            boolean isAr,
+            String lang,
             WgTheme theme,
             final Runnable onConflictChangedMain
     ) {
         if (!(sExternalFieldConflict || sExternalPrefConflict)) {
             return null;
         }
+        final boolean isRtl = WgStrings.isRtl(lang);
         final WgSpeedConflictScanner.ScanReport scan = WgSpeedConflictScanner.getLastScanReport();
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            card.setLayoutDirection(isAr ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            card.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         }
         card.setBackground(WgTheme.cardBackground(ctx, theme.stoppedBg, theme.stoppedBorder, 10f));
         int p = WgTheme.dp(ctx, 12);
         card.setPadding(p, p, p, p);
 
         TextView title = new TextView(ctx);
-        WgDialogWidgets.applyProseTextStyle(title, isAr, theme.stoppedText, 13.5f, true);
-        title.setText(conflictBannerTitle(isAr));
+        WgDialogWidgets.applyProseTextStyle(title, isRtl, theme.stoppedText, 13.5f, true);
+        title.setText(conflictBannerTitle(lang));
         card.addView(title);
 
         TextView body = new TextView(ctx);
-        WgDialogWidgets.applyProseTextStyle(body, isAr, theme.textSecondary, 12.2f, false);
+        WgDialogWidgets.applyProseTextStyle(body, isRtl, theme.textSecondary, 12.2f, false);
         String bannerSrc = (scan.sourceLabel != null && !scan.sourceLabel.isEmpty())
                 ? scan.sourceLabel
                 : getConflictSourceLabel();
-        body.setText(conflictBannerBody(isAr, bannerSrc));
+        body.setText(conflictBannerBody(lang, bannerSrc));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
@@ -1296,7 +1298,7 @@ final class WgSpeedBooster {
 
         Button fixBtn = WgDialogWidgets.createPrimaryAccentButton(
                 ctx,
-                conflictModalPrimaryBtn(isAr, scan.canDisableInApp),
+                conflictModalPrimaryBtn(lang, scan.canDisableInApp),
                 theme
         );
         LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
@@ -1325,7 +1327,7 @@ final class WgSpeedBooster {
                                 card.setVisibility(View.GONE);
                                 Toast.makeText(
                                         appCtx,
-                                        isAr ? "تم إيقاف خيار التسريع الخارجي واستعادة الوضع الافتراضي." : "External speed option turned off; built-in boost restored.",
+                                        WgStrings.speedConflictDisabledToast(lang),
                                         Toast.LENGTH_SHORT
                                 ).show();
                                 if (onConflictChangedMain != null) {
@@ -1334,7 +1336,7 @@ final class WgSpeedBooster {
                             } else {
                                 Toast.makeText(
                                         appCtx,
-                                        isAr ? "تعذر إيقاف خيار التسريع الخارجي تلقائي\u064B\u0627." : "Could not turn off the external speed option automatically.",
+                                        WgStrings.speedConflictDisableFailedToast(lang),
                                         Toast.LENGTH_SHORT
                                 ).show();
                             }
@@ -1347,14 +1349,14 @@ final class WgSpeedBooster {
         });
         card.addView(fixBtn, fLp);
 
-        Button recheckBtn = WgDialogWidgets.createSecondaryButton(ctx, conflictModalRecheckBtn(isAr), theme);
+        Button recheckBtn = WgDialogWidgets.createSecondaryButton(ctx, conflictModalRecheckBtn(lang), theme);
         LinearLayout.LayoutParams rcLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
         rcLp.topMargin = WgTheme.dp(ctx, 6);
         recheckBtn.setOnClickListener(v -> {
             recheckBtn.setEnabled(false);
-            recheckConflictAsync(ctx, isAr, () -> {
+            recheckConflictAsync(ctx, lang, () -> {
                 recheckBtn.setEnabled(true);
                 if (!sExternalFieldConflict && !sExternalPrefConflict) {
                     card.setVisibility(View.GONE);
@@ -1392,21 +1394,22 @@ final class WgSpeedBooster {
             final Context ctx,
             final LinearLayout container,
             final WireGuardManager.TunnelConfig initialDraft,
-            final boolean isAr,
+            final String lang,
             final WgTheme theme,
             final DraftControlBridge bridge
     ) {
         if (ctx == null || container == null || initialDraft == null) {
             return;
         }
+        final boolean isRtl = WgStrings.isRtl(lang);
         container.addView(WgDialogWidgets.createDivider(ctx, theme));
 
         final boolean conflict = isExternalConflictActive(ctx);
         final boolean boostEnabled = isEnabled(ctx);
 
         TextView speedTitle = new TextView(ctx);
-        WgDialogWidgets.applyProseTextStyle(speedTitle, isAr, theme.textPrimary, 13.5f, true);
-        speedTitle.setText(speedBoostRowTitle(isAr));
+        WgDialogWidgets.applyProseTextStyle(speedTitle, isRtl, theme.textPrimary, 13.5f, true);
+        speedTitle.setText(speedBoostRowTitle(lang));
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
@@ -1421,22 +1424,22 @@ final class WgSpeedBooster {
         bRowLp.topMargin = WgTheme.dp(ctx, 6);
 
         final Button boostOnChip = WgDialogWidgets.createChipButton(
-                ctx, isAr ? "مفعل" : "Enabled", theme, boostEnabled && !conflict
+                ctx, WgStrings.speedBoostEnabledChip(lang), theme, boostEnabled && !conflict
         );
         boostOnChip.setContentDescription("wgplus_chip_boost_on");
         final Button boostOffChip = WgDialogWidgets.createChipButton(
-                ctx, isAr ? "متوقف" : "Off", theme, !boostEnabled && !conflict
+                ctx, WgStrings.speedBoostOffChip(lang), theme, !boostEnabled && !conflict
         );
         boostOffChip.setContentDescription("wgplus_chip_boost_off");
         LinearLayout.LayoutParams halfLp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        WgDialogWidgets.setMarginEndCompat(halfLp1, WgTheme.dp(ctx, 6), isAr);
+        WgDialogWidgets.setMarginEndCompat(halfLp1, WgTheme.dp(ctx, 6), isRtl);
         boostChipsRow.addView(boostOnChip, halfLp1);
         boostChipsRow.addView(boostOffChip, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         container.addView(boostChipsRow, bRowLp);
 
         final TextView speedHint = new TextView(ctx);
-        WgDialogWidgets.applyProseTextStyle(speedHint, isAr, conflict ? theme.stoppedText : theme.textSecondary, 11.8f, false);
-        speedHint.setText(speedBoostRowHint(ctx, isAr));
+        WgDialogWidgets.applyProseTextStyle(speedHint, isRtl, conflict ? theme.stoppedText : theme.textSecondary, 11.8f, false);
+        speedHint.setText(speedBoostRowHint(ctx, lang));
         LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
@@ -1451,7 +1454,7 @@ final class WgSpeedBooster {
             setEnabled(ctx, true);
             applyChipStyle(ctx, boostOnChip, theme, true, true);
             applyChipStyle(ctx, boostOffChip, theme, false, true);
-            speedHint.setText(speedBoostRowHint(ctx, isAr));
+            speedHint.setText(speedBoostRowHint(ctx, lang));
             if (bridge != null) {
                 bridge.applyDraftOptionInPlace(bridge.captureFreshDraft(), false, null);
             }
@@ -1460,7 +1463,7 @@ final class WgSpeedBooster {
             setEnabled(ctx, false);
             applyChipStyle(ctx, boostOnChip, theme, false, true);
             applyChipStyle(ctx, boostOffChip, theme, true, true);
-            speedHint.setText(speedBoostRowHint(ctx, isAr));
+            speedHint.setText(speedBoostRowHint(ctx, lang));
             if (bridge != null) {
                 bridge.applyDraftOptionInPlace(bridge.captureFreshDraft(), false, null);
             }
@@ -1470,8 +1473,8 @@ final class WgSpeedBooster {
 
         if (!initialDraft.isCloudflareProfile()) {
             TextView stdNote = new TextView(ctx);
-            WgDialogWidgets.applyProseTextStyle(stdNote, isAr, theme.textSecondary, 11.8f, false);
-            stdNote.setText(cloudflareProfileOnlyHint(isAr));
+            WgDialogWidgets.applyProseTextStyle(stdNote, isRtl, theme.textSecondary, 11.8f, false);
+            stdNote.setText(cloudflareProfileOnlyHint(lang));
             LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             );
@@ -1483,8 +1486,8 @@ final class WgSpeedBooster {
 
         // Cloudflare Transport Protocol Selector (3 segmented chips + live status caption)
         TextView transTitle = new TextView(ctx);
-        WgDialogWidgets.applyProseTextStyle(transTitle, isAr, theme.textPrimary, 13.5f, true);
-        transTitle.setText(transportLabel(isAr));
+        WgDialogWidgets.applyProseTextStyle(transTitle, isRtl, theme.textPrimary, 13.5f, true);
+        transTitle.setText(transportLabel(lang));
         LinearLayout.LayoutParams tTLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
@@ -1502,25 +1505,25 @@ final class WgSpeedBooster {
         );
         tRowLp.topMargin = WgTheme.dp(ctx, 6);
 
-        final Button chipAuto = WgDialogWidgets.createChipButton(ctx, transportChipLabel("auto", isAr), theme, "auto".equals(curTransRef[0]));
+        final Button chipAuto = WgDialogWidgets.createChipButton(ctx, transportChipLabel("auto", lang), theme, "auto".equals(curTransRef[0]));
         chipAuto.setContentDescription("wgplus_chip_transport_auto");
-        final Button chipMasque = WgDialogWidgets.createChipButton(ctx, transportChipLabel("masque", isAr), theme, "masque".equals(curTransRef[0]));
+        final Button chipMasque = WgDialogWidgets.createChipButton(ctx, transportChipLabel("masque", lang), theme, "masque".equals(curTransRef[0]));
         chipMasque.setContentDescription("wgplus_chip_transport_masque");
-        final Button chipWarp = WgDialogWidgets.createChipButton(ctx, transportChipLabel("warp", isAr), theme, "warp".equals(curTransRef[0]));
+        final Button chipWarp = WgDialogWidgets.createChipButton(ctx, transportChipLabel("warp", lang), theme, "warp".equals(curTransRef[0]));
         chipWarp.setContentDescription("wgplus_chip_transport_warp");
 
         LinearLayout.LayoutParams c3a = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        WgDialogWidgets.setMarginEndCompat(c3a, WgTheme.dp(ctx, 5), isAr);
+        WgDialogWidgets.setMarginEndCompat(c3a, WgTheme.dp(ctx, 5), isRtl);
         LinearLayout.LayoutParams c3b = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        WgDialogWidgets.setMarginEndCompat(c3b, WgTheme.dp(ctx, 5), isAr);
+        WgDialogWidgets.setMarginEndCompat(c3b, WgTheme.dp(ctx, 5), isRtl);
         transRow.addView(chipAuto, c3a);
         transRow.addView(chipMasque, c3b);
         transRow.addView(chipWarp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         container.addView(transRow, tRowLp);
 
         final TextView transCaption = new TextView(ctx);
-        WgDialogWidgets.applyProseTextStyle(transCaption, isAr, theme.textSecondary, 11.8f, false);
-        transCaption.setText(formatTransportCaption(curTransRef[0], "", 0, isAr, false));
+        WgDialogWidgets.applyProseTextStyle(transCaption, isRtl, theme.textSecondary, 11.8f, false);
+        transCaption.setText(formatTransportCaption(curTransRef[0], "", 0, lang, false));
         LinearLayout.LayoutParams tCapLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
@@ -1537,7 +1540,7 @@ final class WgSpeedBooster {
             applyChipStyle(ctx, chipAuto, theme, "auto".equals(chosen), true);
             applyChipStyle(ctx, chipMasque, theme, "masque".equals(chosen), true);
             applyChipStyle(ctx, chipWarp, theme, "warp".equals(chosen), true);
-            transCaption.setText(formatTransportCaption(chosen, "", 0, isAr, true));
+            transCaption.setText(formatTransportCaption(chosen, "", 0, lang, true));
             if (bridge != null) {
                 WireGuardManager.TunnelConfig fresh = bridge.captureFreshDraft();
                 if (fresh != null) {
@@ -1556,8 +1559,8 @@ final class WgSpeedBooster {
 
         // Multi-Channel Striping Selector (2 segmented chips + live channels caption)
         TextView stripeTitle = new TextView(ctx);
-        WgDialogWidgets.applyProseTextStyle(stripeTitle, isAr, theme.textPrimary, 13.5f, true);
-        stripeTitle.setText(stripingLabel(isAr));
+        WgDialogWidgets.applyProseTextStyle(stripeTitle, isRtl, theme.textPrimary, 13.5f, true);
+        stripeTitle.setText(stripingLabel(lang));
         LinearLayout.LayoutParams sTLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
@@ -1577,23 +1580,23 @@ final class WgSpeedBooster {
 
         boolean effAuto = !conflict && !"single".equals(curStripeRef[0]);
         final Button chipStripeAuto = WgDialogWidgets.createChipButton(
-                ctx, stripingChipLabel("auto", isAr, conflict), theme, effAuto
+                ctx, stripingChipLabel("auto", lang, conflict), theme, effAuto
         );
         chipStripeAuto.setContentDescription("wgplus_chip_striping_auto");
         final Button chipStripeSingle = WgDialogWidgets.createChipButton(
-                ctx, stripingChipLabel("single", isAr, conflict), theme, !effAuto
+                ctx, stripingChipLabel("single", lang, conflict), theme, !effAuto
         );
         chipStripeSingle.setContentDescription("wgplus_chip_striping_single");
 
         LinearLayout.LayoutParams sHalf1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        WgDialogWidgets.setMarginEndCompat(sHalf1, WgTheme.dp(ctx, 6), isAr);
+        WgDialogWidgets.setMarginEndCompat(sHalf1, WgTheme.dp(ctx, 6), isRtl);
         stripeRow.addView(chipStripeAuto, sHalf1);
         stripeRow.addView(chipStripeSingle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         container.addView(stripeRow, sRowLp);
 
         final TextView stripeCaption = new TextView(ctx);
-        WgDialogWidgets.applyProseTextStyle(stripeCaption, isAr, conflict ? theme.stoppedText : theme.textSecondary, 11.8f, false);
-        stripeCaption.setText(formatStripingCaption(curStripeRef[0], 0, 0, conflict, getConflictSourceLabel(), isAr, false));
+        WgDialogWidgets.applyProseTextStyle(stripeCaption, isRtl, conflict ? theme.stoppedText : theme.textSecondary, 11.8f, false);
+        stripeCaption.setText(formatStripingCaption(curStripeRef[0], 0, 0, conflict, getConflictSourceLabel(), lang, false));
         LinearLayout.LayoutParams sCapLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
@@ -1611,7 +1614,7 @@ final class WgSpeedBooster {
             curStripeRef[0] = chosen;
             applyChipStyle(ctx, chipStripeAuto, theme, "auto".equals(chosen), true);
             applyChipStyle(ctx, chipStripeSingle, theme, "single".equals(chosen), true);
-            stripeCaption.setText(formatStripingCaption(chosen, 0, 0, false, "", isAr, true));
+            stripeCaption.setText(formatStripingCaption(chosen, 0, 0, false, "", lang, true));
             if (bridge != null) {
                 WireGuardManager.TunnelConfig fresh = bridge.captureFreshDraft();
                 if (fresh != null) {
@@ -1674,8 +1677,8 @@ final class WgSpeedBooster {
                     if (Build.VERSION.SDK_INT >= 19 && !transCaption.isAttachedToWindow()) {
                         return;
                     }
-                    transCaption.setText(formatTransportCaption(curTransRef[0], fTr, fMtu, isAr, false));
-                    stripeCaption.setText(formatStripingCaption(curStripeRef[0], fCh, fTarget, fConflict, getConflictSourceLabel(), isAr, false));
+                    transCaption.setText(formatTransportCaption(curTransRef[0], fTr, fMtu, lang, false));
+                    stripeCaption.setText(formatStripingCaption(curStripeRef[0], fCh, fTarget, fConflict, getConflictSourceLabel(), lang, false));
                 });
                 if (runningNow && fTarget > 1 && fCh > 0 && fCh < fTarget && !fConflict) {
                     sMainHandler.postDelayed(() -> {
@@ -1693,160 +1696,85 @@ final class WgSpeedBooster {
         refreshLiveCaptions.run();
     }
 
-    static String conflictBannerTitle(boolean ar) {
-        return ar
-                ? "تعارض في إعدادات تسريع التحميل"
-                : "Download Acceleration Conflict";
+    static String conflictBannerTitle(boolean ar) { return conflictBannerTitle(ar ? WgStrings.LANG_AR : WgStrings.LANG_EN); }
+    static String conflictBannerTitle(String lang) { return WgStrings.speedConflictBannerTitle(lang); }
+
+    static String conflictBannerBody(boolean ar, String source) { return conflictBannerBody(ar ? WgStrings.LANG_AR : WgStrings.LANG_EN, source); }
+    static String conflictBannerBody(String lang, String source) { return WgStrings.speedConflictBannerBody(lang, source); }
+
+    static String conflictModalPrimaryBtn(boolean ar, boolean canDisableInApp) { return conflictModalPrimaryBtn(ar ? WgStrings.LANG_AR : WgStrings.LANG_EN, canDisableInApp); }
+    static String conflictModalPrimaryBtn(String lang, boolean canDisableInApp) {
+        return canDisableInApp ? WgStrings.speedConflictPrimaryDisableBtn(lang) : WgStrings.speedConflictPrimaryOpenBtn(lang);
     }
 
-    static String conflictBannerBody(boolean ar, String source) {
-        String src = source == null || source.trim().isEmpty() ? "External Mod" : source.trim();
-        if (ar) {
-            return "تم اكتشاف خيار تسريع مفعل في (" + WgStrings.ltr(src)
-                    + "). تشغيل مسرّعين بالتوازي يسبب بطئًا وتأخرًا في بدء التنزيل والرفع عبر النفق، لذلك تم قفل تعدد القنوات والتسريع المدمج في "
-                    + WgStrings.ltr("WireGuard Plus") + " مؤقتًا حتى يتم إيقافه.";
-        }
-        return "A speed option is currently active in (" + src + "). Running two download accelerators together stalls transfers inside the tunnel, so Multi-Channel and the built-in WireGuard Plus booster are temporarily locked until it is turned off.";
+    static String conflictModalLaterBtn(boolean ar) { return conflictModalLaterBtn(ar ? WgStrings.LANG_AR : WgStrings.LANG_EN); }
+    static String conflictModalLaterBtn(String lang) { return WgStrings.speedConflictLaterBtn(lang); }
+
+    static String conflictModalRecheckBtn(boolean ar) { return conflictModalRecheckBtn(ar ? WgStrings.LANG_AR : WgStrings.LANG_EN); }
+    static String conflictModalRecheckBtn(String lang) { return WgStrings.speedConflictRecheckBtn(lang); }
+
+    static String cloudflareProfileOnlyHint(boolean ar) { return cloudflareProfileOnlyHint(ar ? WgStrings.LANG_AR : WgStrings.LANG_EN); }
+    static String cloudflareProfileOnlyHint(String lang) { return WgStrings.speedCloudflareOnlyHint(lang); }
+
+    static String speedBoostRowTitle(boolean ar) { return speedBoostRowTitle(ar ? WgStrings.LANG_AR : WgStrings.LANG_EN); }
+    static String speedBoostRowTitle(String lang) { return WgStrings.speedBoostRowTitle(lang); }
+
+    static String speedBoostRowHint(Context ctx, boolean ar) { return speedBoostRowHint(ctx, ar ? WgStrings.LANG_AR : WgStrings.LANG_EN); }
+    static String speedBoostRowHint(Context ctx, String lang) {
+        if (isExternalConflictActive(ctx)) return WgStrings.speedBoostHintLocked(lang, getConflictSourceLabel());
+        return isEnabled(ctx) ? WgStrings.speedBoostHintDefault(lang) : WgStrings.speedBoostHintOff(lang);
     }
 
-    static String conflictModalPrimaryBtn(boolean ar, boolean canDisableInApp) {
-        if (ar) {
-            return canDisableInApp
-                    ? "إيقاف خيار الإضافة واستعادة التسريع المدمج"
-                    : "فتح إعدادات الإضافة لإيقاف التسريع";
-        }
-        return canDisableInApp
-                ? "Turn Off External Option & Restore Boost"
-                : "Open Module Settings";
+    static String transportLabel(boolean ar) { return transportLabel(ar ? WgStrings.LANG_AR : WgStrings.LANG_EN); }
+    static String transportLabel(String lang) { return WgStrings.speedTransportLabel(lang); }
+
+    static String transportChipLabel(String mode, boolean ar) { return transportChipLabel(mode, ar ? WgStrings.LANG_AR : WgStrings.LANG_EN); }
+    static String transportChipLabel(String mode, String lang) {
+        if ("masque".equals(mode)) return WgStrings.ltr("MASQUE");
+        if ("warp".equals(mode)) return WgStrings.ltr("WARP");
+        return WgStrings.speedTransportChipAuto(lang);
     }
 
-    static String conflictModalLaterBtn(boolean ar) {
-        return ar ? "تذكيري لاحق\u064B\u0627" : "Remind Me Later";
-    }
-
-    static String conflictModalRecheckBtn(boolean ar) {
-        return ar ? "إعادة الفحص" : "Re-check";
-    }
-
-    static String cloudflareProfileOnlyHint(boolean ar) {
-        return ar
-                ? ("ملف " + WgStrings.ltr("WireGuard") + " قياسي: خيارات نقل " + WgStrings.ltr("Cloudflare") + " وتعدد القنوات مخصصة لملفات " + WgStrings.ltr("Cloudflare") + " فقط.")
-                : "Standard WireGuard profile: Cloudflare transport and multi-channel options apply only to Cloudflare profiles.";
-    }
-
-    static String speedBoostRowTitle(boolean ar) {
-        return ar ? "تسريع تيليجرام المدمج" : "Built-in Telegram Acceleration";
-    }
-
-    static String speedBoostRowHint(Context ctx, boolean ar) {
-        if (isExternalConflictActive(ctx)) {
-            String src = getConflictSourceLabel();
-            String safeSrc = (src == null || src.trim().isEmpty()) ? "External Mod" : src.trim();
-            return ar
-                    ? ("مقفل تلقائيًا أثناء تفعيل (" + WgStrings.ltr(safeSrc) + ").")
-                    : ("Auto-locked while (" + safeSrc + ") is active.");
-        }
-        if (!isEnabled(ctx)) {
-            return ar ? "متوقف يدويًا." : "Disabled manually.";
-        }
-        return ar
-                ? "مفعل افتراضيًا: يوازن حجم القطع والطلبات المتوازية دون إغراق النفق."
-                : "Enabled by default: calibrates chunk size and request concurrency cleanly.";
-    }
-
-    static String transportLabel(boolean ar) {
-        return ar ? ("بروتوكول نقل " + WgStrings.ltr("Cloudflare")) : "Cloudflare Transport Protocol";
-    }
-
-    static String transportChipLabel(String mode, boolean ar) {
-        if ("masque".equals(mode)) {
-            return WgStrings.ltr("MASQUE");
-        }
-        if ("warp".equals(mode)) {
-            return WgStrings.ltr("WARP");
-        }
-        return ar ? "تلقائي ذكي" : "Smart Auto";
-    }
-
-    static String transportValueLabel(String mode, boolean ar) {
+    static String transportValueLabel(String mode, boolean ar) { return transportValueLabel(mode, ar ? WgStrings.LANG_AR : WgStrings.LANG_EN); }
+    static String transportValueLabel(String mode, String lang) {
         String m = mode == null ? "auto" : mode.trim().toLowerCase();
-        if ("masque".equals(m)) {
-            return ar ? (WgStrings.ltr("MASQUE (HTTP/3)") + " فقط") : "MASQUE (HTTP/3)";
-        }
-        if ("warp".equals(m)) {
-            return ar ? (WgStrings.ltr("WARP (AWG 1.5)") + " فقط") : "WARP (AWG 1.5)";
-        }
-        return ar ? ("تلقائي ذكي (" + WgStrings.ltr("MASQUE + WARP") + ")") : "Smart Auto (MASQUE + WARP)";
+        if ("masque".equals(m)) return WgStrings.speedTransportValMasque(lang);
+        if ("warp".equals(m)) return WgStrings.speedTransportValWarp(lang);
+        return WgStrings.speedTransportValAuto(lang);
     }
 
-    static String stripingLabel(boolean ar) {
-        return ar ? "توزيع القنوات المتعددة" : "Multi-Channel Striping";
+    static String stripingLabel(boolean ar) { return stripingLabel(ar ? WgStrings.LANG_AR : WgStrings.LANG_EN); }
+    static String stripingLabel(String lang) { return WgStrings.speedStripingLabel(lang); }
+
+    static String stripingChipLabel(String mode, boolean ar, boolean conflictLocked) { return stripingChipLabel(mode, ar ? WgStrings.LANG_AR : WgStrings.LANG_EN, conflictLocked); }
+    static String stripingChipLabel(String mode, String lang, boolean conflictLocked) {
+        if ("single".equals(mode)) return WgStrings.speedStripingChipSingle(lang);
+        return conflictLocked ? WgStrings.speedStripingChipAutoLocked(lang) : WgStrings.speedStripingChipAuto(lang);
     }
 
-    static String stripingChipLabel(String mode, boolean ar, boolean conflictLocked) {
-        if ("single".equals(mode)) {
-            return ar ? "قناة واحدة" : "Single (1x)";
-        }
-        if (conflictLocked) {
-            return ar ? (WgStrings.ltr("4x") + " (مقفل)") : "Auto 4x (Locked)";
-        }
-        return ar ? ("تلقائي (" + WgStrings.ltr("4x") + ")") : "Auto (4x)";
-    }
-
-    static String stripingValueLabel(String mode, boolean ar) {
+    static String stripingValueLabel(String mode, boolean ar) { return stripingValueLabel(mode, ar ? WgStrings.LANG_AR : WgStrings.LANG_EN); }
+    static String stripingValueLabel(String mode, String lang) {
         String m = mode == null ? "auto" : mode.trim().toLowerCase();
-        if ("single".equals(m)) {
-            return ar ? "قناة واحدة (توفير البطارية)" : "Single Channel (Battery)";
-        }
-        return ar ? ("تلقائي (" + WgStrings.ltr("4x") + " أقصى سرعة)") : "Auto (4x Max Speed)";
+        return "single".equals(m) ? WgStrings.speedStripingValSingle(lang) : WgStrings.speedStripingValAuto(lang);
     }
 
-    private static String formatTransportCaption(
-            String selectedMode,
-            String liveTransport,
-            int liveMtu,
-            boolean ar,
-            boolean reconnecting
-    ) {
-        String sel = transportValueLabel(selectedMode, ar);
-        if (reconnecting) {
-            return ar ? ("المختار: " + sel + " · تم التحديث")
-                    : ("Selected: " + sel + " | Updated");
-        }
+    private static String formatTransportCaption(String selectedMode, String liveTransport, int liveMtu, String lang, boolean reconnecting) {
+        String sel = transportValueLabel(selectedMode, lang);
+        if (reconnecting) return WgStrings.speedTransportCaptionUpdated(lang, sel);
         if (liveTransport != null && !liveTransport.isEmpty()) {
-            String mtuPart = liveMtu > 0 ? (" · " + WgStrings.ltr("MTU " + liveMtu)) : "";
-            return ar
-                    ? ("المختار: " + sel + " · المتصل حاليًا: " + WgStrings.ltr(liveTransport) + mtuPart)
-                    : ("Selected: " + sel + " | Active: " + liveTransport + (liveMtu > 0 ? (" MTU " + liveMtu) : ""));
+            String activeText = liveTransport + (liveMtu > 0 ? (" MTU " + liveMtu) : "");
+            return WgStrings.speedTransportCaptionActive(lang, sel, WgStrings.isRtl(lang) ? WgStrings.ltr(activeText) : activeText);
         }
-        return ar ? ("المختار: " + sel) : ("Selected: " + sel);
+        return WgStrings.speedTransportCaptionSelected(lang, sel);
     }
 
-    private static String formatStripingCaption(
-            String selectedMode,
-            int activeCh,
-            int targetCh,
-            boolean conflictLocked,
-            String source,
-            boolean ar,
-            boolean reconnecting
-    ) {
-        if (conflictLocked) {
-            String src = (source == null || source.trim().isEmpty()) ? "External Mod" : source.trim();
-            return ar
-                    ? ("مقفل على قناة واحدة بسبب تفعيل (" + WgStrings.ltr(src) + ").")
-                    : ("Locked to 1 channel while (" + src + ") is active.");
-        }
-        if (reconnecting) {
-            return ar ? ("الوضع: " + stripingValueLabel(selectedMode, true) + " · تم التحديث")
-                    : ("Mode: " + stripingValueLabel(selectedMode, false) + " | Updated");
-        }
+    private static String formatStripingCaption(String selectedMode, int activeCh, int targetCh, boolean conflictLocked, String source, String lang, boolean reconnecting) {
+        if (conflictLocked) return WgStrings.speedStripingCaptionLocked(lang, source);
+        if (reconnecting) return WgStrings.speedStripingCaptionUpdated(lang, stripingValueLabel(selectedMode, lang));
         if (activeCh > 0) {
             String chText = targetCh > 0 ? (activeCh + "/" + targetCh) : String.valueOf(activeCh);
-            return ar
-                    ? ("الوضع: " + stripingValueLabel(selectedMode, true) + " · القنوات النشطة: " + WgStrings.ltr(chText))
-                    : ("Mode: " + stripingValueLabel(selectedMode, false) + " | Active channels: " + chText);
+            return WgStrings.speedStripingCaptionActive(lang, stripingValueLabel(selectedMode, lang), chText);
         }
-        return stripingValueLabel(selectedMode, ar);
+        return stripingValueLabel(selectedMode, lang);
     }
 }

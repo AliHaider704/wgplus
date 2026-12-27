@@ -197,7 +197,8 @@ public final class TelegramXBridge {
         if (ctx == null) {
             return;
         }
-        boolean isAr = WireGuardManager.isArabic(ctx);
+        String lang = WireGuardManager.getLanguage(ctx);
+        boolean isRtl = WgStrings.isRtl(lang);
         WgTheme theme = WgTheme.of(WireGuardManager.isDarkTheme(ctx));
         boolean active = WireGuardManager.isTunnelRunning(ctx, modulePath);
 
@@ -209,7 +210,7 @@ public final class TelegramXBridge {
         btn.setFocusable(true);
         btn.setMinimumHeight(WgTheme.dp(ctx, 44));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            btn.setLayoutDirection(isAr ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            btn.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         }
 
         View dot = new View(ctx);
@@ -224,7 +225,7 @@ public final class TelegramXBridge {
         btn.addView(dot, dotLp);
 
         TextView label = new TextView(ctx);
-        label.setText(WgStrings.floatingTriggerLabel(isAr));
+        label.setText(WgStrings.floatingTriggerLabel(lang));
         label.setTextColor(active ? theme.activeText : theme.textPrimary);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         btn.addView(label);

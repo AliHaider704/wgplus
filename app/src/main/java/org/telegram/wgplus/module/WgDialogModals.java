@@ -43,7 +43,118 @@ final class WgDialogModals {
         void onPassphrase(String passphrase);
     }
 
+    interface OnLanguageSelected {
+        void onSelected(String lang);
+    }
+
     private WgDialogModals() {
+    }
+
+    /**
+     * Icon-free, RTL-aware 6-language picker modal displaying every language in its native script.
+     */
+    static void showLanguagePickerDialog(
+            Context ctx,
+            String currentLang,
+            WgTheme theme,
+            OnLanguageSelected callback
+    ) {
+        if (ctx == null) {
+            return;
+        }
+        final String active = WgStrings.normalizeLang(currentLang);
+        final boolean isRtl = WgStrings.isRtl(active);
+
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
+            box.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        }
+        box.setBackground(WgTheme.cardBackground(ctx, theme.surfaceCard, theme.borderSubtle, 14f));
+        int p = WgTheme.dp(ctx, 18);
+        box.setPadding(p, p, p, p);
+
+        TextView title = new TextView(ctx);
+        applyProseTextStyle(title, isRtl, theme.textPrimary, 16f, true);
+        title.setText(WgStrings.languagePickerTitle(active));
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        titleLp.bottomMargin = WgTheme.dp(ctx, 12);
+        box.addView(title, titleLp);
+
+        final AlertDialog dlg = new AlertDialog.Builder(ctx)
+                .setView(box)
+                .setCancelable(true)
+                .create();
+
+        ScrollView listScroll = new ScrollView(ctx);
+        LinearLayout listCol = new LinearLayout(ctx);
+        listCol.setOrientation(LinearLayout.VERTICAL);
+
+        for (final String code : WgStrings.SUPPORTED_LANGS) {
+            boolean selected = code.equals(active);
+            Button item = new Button(ctx);
+            item.setAllCaps(false);
+            item.setText(WgStrings.nativeLanguageName(code));
+            item.setContentDescription("wgplus_lang_opt_" + code);
+            item.setTextSize(14.5f);
+            item.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
+            item.setTextColor(selected ? theme.onAccent : theme.textPrimary);
+            item.setGravity(Gravity.CENTER);
+            int minH = WgTheme.dp(ctx, 48);
+            item.setMinHeight(minH);
+            item.setMinimumHeight(minH);
+            item.setPadding(WgTheme.dp(ctx, 14), WgTheme.dp(ctx, 10), WgTheme.dp(ctx, 14), WgTheme.dp(ctx, 10));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
+                item.setTextDirection(WgStrings.isRtl(code) ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_LTR);
+            }
+            item.setBackground(WgTheme.interactiveBackground(
+                    ctx,
+                    selected ? theme.accentPrimary : theme.surfaceInput,
+                    selected ? theme.accentPressed : theme.surfaceSecondaryBtnPressed,
+                    selected ? theme.accentPrimary : theme.borderSubtle,
+                    theme.accentPrimary,
+                    10f
+            ));
+            item.setOnClickListener(v -> {
+                dlg.dismiss();
+                if (callback != null && !code.equals(active)) {
+                    callback.onSelected(code);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            lp.bottomMargin = WgTheme.dp(ctx, 8);
+            listCol.addView(item, lp);
+        }
+
+        listScroll.addView(listCol, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        box.addView(listScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+        ));
+
+        Button closeBtn = createSecondaryButton(ctx, WgStrings.cancelBtn(active), theme);
+        closeBtn.setOnClickListener(v -> dlg.dismiss());
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        closeLp.topMargin = WgTheme.dp(ctx, 4);
+        box.addView(closeBtn, closeLp);
+
+        dlg.show();
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
     }
 
     /**
@@ -55,13 +166,23 @@ final class WgDialogModals {
             boolean isAr,
             WgTheme theme
     ) {
+        showQrCodeModal(ctx, cfg, isAr ? WgStrings.LANG_AR : WgStrings.LANG_EN, theme);
+    }
+
+    static void showQrCodeModal(
+            Context ctx,
+            WireGuardManager.TunnelConfig cfg,
+            String lang,
+            WgTheme theme
+    ) {
+        final boolean isRtl = WgStrings.isRtl(lang);
         final Bitmap qrBitmap;
         try {
             String confPayload = WireGuardManager.exportConfText(cfg);
             int qrPx = WgTheme.dp(ctx, 250);
             qrBitmap = WgQrCodec.encodeToBitmap(confPayload, qrPx);
         } catch (Throwable err) {
-            Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
+            Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show();
             return;
         }
 
@@ -69,23 +190,23 @@ final class WgDialogModals {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            box.setLayoutDirection(isAr ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            box.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         }
         box.setBackground(WgTheme.cardBackground(ctx, theme.surfaceCard, theme.borderSubtle, 14f));
         int p = WgTheme.dp(ctx, 18);
         box.setPadding(p, p, p, p);
 
         TextView title = new TextView(ctx);
-        applyProseTextStyle(title, isAr, theme.textPrimary, 15.5f, true);
-        title.setText(WgStrings.qrModalTitle(isAr, cfg.name));
+        applyProseTextStyle(title, isRtl, theme.textPrimary, 15.5f, true);
+        title.setText(WgStrings.qrModalTitle(lang, cfg.name));
         box.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
         TextView hint = new TextView(ctx);
-        applyProseTextStyle(hint, isAr, theme.textSecondary, 12.5f, false);
-        hint.setText(WgStrings.qrModalHint(isAr));
+        applyProseTextStyle(hint, isRtl, theme.textSecondary, 12.5f, false);
+        hint.setText(WgStrings.qrModalHint(lang));
         LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -112,7 +233,7 @@ final class WgDialogModals {
         frameLp.bottomMargin = WgTheme.dp(ctx, 16);
         box.addView(qrFrame, frameLp);
 
-        Button closeQrBtn = createSecondaryButton(ctx, WgStrings.closeBtn(isAr), theme);
+        Button closeQrBtn = createSecondaryButton(ctx, WgStrings.closeBtn(lang), theme);
         box.addView(closeQrBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -139,27 +260,28 @@ final class WgDialogModals {
     static void showDeleteConfirmDialog(
             Context ctx,
             String profileName,
-            boolean isAr,
+            String lang,
             WgTheme theme,
             Runnable onConfirmed
     ) {
+        final boolean isRtl = WgStrings.isRtl(lang);
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            box.setLayoutDirection(isAr ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            box.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         }
         box.setBackground(WgTheme.cardBackground(ctx, theme.surfaceCard, theme.borderSubtle, 14f));
         int p = WgTheme.dp(ctx, 18);
         box.setPadding(p, p, p, p);
 
         TextView title = new TextView(ctx);
-        applyProseTextStyle(title, isAr, theme.textPrimary, 15.5f, true);
-        title.setText(WgStrings.confirmDeleteTitle(isAr));
+        applyProseTextStyle(title, isRtl, theme.textPrimary, 15.5f, true);
+        title.setText(WgStrings.confirmDeleteTitle(lang));
         box.addView(title);
 
         TextView msg = new TextView(ctx);
-        applyProseTextStyle(msg, isAr, theme.textSecondary, 13.5f, false);
-        msg.setText(WgStrings.confirmDeleteMessage(isAr, profileName));
+        applyProseTextStyle(msg, isRtl, theme.textSecondary, 13.5f, false);
+        msg.setText(WgStrings.confirmDeleteMessage(lang, profileName));
         LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -171,11 +293,11 @@ final class WgDialogModals {
         LinearLayout btnRow = new LinearLayout(ctx);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button cancelBtn = createSecondaryButton(ctx, WgStrings.cancelBtn(isAr), theme);
-        Button confirmBtn = WgDialogWidgets.createDisconnectButton(ctx, WgStrings.deleteInlineBtn(isAr), theme);
+        Button cancelBtn = createSecondaryButton(ctx, WgStrings.cancelBtn(lang), theme);
+        Button confirmBtn = WgDialogWidgets.createDisconnectButton(ctx, WgStrings.deleteInlineBtn(lang), theme);
 
         LinearLayout.LayoutParams c1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        setMarginEndCompat(c1, WgTheme.dp(ctx, 8), isAr);
+        setMarginEndCompat(c1, WgTheme.dp(ctx, 8), isRtl);
         LinearLayout.LayoutParams c2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
 
         btnRow.addView(cancelBtn, c1);
@@ -201,28 +323,29 @@ final class WgDialogModals {
 
     static void promptBackupPassphraseModal(
             Context ctx,
-            boolean isAr,
+            String lang,
             WgTheme theme,
             boolean isExport,
             PassphraseConsumer consumer
     ) {
+        final boolean isRtl = WgStrings.isRtl(lang);
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            box.setLayoutDirection(isAr ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            box.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         }
         box.setBackground(WgTheme.cardBackground(ctx, theme.surfaceCard, theme.borderSubtle, 14f));
         int p = WgTheme.dp(ctx, 18);
         box.setPadding(p, p, p, p);
 
         TextView title = new TextView(ctx);
-        applyProseTextStyle(title, isAr, theme.textPrimary, 15.5f, true);
-        title.setText(WgStrings.backupPassphraseTitle(isAr, isExport));
+        applyProseTextStyle(title, isRtl, theme.textPrimary, 15.5f, true);
+        title.setText(WgStrings.backupPassphraseTitle(lang, isExport));
         box.addView(title);
 
         EditText passInput = new EditText(ctx);
         passInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        passInput.setHint(WgStrings.backupPassphraseHint(isAr));
+        passInput.setHint(WgStrings.backupPassphraseHint(lang));
         passInput.setHintTextColor(theme.textSecondary);
         passInput.setTextColor(theme.textPrimary);
         passInput.setBackground(WgTheme.cardBackground(ctx, theme.surfaceInput, theme.borderSubtle, 8f));
@@ -238,11 +361,11 @@ final class WgDialogModals {
 
         LinearLayout btnRow = new LinearLayout(ctx);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button cancelBtn = createSecondaryButton(ctx, WgStrings.cancelBtn(isAr), theme);
-        Button okBtn = createPrimaryAccentButton(ctx, isExport ? WgStrings.backupEncryptBtn(isAr) : WgStrings.backupDecryptBtn(isAr), theme);
+        Button cancelBtn = createSecondaryButton(ctx, WgStrings.cancelBtn(lang), theme);
+        Button okBtn = createPrimaryAccentButton(ctx, isExport ? WgStrings.backupEncryptBtn(lang) : WgStrings.backupDecryptBtn(lang), theme);
 
         LinearLayout.LayoutParams c1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        setMarginEndCompat(c1, WgTheme.dp(ctx, 8), isAr);
+        setMarginEndCompat(c1, WgTheme.dp(ctx, 8), isRtl);
         btnRow.addView(cancelBtn, c1);
         btnRow.addView(okBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         box.addView(btnRow);
@@ -266,26 +389,27 @@ final class WgDialogModals {
     static void showDiagnosticsModal(
             final Context ctx,
             final String moduleApkPath,
-            final boolean isAr,
+            final String lang,
             final WgTheme theme
     ) {
+        final boolean isRtl = WgStrings.isRtl(lang);
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            box.setLayoutDirection(isAr ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            box.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         }
         box.setBackground(WgTheme.cardBackground(ctx, theme.surfaceCard, theme.borderSubtle, 16f));
         int p = WgTheme.dp(ctx, 18);
         box.setPadding(p, p, p, p);
 
         TextView title = new TextView(ctx);
-        applyProseTextStyle(title, isAr, theme.textPrimary, 16f, true);
-        title.setText(WgStrings.diagnosticsTitle(isAr));
+        applyProseTextStyle(title, isRtl, theme.textPrimary, 16f, true);
+        title.setText(WgStrings.diagnosticsTitle(lang));
         box.addView(title);
 
         TextView desc = new TextView(ctx);
-        applyProseTextStyle(desc, isAr, theme.textSecondary, 12.5f, false);
-        desc.setText(WgStrings.diagnosticsDesc(isAr));
+        applyProseTextStyle(desc, isRtl, theme.textSecondary, 12.5f, false);
+        desc.setText(WgStrings.diagnosticsDesc(lang));
         LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -302,26 +426,26 @@ final class WgDialogModals {
         final Switch autoTelemetrySw = new Switch(ctx);
         autoTelemetrySw.setContentDescription("wgplus_sw_auto_telemetry");
         autoTelemetrySw.setChecked(WgTelemetryReporter.isOptedIn(ctx));
-        telemetryCard.addView(createSwitchRow(ctx, WgStrings.telemetryAutoSwitchLabel(isAr), autoTelemetrySw, isAr, theme));
+        telemetryCard.addView(createSwitchRow(ctx, WgStrings.telemetryAutoSwitchLabel(lang), autoTelemetrySw, isRtl, theme));
 
         final TextView autoSummaryTv = new TextView(ctx);
-        applyProseTextStyle(autoSummaryTv, isAr, theme.textSecondary, 11.5f, false);
-        autoSummaryTv.setText(WgStrings.telemetryAutoStatusSummary(isAr, autoTelemetrySw.isChecked()));
+        applyProseTextStyle(autoSummaryTv, isRtl, theme.textSecondary, 11.5f, false);
+        autoSummaryTv.setText(WgStrings.telemetryAutoStatusSummary(lang, autoTelemetrySw.isChecked()));
         telemetryCard.addView(autoSummaryTv);
 
         autoTelemetrySw.setOnCheckedChangeListener((btn, isChecked) -> {
             WgTelemetryReporter.setOptIn(ctx, isChecked);
-            autoSummaryTv.setText(WgStrings.telemetryAutoStatusSummary(isAr, isChecked));
+            autoSummaryTv.setText(WgStrings.telemetryAutoStatusSummary(lang, isChecked));
         });
 
         final Switch usageCounterSw = new Switch(ctx);
         usageCounterSw.setContentDescription("wgplus_sw_usage_counter");
         usageCounterSw.setEnabled(false);
-        telemetryCard.addView(createSwitchRow(ctx, WgStrings.usageCounterSwitchLabel(isAr), usageCounterSw, isAr, theme));
+        telemetryCard.addView(createSwitchRow(ctx, WgStrings.usageCounterSwitchLabel(lang), usageCounterSw, isRtl, theme));
 
         final TextView usageSummaryTv = new TextView(ctx);
-        applyProseTextStyle(usageSummaryTv, isAr, theme.textSecondary, 11.5f, false);
-        usageSummaryTv.setText(WgStrings.usageCounterStatusSummary(isAr, true));
+        applyProseTextStyle(usageSummaryTv, isRtl, theme.textSecondary, 11.5f, false);
+        usageSummaryTv.setText(WgStrings.usageCounterStatusSummary(lang, true));
         telemetryCard.addView(usageSummaryTv);
 
         final Handler usageMainHandler = new Handler(Looper.getMainLooper());
@@ -340,7 +464,7 @@ final class WgDialogModals {
         int lPad = WgTheme.dp(ctx, 10);
         logScroll.setPadding(lPad, lPad, lPad, lPad);
         final TextView reportView = new TextView(ctx);
-        reportView.setText(WgStrings.diagnosticsLoading(isAr));
+        reportView.setText(WgStrings.diagnosticsLoading(lang));
         reportView.setTextColor(theme.textPrimary);
         reportView.setTextSize(11.5f);
         reportView.setTypeface(Typeface.MONOSPACE);
@@ -359,13 +483,13 @@ final class WgDialogModals {
         final String[] latestReport = new String[]{""};
         final Handler h = new Handler(Looper.getMainLooper());
         final Runnable loadReport = () -> {
-            reportView.setText(WgStrings.diagnosticsLoading(isAr));
+            reportView.setText(WgStrings.diagnosticsLoading(lang));
             new Thread(() -> {
                 String built;
                 try {
                     built = WgDiagnosticsLog.buildFullDiagnosticReport(ctx, moduleApkPath);
                 } catch (Throwable t) {
-                    built = WgStrings.diagnosticsEmpty(isAr);
+                    built = WgStrings.diagnosticsEmpty(lang);
                 }
                 final String finalBuilt = built;
                 latestReport[0] = finalBuilt;
@@ -375,10 +499,10 @@ final class WgDialogModals {
 
         LinearLayout actionRow1 = new LinearLayout(ctx);
         actionRow1.setOrientation(LinearLayout.HORIZONTAL);
-        Button copyBtn = createSecondaryButton(ctx, WgStrings.diagnosticsCopyBtn(isAr), theme);
-        Button clearBtn = createSecondaryButton(ctx, WgStrings.diagnosticsClearBtn(isAr), theme);
+        Button copyBtn = createSecondaryButton(ctx, WgStrings.diagnosticsCopyBtn(lang), theme);
+        Button clearBtn = createSecondaryButton(ctx, WgStrings.diagnosticsClearBtn(lang), theme);
         LinearLayout.LayoutParams r1a = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        setMarginEndCompat(r1a, WgTheme.dp(ctx, 8), isAr);
+        setMarginEndCompat(r1a, WgTheme.dp(ctx, 8), isRtl);
         actionRow1.addView(copyBtn, r1a);
         actionRow1.addView(clearBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams ar1Lp = new LinearLayout.LayoutParams(
@@ -388,7 +512,7 @@ final class WgDialogModals {
         ar1Lp.bottomMargin = WgTheme.dp(ctx, 8);
         box.addView(actionRow1, ar1Lp);
 
-        final Button sendNowBtn = createPrimaryAccentButton(ctx, WgStrings.telemetrySendNowBtn(isAr, false), theme);
+        final Button sendNowBtn = createPrimaryAccentButton(ctx, WgStrings.telemetrySendNowBtn(lang, false), theme);
         sendNowBtn.setContentDescription("wgplus_btn_send_telemetry_now");
         LinearLayout.LayoutParams snLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -397,7 +521,7 @@ final class WgDialogModals {
         snLp.bottomMargin = WgTheme.dp(ctx, 8);
         box.addView(sendNowBtn, snLp);
 
-        Button githubBtn = createSecondaryButton(ctx, WgStrings.diagnosticsGithubBtn(isAr), theme);
+        Button githubBtn = createSecondaryButton(ctx, WgStrings.diagnosticsGithubBtn(lang), theme);
         LinearLayout.LayoutParams ghLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -405,7 +529,7 @@ final class WgDialogModals {
         ghLp.bottomMargin = WgTheme.dp(ctx, 8);
         box.addView(githubBtn, ghLp);
 
-        Button closeBtn = createSecondaryButton(ctx, WgStrings.closeBtn(isAr), theme);
+        Button closeBtn = createSecondaryButton(ctx, WgStrings.closeBtn(lang), theme);
         box.addView(closeBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -429,14 +553,14 @@ final class WgDialogModals {
                 if (resultState == WgUsageCounter.OptOutState.UNKNOWN) {
                     usageCounterSw.setOnCheckedChangeListener(null);
                     usageCounterSw.setChecked(prevEnabled);
-                    usageSummaryTv.setText(WgStrings.usageCounterStatusSummary(isAr, prevEnabled));
+                    usageSummaryTv.setText(WgStrings.usageCounterStatusSummary(lang, prevEnabled));
                     usageCounterSw.setEnabled(false);
                     return;
                 }
                 boolean actualEnabled = resultState == WgUsageCounter.OptOutState.OPTED_IN;
                 usageCounterSw.setOnCheckedChangeListener(null);
                 usageCounterSw.setChecked(actualEnabled);
-                usageSummaryTv.setText(WgStrings.usageCounterStatusSummary(isAr, actualEnabled));
+                usageSummaryTv.setText(WgStrings.usageCounterStatusSummary(lang, actualEnabled));
                 usageCounterSw.setEnabled(true);
                 usageCounterSw.setOnCheckedChangeListener(usageListenerRef.get());
             }));
@@ -453,7 +577,7 @@ final class WgDialogModals {
             boolean enabled = initialState == WgUsageCounter.OptOutState.OPTED_IN;
             usageCounterSw.setOnCheckedChangeListener(null);
             usageCounterSw.setChecked(enabled);
-            usageSummaryTv.setText(WgStrings.usageCounterStatusSummary(isAr, enabled));
+            usageSummaryTv.setText(WgStrings.usageCounterStatusSummary(lang, enabled));
             usageCounterSw.setEnabled(true);
             usageCounterSw.setOnCheckedChangeListener(usageListenerRef.get());
         }));
@@ -463,7 +587,7 @@ final class WgDialogModals {
                 ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
                 if (cm != null) {
                     cm.setPrimaryClip(ClipData.newPlainText("WireGuardPlusDiagnostics", latestReport[0]));
-                    Toast.makeText(ctx, WgStrings.diagnosticsCopiedToast(isAr), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, WgStrings.diagnosticsCopiedToast(lang), Toast.LENGTH_SHORT).show();
                 }
                 return;
             }
@@ -473,7 +597,7 @@ final class WgDialogModals {
                 try {
                     built = WgDiagnosticsLog.buildFullDiagnosticReport(ctx, moduleApkPath);
                 } catch (Throwable t) {
-                    built = WgStrings.diagnosticsEmpty(isAr);
+                    built = WgStrings.diagnosticsEmpty(lang);
                 }
                 final String finalBuilt = built;
                 latestReport[0] = finalBuilt;
@@ -482,34 +606,34 @@ final class WgDialogModals {
                     ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
                     if (cm != null) {
                         cm.setPrimaryClip(ClipData.newPlainText("WireGuardPlusDiagnostics", finalBuilt));
-                        Toast.makeText(ctx, WgStrings.diagnosticsCopiedToast(isAr), Toast.LENGTH_SHORT).show();
+                        Toast.makeText(ctx, WgStrings.diagnosticsCopiedToast(lang), Toast.LENGTH_SHORT).show();
                     }
                 });
             }, "wgplus-diag-copy").start();
         });
         clearBtn.setOnClickListener(v -> {
             WgDiagnosticsLog.clear();
-            Toast.makeText(ctx, WgStrings.diagnosticsClearedToast(isAr), Toast.LENGTH_SHORT).show();
+            Toast.makeText(ctx, WgStrings.diagnosticsClearedToast(lang), Toast.LENGTH_SHORT).show();
             loadReport.run();
         });
         sendNowBtn.setOnClickListener(v -> {
             sendNowBtn.setEnabled(false);
-            sendNowBtn.setText(WgStrings.telemetrySendNowBtn(isAr, true));
+            sendNowBtn.setText(WgStrings.telemetrySendNowBtn(lang, true));
             WgTelemetryReporter.sendManualReportAsync(ctx, moduleApkPath, latestReport[0], statusCode -> h.post(() -> {
                 sendNowBtn.setEnabled(true);
-                sendNowBtn.setText(WgStrings.telemetrySendNowBtn(isAr, false));
+                sendNowBtn.setText(WgStrings.telemetrySendNowBtn(lang, false));
                 if (statusCode == WgTelemetryReporter.STATUS_SENT) {
-                    Toast.makeText(ctx, WgStrings.telemetrySentSuccessToast(isAr), Toast.LENGTH_LONG).show();
+                    Toast.makeText(ctx, WgStrings.telemetrySentSuccessToast(lang), Toast.LENGTH_LONG).show();
                 } else if (statusCode == WgTelemetryReporter.STATUS_RATE_LIMITED) {
-                    Toast.makeText(ctx, WgStrings.telemetryRateLimitedToast(isAr), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, WgStrings.telemetryRateLimitedToast(lang), Toast.LENGTH_SHORT).show();
                 } else {
-                    Toast.makeText(ctx, WgStrings.telemetrySentFailedToast(isAr), Toast.LENGTH_LONG).show();
+                    Toast.makeText(ctx, WgStrings.telemetrySentFailedToast(lang), Toast.LENGTH_LONG).show();
                 }
             }));
         });
         githubBtn.setOnClickListener(v -> {
             Runnable openIssue = () -> {
-                Toast.makeText(ctx, WgStrings.diagnosticsGithubToast(isAr), Toast.LENGTH_LONG).show();
+                Toast.makeText(ctx, WgStrings.diagnosticsGithubToast(lang), Toast.LENGTH_LONG).show();
                 try {
                     String env = Uri.encode(Build.MANUFACTURER + " " + Build.MODEL + " (Android " + Build.VERSION.RELEASE + ") - WireGuard Plus v" + WgStrings.VERSION_LABEL);
                     Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/AliHaider704/wgplus/issues/new?template=bug_report.yml&environment=" + env));
@@ -532,7 +656,7 @@ final class WgDialogModals {
                 try {
                     built = WgDiagnosticsLog.buildFullDiagnosticReport(ctx, moduleApkPath);
                 } catch (Throwable t) {
-                    built = WgStrings.diagnosticsEmpty(isAr);
+                    built = WgStrings.diagnosticsEmpty(lang);
                 }
                 final String finalBuilt = built;
                 latestReport[0] = finalBuilt;
@@ -561,13 +685,14 @@ final class WgDialogModals {
             Button verifyBtn,
             WireGuardDialog.DialogSessionState state,
             boolean routeCallsEnabled,
-            boolean isAr,
+            String lang,
             WgTheme theme
     ) {
+        final boolean isRtl = WgStrings.isRtl(lang);
         box.removeAllViews();
         if (state.verifyState == WireGuardDialog.VerifyUiState.IDLE) {
             verifyBtn.setEnabled(true);
-            verifyBtn.setText(WgStrings.verifyBtnLabel(isAr));
+            verifyBtn.setText(WgStrings.verifyBtnLabel(lang));
             box.setVisibility(View.GONE);
             return;
         }
@@ -575,25 +700,25 @@ final class WgDialogModals {
         box.setVisibility(View.VISIBLE);
         if (state.verifyState == WireGuardDialog.VerifyUiState.LOADING) {
             verifyBtn.setEnabled(false);
-            verifyBtn.setText(WgStrings.verifyBtnBusy(isAr));
+            verifyBtn.setText(WgStrings.verifyBtnBusy(lang));
             box.setBackground(WgTheme.cardBackground(ctx, theme.pendingBg, theme.pendingBorder, 8f));
             TextView loadingText = new TextView(ctx);
-            applyProseTextStyle(loadingText, isAr, theme.pendingText, 12.5f, false);
-            loadingText.setText(WgStrings.verifyLoadingBody(isAr));
+            applyProseTextStyle(loadingText, isRtl, theme.pendingText, 12.5f, false);
+            loadingText.setText(WgStrings.verifyLoadingBody(lang));
             box.addView(loadingText);
             return;
         }
 
         verifyBtn.setEnabled(true);
-        verifyBtn.setText(WgStrings.verifyBtnLabel(isAr));
+        verifyBtn.setText(WgStrings.verifyBtnLabel(lang));
 
         if (state.verifyState == WireGuardDialog.VerifyUiState.SUCCESS && state.verifyResult != null) {
             WireGuardManager.TunnelVerifyResult vr = state.verifyResult;
             box.setBackground(WgTheme.cardBackground(ctx, theme.activeBg, theme.activeBorder, 8f));
 
             TextView okTitle = new TextView(ctx);
-            applyProseTextStyle(okTitle, isAr, theme.activeText, 13f, true);
-            okTitle.setText(WgStrings.verifySuccessTitle(isAr));
+            applyProseTextStyle(okTitle, isRtl, theme.activeText, 13f, true);
+            okTitle.setText(WgStrings.verifySuccessTitle(lang));
             LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
@@ -601,23 +726,23 @@ final class WgDialogModals {
             titleLp.bottomMargin = WgTheme.dp(ctx, 6);
             box.addView(okTitle, titleLp);
 
-            addTelemetryRow(box, ctx, WgStrings.verifyExitIpLabel(isAr), WgStrings.ltr(vr.exitIp), true, isAr, theme);
-            addTelemetryRow(box, ctx, WgStrings.verifyCountryLabel(isAr), WgStrings.localizedCountryName(vr.countryCode, isAr), false, isAr, theme);
-            addTelemetryRow(box, ctx, WgStrings.verifyLatencyLabel(isAr), WgStrings.formatLatency(isAr, vr.tunnelPingMs), false, isAr, theme);
-            addTelemetryRow(box, ctx, WgStrings.verifyTelegramDcLabel(isAr), WgStrings.formatTelegramDcStatus(isAr, vr.telegramDcReachable, vr.telegramDcPingMs), false, isAr, theme);
-            addTelemetryRow(box, ctx, WgStrings.verifyVoipUdpLabel(isAr), WgStrings.formatVoipUdpStatus(isAr, vr.udpCallsReady, vr.udpPingMs, routeCallsEnabled), false, isAr, theme);
+            addTelemetryRow(box, ctx, WgStrings.verifyExitIpLabel(lang), WgStrings.ltr(vr.exitIp), true, isRtl, theme);
+            addTelemetryRow(box, ctx, WgStrings.verifyCountryLabel(lang), WgStrings.localizedCountryName(vr.countryCode, lang), false, isRtl, theme);
+            addTelemetryRow(box, ctx, WgStrings.verifyLatencyLabel(lang), WgStrings.formatLatency(lang, vr.tunnelPingMs), false, isRtl, theme);
+            addTelemetryRow(box, ctx, WgStrings.verifyTelegramDcLabel(lang), WgStrings.formatTelegramDcStatus(lang, vr.telegramDcReachable, vr.telegramDcPingMs), false, isRtl, theme);
+            addTelemetryRow(box, ctx, WgStrings.verifyVoipUdpLabel(lang), WgStrings.formatVoipUdpStatus(lang, vr.udpCallsReady, vr.udpPingMs, routeCallsEnabled), false, isRtl, theme);
             return;
         }
 
         box.setBackground(WgTheme.cardBackground(ctx, theme.stoppedBg, theme.stoppedBorder, 8f));
         TextView errTitle = new TextView(ctx);
-        applyProseTextStyle(errTitle, isAr, theme.stoppedText, 13f, true);
-        errTitle.setText(WgStrings.verifyFailedTitle(isAr));
+        applyProseTextStyle(errTitle, isRtl, theme.stoppedText, 13f, true);
+        errTitle.setText(WgStrings.verifyFailedTitle(lang));
         box.addView(errTitle);
 
         TextView errDetail = new TextView(ctx);
-        applyProseTextStyle(errDetail, isAr, theme.stoppedText, 12.5f, false);
-        errDetail.setText(WgStrings.localizeError(state.lastVerifyError, isAr));
+        applyProseTextStyle(errDetail, isRtl, theme.stoppedText, 12.5f, false);
+        errDetail.setText(WgStrings.localizeError(state.lastVerifyError, lang));
         LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -684,7 +809,7 @@ final class WgDialogModals {
 
     static LinearLayout createInDialogPendingApprovalBannerIfNeeded(
             final Context ctx,
-            boolean isAr,
+            String lang,
             WgTheme theme,
             Runnable onDismissDialog
     ) {
@@ -692,6 +817,7 @@ final class WgDialogModals {
                 || !WgSyncAndCreds.isProviderApprovalRequired()) {
             return null;
         }
+        final boolean isRtl = WgStrings.isRtl(lang);
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(WgTheme.cardBackground(ctx, theme.pendingBg, theme.pendingBorder, 12f));
@@ -699,13 +825,13 @@ final class WgDialogModals {
         card.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(ctx);
-        applyProseTextStyle(title, isAr, theme.pendingText, 13.5f, true);
-        title.setText(WgStrings.inDialogPendingApprovalTitle(isAr));
+        applyProseTextStyle(title, isRtl, theme.pendingText, 13.5f, true);
+        title.setText(WgStrings.inDialogPendingApprovalTitle(lang));
         card.addView(title);
 
         TextView desc = new TextView(ctx);
-        applyProseTextStyle(desc, isAr, theme.textSecondary, 12.2f, false);
-        desc.setText(WgStrings.inDialogPendingApprovalBody(isAr));
+        applyProseTextStyle(desc, isRtl, theme.textSecondary, 12.2f, false);
+        desc.setText(WgStrings.inDialogPendingApprovalBody(lang));
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -714,7 +840,7 @@ final class WgDialogModals {
         dLp.bottomMargin = WgTheme.dp(ctx, 8);
         card.addView(desc, dLp);
 
-        Button openCompanionBtn = createPrimaryAccentButton(ctx, WgStrings.openCompanionBtn(isAr), theme);
+        Button openCompanionBtn = createPrimaryAccentButton(ctx, WgStrings.openCompanionBtn(lang), theme);
         openCompanionBtn.setContentDescription("wgplus_btn_open_companion_approve");
         openCompanionBtn.setOnClickListener(v -> {
             try {

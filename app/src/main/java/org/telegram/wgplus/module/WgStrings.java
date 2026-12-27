@@ -1,84 +1,28 @@
 package org.telegram.wgplus.module;
 
-import java.util.HashMap;
+import org.telegram.wgplus.module.i18n.WgLocale;
+
 import java.util.Locale;
-import java.util.Map;
 
 /**
- * Zero-leak bilingual localization catalog (Arabic RTL + English LTR).
- * Every UI label, state message, telemetry unit, country name, and error code is strictly localized.
+ * Six-language UI localization facade (EN, AR, RU, FA, ZH-CN, ZH-TW).
+ * Delegates lookup and formatting to {@link WgLocale} while preserving
+ * all legacy boolean-arabic overloads for backward compatibility.
  */
 public final class WgStrings {
 
-    public static final String LANG_AR = "ar";
-    public static final String LANG_EN = "en";
-    public static final String VERSION_LABEL = "2.2.0";
+    public static final String LANG_EN = WgLocale.LANG_EN;
+    public static final String LANG_AR = WgLocale.LANG_AR;
+    public static final String LANG_RU = WgLocale.LANG_RU;
+    public static final String LANG_FA = WgLocale.LANG_FA;
+    public static final String LANG_ZH_CN = WgLocale.LANG_ZH_CN;
+    public static final String LANG_ZH_TW = WgLocale.LANG_ZH_TW;
+    public static final String[] SUPPORTED_LANGS = WgLocale.SUPPORTED_LANGS;
+    public static final String VERSION_LABEL = "2.2.1";
 
-    private static final Map<String, String> AR_COUNTRIES = new HashMap<>();
-
-    static {
-        AR_COUNTRIES.put("AE", "الإمارات");
-        AR_COUNTRIES.put("AL", "ألبانيا");
-        AR_COUNTRIES.put("AM", "أرمينيا");
-        AR_COUNTRIES.put("AR", "الأرجنتين");
-        AR_COUNTRIES.put("AT", "النمسا");
-        AR_COUNTRIES.put("AU", "أستراليا");
-        AR_COUNTRIES.put("AZ", "أذربيجان");
-        AR_COUNTRIES.put("BE", "بلجيكا");
-        AR_COUNTRIES.put("BG", "بلغاريا");
-        AR_COUNTRIES.put("BH", "البحرين");
-        AR_COUNTRIES.put("BR", "البرازيل");
-        AR_COUNTRIES.put("CA", "كندا");
-        AR_COUNTRIES.put("CH", "سويسرا");
-        AR_COUNTRIES.put("CY", "قبرص");
-        AR_COUNTRIES.put("CZ", "التشيك");
-        AR_COUNTRIES.put("DE", "ألمانيا");
-        AR_COUNTRIES.put("DK", "الدنمارك");
-        AR_COUNTRIES.put("EE", "إستونيا");
-        AR_COUNTRIES.put("EG", "مصر");
-        AR_COUNTRIES.put("ES", "إسبانيا");
-        AR_COUNTRIES.put("FI", "فنلندا");
-        AR_COUNTRIES.put("FR", "فرنسا");
-        AR_COUNTRIES.put("GB", "المملكة المتحدة");
-        AR_COUNTRIES.put("GE", "جورجيا");
-        AR_COUNTRIES.put("GR", "اليونان");
-        AR_COUNTRIES.put("HK", "هونغ كونغ");
-        AR_COUNTRIES.put("HR", "كرواتيا");
-        AR_COUNTRIES.put("HU", "المجر");
-        AR_COUNTRIES.put("IE", "أيرلندا");
-        AR_COUNTRIES.put("IN", "الهند");
-        AR_COUNTRIES.put("IQ", "العراق");
-        AR_COUNTRIES.put("IS", "آيسلندا");
-        AR_COUNTRIES.put("IT", "إيطاليا");
-        AR_COUNTRIES.put("JO", "الأردن");
-        AR_COUNTRIES.put("JP", "اليابان");
-        AR_COUNTRIES.put("KR", "كوريا الجنوبية");
-        AR_COUNTRIES.put("KW", "الكويت");
-        AR_COUNTRIES.put("KZ", "كازاخستان");
-        AR_COUNTRIES.put("LB", "لبنان");
-        AR_COUNTRIES.put("LT", "ليتوانيا");
-        AR_COUNTRIES.put("LU", "لوكسمبورغ");
-        AR_COUNTRIES.put("LV", "لاتفيا");
-        AR_COUNTRIES.put("MD", "مولدوفا");
-        AR_COUNTRIES.put("MY", "ماليزيا");
-        AR_COUNTRIES.put("NL", "هولندا");
-        AR_COUNTRIES.put("NO", "النرويج");
-        AR_COUNTRIES.put("OM", "عُمان");
-        AR_COUNTRIES.put("PL", "بولندا");
-        AR_COUNTRIES.put("PT", "البرتغال");
-        AR_COUNTRIES.put("QA", "قطر");
-        AR_COUNTRIES.put("RO", "رومانيا");
-        AR_COUNTRIES.put("RS", "صربيا");
-        AR_COUNTRIES.put("SA", "السعودية");
-        AR_COUNTRIES.put("SE", "السويد");
-        AR_COUNTRIES.put("SG", "سنغافورة");
-        AR_COUNTRIES.put("SI", "سلوفينيا");
-        AR_COUNTRIES.put("SK", "سلوفاكيا");
-        AR_COUNTRIES.put("TR", "تركيا");
-        AR_COUNTRIES.put("UA", "أوكرانيا");
-        AR_COUNTRIES.put("US", "الولايات المتحدة");
-        AR_COUNTRIES.put("ZA", "جنوب أفريقيا");
-    }
+    private static final String[] DEFAULT_PREFIXES = new String[]{
+            "Server ", "خادم ", "Сервер ", "سرور ", "服务器 ", "伺服器 "
+    };
 
     private WgStrings() {
     }
@@ -121,57 +65,83 @@ public final class WgStrings {
         }
     }
 
-    /**
-     * Wraps technical LTR tokens (IP, CIDR, host:port) in Unicode Left-to-Right Isolate
-     * so punctuation never flips inside RTL Arabic sentences.
-     */
-    public static String ltr(String token) {
-        if (token == null || token.isEmpty()) {
-            return "";
-        }
-        return "\u2066" + token + "\u2069";
-    }
+    public static String normalizeLang(String tag) { return WgLocale.normalize(tag); }
+    public static String fromLocale(Locale locale) { return WgLocale.fromLocale(locale); }
+    public static boolean isRtl(String lang) { return WgLocale.isRtl(lang); }
+    public static String nativeLanguageName(String lang) { return WgLocale.nativeName(lang); }
+    public static String langChipLabel(String lang) { return WgLocale.nativeName(lang); }
+    public static String languagePickerTitle(String lang) { return WgLocale.get(lang, "languagePickerTitle"); }
+
+    private static String toLang(boolean ar) { return ar ? LANG_AR : LANG_EN; }
+    private static String iso(String lang, String v) { return isRtl(lang) ? ltr(v) : v; }
 
     /**
-     * Normalizes auto-generated default profile names ("خادم N" / "Server N") to the active UI language
-     * so switching languages never leaks a localized default name into the opposite language.
+     * Wraps technical LTR tokens (IP, CIDR, host:port) in Unicode Left-to-Right Isolate
+     * so punctuation never flips inside RTL Arabic or Persian sentences.
+     */
+    public static String ltr(String token) { return WgLocale.ltr(token); }
+
+    /**
+     * Normalizes auto-generated default profile names across all 6 UI languages.
      */
     public static String localizeProfileName(String rawName, boolean ar) {
+        return localizeProfileName(rawName, toLang(ar));
+    }
+
+    public static String localizeProfileName(String rawName, String lang) {
         String clean = rawName == null ? "" : rawName.trim();
         if (clean.isEmpty()) {
             return "";
         }
         String suffix = extractDefaultProfileSuffix(clean);
         if (suffix != null) {
-            return (ar ? "خادم " : "Server ") + suffix;
+            String tpl = WgLocale.get(lang, "defaultProfileName");
+            int pct = tpl.indexOf("%d");
+            if (pct >= 0) {
+                return tpl.substring(0, pct) + suffix + tpl.substring(pct + 2);
+            }
+            return prefixForLang(lang) + suffix;
         }
         return clean;
     }
 
+    private static String prefixForLang(String lang) {
+        switch (normalizeLang(lang)) {
+            case LANG_AR: return "خادم ";
+            case LANG_RU: return "Сервер ";
+            case LANG_FA: return "سرور ";
+            case LANG_ZH_CN: return "服务器 ";
+            case LANG_ZH_TW: return "伺服器 ";
+            default: return "Server ";
+        }
+    }
+
     public static String localizeProfileName(String rawName, boolean ar, int fallbackIndex) {
-        String localized = localizeProfileName(rawName, ar);
-        return localized.isEmpty() ? defaultProfileName(ar, fallbackIndex) : localized;
+        return localizeProfileName(rawName, toLang(ar), fallbackIndex);
+    }
+
+    public static String localizeProfileName(String rawName, String lang, int fallbackIndex) {
+        String localized = localizeProfileName(rawName, lang);
+        return localized.isEmpty() ? defaultProfileName(lang, fallbackIndex) : localized;
     }
 
     public static boolean isDefaultProfileName(String rawName) {
-        if (rawName == null) {
-            return false;
-        }
-        return extractDefaultProfileSuffix(rawName.trim()) != null;
+        return rawName != null && extractDefaultProfileSuffix(rawName.trim()) != null;
     }
 
     private static String extractDefaultProfileSuffix(String trimmed) {
         String rest = null;
-        if (trimmed.startsWith("خادم ")) {
-            rest = trimmed.substring(5).trim();
-        } else if (trimmed.length() > 7 && trimmed.substring(0, 7).equalsIgnoreCase("server ")) {
-            rest = trimmed.substring(7).trim();
+        for (String prefix : DEFAULT_PREFIXES) {
+            int pLen = prefix.length();
+            if (trimmed.length() > pLen && trimmed.regionMatches(true, 0, prefix, 0, pLen)) {
+                rest = trimmed.substring(pLen).trim();
+                break;
+            }
         }
         if (rest == null || rest.isEmpty()) {
             return null;
         }
         String normalized = normalizeDigitsToAscii(rest);
-        // Match "<digits>" or "<digits> (<digits>)" from uniqueProfileName deduplication
         int idx = 0;
         while (idx < normalized.length() && normalized.charAt(idx) >= '0' && normalized.charAt(idx) <= '9') {
             idx++;
@@ -210,1472 +180,718 @@ public final class WgStrings {
     private static boolean isAllAsciiDigits(String s) {
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c < '0' || c > '9') {
-                return false;
-            }
+            if (c < '0' || c > '9') return false;
         }
         return !s.isEmpty();
     }
 
-    public static String floatingTriggerLabel(boolean ar) {
-        return ar ? "نفق وايرجارد" : "WireGuard";
+    public static String floatingTriggerLabel(boolean ar) { return floatingTriggerLabel(toLang(ar)); }
+    public static String floatingTriggerLabel(String lang) { return WgLocale.get(lang, "floatingTriggerLabel"); }
+
+    public static String appTitle(boolean ar) { return appTitle(toLang(ar)); }
+    public static String appTitle(String lang) { return WgLocale.get(lang, "appTitle"); }
+
+    public static String langToggleLabel(boolean ar) { return ar ? "English" : "العربية"; }
+
+    public static String themeToggleLabel(boolean ar, boolean isDark) { return themeToggleLabel(toLang(ar), isDark); }
+    public static String themeToggleLabel(String lang, boolean isDark) { return WgLocale.get(lang, isDark ? "themeToggleLight" : "themeToggleDark"); }
+
+    public static String statusActive(boolean ar, int port) { return statusActive(toLang(ar), port); }
+    public static String statusActive(String lang, int port) { return WgLocale.format(lang, "statusActive", iso(lang, "127.0.0.1:" + port)); }
+
+    public static String statusActiveWithProfile(boolean ar, String profileName, int port) { return statusActiveWithProfile(toLang(ar), profileName, port); }
+    public static String statusActiveWithProfile(String lang, String profileName, int port) {
+        String cleanName = localizeProfileName(profileName, lang);
+        if (cleanName.isEmpty()) return statusActive(lang, port);
+        return WgLocale.format(lang, "statusActiveWithProfile", cleanName, iso(lang, "127.0.0.1:" + port));
     }
 
-    public static String appTitle(boolean ar) {
-        return ar ? "نفق وايرجارد بلس" : "WireGuard Plus";
+    public static String statusConnecting(boolean ar) { return statusConnecting(toLang(ar)); }
+    public static String statusConnecting(String lang) { return WgLocale.get(lang, "statusConnecting"); }
+
+    public static String statusSwitchingTo(boolean ar, String profileName) { return statusSwitchingTo(toLang(ar), profileName); }
+    public static String statusSwitchingTo(String lang, String profileName) {
+        String cleanName = localizeProfileName(profileName, lang);
+        return cleanName.isEmpty() ? statusConnecting(lang) : WgLocale.format(lang, "statusSwitchingTo", cleanName);
     }
 
-    public static String langToggleLabel(boolean ar) {
-        // Displays target language in its own native script so users can always switch back
-        return ar ? "English" : "العربية";
+    public static String statusStopped(boolean ar) { return statusStopped(toLang(ar)); }
+    public static String statusStopped(String lang) { return WgLocale.get(lang, "statusStopped"); }
+
+    public static String statusStoppedWithProfile(boolean ar, String profileName) { return statusStoppedWithProfile(toLang(ar), profileName); }
+    public static String statusStoppedWithProfile(String lang, String profileName) {
+        String cleanName = localizeProfileName(profileName, lang);
+        return cleanName.isEmpty() ? statusStopped(lang) : WgLocale.format(lang, "statusStoppedWithProfile", cleanName);
     }
 
-    public static String themeToggleLabel(boolean ar, boolean isDark) {
-        if (ar) {
-            return isDark ? "فاتح" : "داكن";
-        }
-        return isDark ? "Light" : "Dark";
+    public static String statusKillSwitchGuarded(boolean ar, String profileName) { return statusKillSwitchGuarded(toLang(ar), profileName); }
+    public static String statusKillSwitchGuarded(String lang, String profileName) {
+        String cleanName = localizeProfileName(profileName, lang);
+        return cleanName.isEmpty() ? WgLocale.get(lang, "statusKillSwitchGuardedEmpty") : WgLocale.format(lang, "statusKillSwitchGuarded", cleanName);
     }
 
-    public static String statusActive(boolean ar, int port) {
-        String addr = ltr("127.0.0.1:" + port);
-        return ar ? ("متصل عبر " + addr) : ("Connected on " + addr);
+    public static String statusKillSwitchSubline(boolean ar) { return statusKillSwitchSubline(toLang(ar)); }
+    public static String statusKillSwitchSubline(String lang) { return WgLocale.get(lang, "statusKillSwitchSubline"); }
+
+    public static String statusEmptyHint(boolean ar) { return statusEmptyHint(toLang(ar)); }
+    public static String statusEmptyHint(String lang) { return WgLocale.get(lang, "statusEmptyHint"); }
+
+    public static String sharedTunnelActiveSubline(boolean ar, int port) { return sharedTunnelActiveSubline(toLang(ar), port); }
+    public static String sharedTunnelActiveSubline(String lang, int port) { return WgLocale.format(lang, "sharedTunnelActiveSubline", iso(lang, "127.0.0.1:" + port)); }
+
+    public static String statusAwaitingHandshakeWithProfile(boolean ar, String profileName) { return statusAwaitingHandshakeWithProfile(toLang(ar), profileName); }
+    public static String statusAwaitingHandshakeWithProfile(String lang, String profileName) {
+        String cleanName = localizeProfileName(profileName, lang);
+        return cleanName.isEmpty() ? WgLocale.get(lang, "statusAwaitingHandshake") : WgLocale.format(lang, "statusAwaitingHandshakeWithProfile", cleanName);
     }
 
-    public static String statusActiveWithProfile(boolean ar, String profileName, int port) {
-        String addr = ltr("127.0.0.1:" + port);
-        String cleanName = localizeProfileName(profileName, ar);
-        if (cleanName.isEmpty()) {
-            return statusActive(ar, port);
-        }
-        return ar
-                ? ("متصل: " + cleanName + " (" + addr + ")")
-                : ("Connected: " + cleanName + " (" + addr + ")");
+    public static String statusStalledWithProfile(boolean ar, String profileName) { return statusStalledWithProfile(toLang(ar), profileName); }
+    public static String statusStalledWithProfile(String lang, String profileName) {
+        String cleanName = localizeProfileName(profileName, lang);
+        return cleanName.isEmpty() ? WgLocale.get(lang, "statusStalled") : WgLocale.format(lang, "statusStalledWithProfile", cleanName);
     }
 
-    public static String statusConnecting(boolean ar) {
-        return ar ? "جارٍ بدء الاتصال..." : "Connecting...";
+    public static String statusStalledHint(boolean ar) { return statusStalledHint(toLang(ar)); }
+    public static String statusStalledHint(String lang) { return WgLocale.get(lang, "statusStalledHint"); }
+
+    public static String recoverAwgBtn(boolean ar) { return recoverAwgBtn(toLang(ar)); }
+    public static String recoverAwgBtn(String lang) { return WgLocale.get(lang, "recoverAwgBtn"); }
+
+    public static String recoverWarpBtn(boolean ar) { return recoverWarpBtn(toLang(ar)); }
+    public static String recoverWarpBtn(String lang) { return WgLocale.get(lang, "recoverWarpBtn"); }
+
+    public static String toastAwgRecovered(boolean ar, int port) { return toastAwgRecovered(toLang(ar), port); }
+    public static String toastAwgRecovered(String lang, int port) { return WgLocale.format(lang, "toastAwgRecovered", iso(lang, "127.0.0.1:" + port)); }
+
+    public static String liveStatsLine(boolean ar, long rxBytes, long txBytes, long lastHandshakeSec) { return liveStatsLine(toLang(ar), rxBytes, txBytes, lastHandshakeSec); }
+    public static String liveStatsLine(String lang, long rxBytes, long txBytes, long lastHandshakeSec) {
+        return WgLocale.format(lang, "liveStatsLine", formatBytes(lang, rxBytes), formatBytes(lang, txBytes), formatHandshakeAge(lang, lastHandshakeSec));
     }
 
-    public static String statusSwitchingTo(boolean ar, String profileName) {
-        String cleanName = localizeProfileName(profileName, ar);
-        if (cleanName.isEmpty()) {
-            return statusConnecting(ar);
-        }
-        return ar ? ("جارٍ التحويل إلى " + cleanName + "...") : ("Switching to " + cleanName + "...");
-    }
-
-    public static String statusStopped(boolean ar) {
-        return ar ? "غير متصل" : "Disconnected";
-    }
-
-    public static String statusStoppedWithProfile(boolean ar, String profileName) {
-        String cleanName = localizeProfileName(profileName, ar);
-        if (cleanName.isEmpty()) {
-            return statusStopped(ar);
-        }
-        return ar ? ("غير متصل  •  " + cleanName) : ("Disconnected  •  " + cleanName);
-    }
-
-    public static String statusKillSwitchGuarded(boolean ar, String profileName) {
-        String cleanName = localizeProfileName(profileName, ar);
-        if (cleanName.isEmpty()) {
-            return ar ? "مانع التسريب نشط" : "Kill switch active";
-        }
-        return ar
-                ? ("مانع التسريب  •  " + cleanName)
-                : ("Kill switch  •  " + cleanName);
-    }
-
-    public static String statusKillSwitchSubline(boolean ar) {
-        return ar
-                ? "الاتصال المباشر محجوب مؤقتًا حتى يتصل النفق."
-                : "Direct traffic is held until the tunnel connects.";
-    }
-
-    public static String statusEmptyHint(boolean ar) {
-        return ar
-                ? ("اضغط " + ltr("Cloudflare") + " للاتصال الفوري، أو استورد ملفًا أو رمزًا مربعًا.")
-                : "Tap Smart Cloudflare for instant setup, or import a config or QR.";
-    }
-
-    public static String sharedTunnelActiveSubline(boolean ar, int port) {
-        String addr = ltr("127.0.0.1:" + port);
-        return ar
-                ? ("نفق مشترك نشط بين تطبيقات تيليجرام · " + addr)
-                : ("Shared tunnel active across Telegram apps · " + addr);
-    }
-
-    public static String statusAwaitingHandshakeWithProfile(boolean ar, String profileName) {
-        String cleanName = localizeProfileName(profileName, ar);
-        if (cleanName.isEmpty()) {
-            return ar ? "جارٍ إتمام المصافحة..." : "Establishing handshake...";
-        }
-        return ar ? ("جارٍ إتمام المصافحة...  •  " + cleanName) : ("Establishing handshake...  •  " + cleanName);
-    }
-
-    public static String statusStalledWithProfile(boolean ar, String profileName) {
-        String cleanName = localizeProfileName(profileName, ar);
-        if (cleanName.isEmpty()) {
-            return ar ? "الخادم لا يستجيب (احتمال تقييد الشبكة)" : "Server unresponsive (possible restriction)";
-        }
-        return ar
-                ? ("الخادم لا يستجيب (احتمال تقييد الشبكة)  •  " + cleanName)
-                : ("Server unresponsive (possible restriction)  •  " + cleanName);
-    }
-
-    public static String statusStalledHint(boolean ar) {
-        return ar
-                ? "لم تصل استجابة من الخادم حتى الآن. جرّب تفعيل التمويه المتقدم أو التبديل إلى نفق بديل."
-                : "No handshake response received yet. Try enabling strong DPI bypass or switching to Free WARP.";
-    }
-
-    public static String recoverAwgBtn(boolean ar) {
-        return ar
-                ? ("تفعيل التمويه المتقدم (" + ltr("AWG 1.5") + ") وإعادة الاتصال")
-                : "Enable strong DPI bypass (AWG 1.5) & reconnect";
-    }
-
-    public static String recoverWarpBtn(boolean ar) {
-        return ar
-                ? ("التبديل إلى " + ltr("Cloudflare") + " الذكي")
-                : "Switch to Smart Cloudflare";
-    }
-
-    public static String toastAwgRecovered(boolean ar, int port) {
-        String addr = ltr("127.0.0.1:" + port);
-        return ar
-                ? ("تم تفعيل التمويه المتقدم وإعادة الاتصال عبر " + addr)
-                : ("Strong DPI bypass enabled and reconnected on " + addr);
-    }
-
-    public static String liveStatsLine(boolean ar, long rxBytes, long txBytes, long lastHandshakeSec) {
-        String rx = formatBytes(ar, rxBytes);
-        String tx = formatBytes(ar, txBytes);
-        String hs = formatHandshakeAge(ar, lastHandshakeSec);
-        if (ar) {
-            return "تنزيل " + rx + "  •  رفع " + tx + "  •  المصافحة: " + hs;
-        }
-        return "Down " + rx + "  •  Up " + tx + "  •  Handshake: " + hs;
-    }
-
-    public static String formatBytes(boolean ar, long bytes) {
-        if (bytes <= 0) {
-            return ar ? "0 ب" : "0 B";
-        }
-        if (bytes < 1024) {
-            return ar ? (bytes + " ب") : (bytes + " B");
-        }
+    public static String formatBytes(boolean ar, long bytes) { return formatBytes(toLang(ar), bytes); }
+    public static String formatBytes(String lang, long bytes) {
+        if (bytes <= 0) return WgLocale.get(lang, "bytesZero");
+        if (bytes < 1024) return WgLocale.format(lang, "bytesB", bytes);
         double kb = bytes / 1024.0;
-        if (kb < 1024.0) {
-            String v = String.format(Locale.US, "%.1f", kb);
-            return ar ? (ltr(v) + " ك.ب") : (v + " KB");
-        }
+        if (kb < 1024.0) return WgLocale.format(lang, "bytesKB", iso(lang, String.format(Locale.US, "%.1f", kb)));
         double mb = kb / 1024.0;
-        if (mb < 1024.0) {
-            String v = String.format(Locale.US, "%.2f", mb);
-            return ar ? (ltr(v) + " م.ب") : (v + " MB");
-        }
-        double gb = mb / 1024.0;
-        String v = String.format(Locale.US, "%.2f", gb);
-        return ar ? (ltr(v) + " غ.ب") : (v + " GB");
+        if (mb < 1024.0) return WgLocale.format(lang, "bytesMB", iso(lang, String.format(Locale.US, "%.2f", mb)));
+        return WgLocale.format(lang, "bytesGB", iso(lang, String.format(Locale.US, "%.2f", mb / 1024.0)));
     }
 
-    public static String formatHandshakeAge(boolean ar, long handshakeEpochSec) {
-        if (handshakeEpochSec <= 0) {
-            return ar ? "بانتظار أول رزمة" : "awaiting traffic";
-        }
-        long nowSec = System.currentTimeMillis() / 1000L;
-        long diff = Math.max(0L, nowSec - handshakeEpochSec);
-        if (diff < 60L) {
-            return ar ? ("منذ " + diff + " ث") : (diff + "s ago");
-        }
+    public static String formatHandshakeAge(boolean ar, long handshakeEpochSec) { return formatHandshakeAge(toLang(ar), handshakeEpochSec); }
+    public static String formatHandshakeAge(String lang, long handshakeEpochSec) {
+        if (handshakeEpochSec <= 0) return WgLocale.get(lang, "handshakeWaiting");
+        long diff = Math.max(0L, (System.currentTimeMillis() / 1000L) - handshakeEpochSec);
+        if (diff < 60L) return WgLocale.format(lang, "handshakeSecAgo", diff);
         long mins = diff / 60L;
-        if (mins < 60L) {
-            return ar ? ("منذ " + mins + " د") : (mins + "m ago");
-        }
-        long hrs = mins / 60L;
-        return ar ? ("منذ " + hrs + " س") : (hrs + "h ago");
-    }
-
-    public static String routeCallsLabel(boolean ar) {
-        return ar
-                ? "تمرير المكالمات عبر النفق"
-                : "Route voice & video calls";
-    }
-
-    public static String autoStartLabel(boolean ar) {
-        return ar
-                ? "الاتصال التلقائي عند تشغيل تيليجرام"
-                : "Auto-connect on launch";
-    }
-
-    public static String killSwitchLabel(boolean ar) {
-        return ar
-                ? "مانع تسريب صارم (حجب عند الانقطاع)"
-                : "Strict kill switch (block on drop)";
-    }
-
-    public static String autoFailoverLabel(boolean ar) {
-        return ar
-                ? "التبديل التلقائي عند الانقطاع"
-                : "Auto-failover on drop";
-    }
-
-    public static String networkBatteryToggleBtn(boolean ar, boolean expanded) {
-        if (ar) {
-            return expanded ? "إخفاء خيارات النطاقات والبطارية" : "خيارات النطاقات وتوفير البطارية";
-        }
-        return expanded ? "Hide DNS & battery options" : "Encrypted DNS & battery options";
-    }
-
-    public static String encryptedDohLabel(boolean ar) {
-        return ar
-                ? "استعلام مشفّر لنطاقات الخوادم لتجاوز حجب المزود"
-                : "Encrypted DNS-over-HTTPS for server domains";
-    }
-
-    public static String smartKeepaliveLabel(boolean ar) {
-        return ar
-                ? "توفير البطارية في الخلفية عند سكون تيليجرام"
-                : "Smart idle keepalive saver in background";
-    }
-
-    public static String connectPrimaryBtn(boolean ar) {
-        return ar ? "اتصال" : "Connect";
-    }
-
-    public static String reconnectPrimaryBtn(boolean ar) {
-        return ar ? "تحديث الاتصال" : "Reconnect";
-    }
-
-    public static String switchToProfileBtn(boolean ar) {
-        return ar ? "تحويل لهذا الخادم" : "Switch";
-    }
-
-    public static String connectingBtn(boolean ar) {
-        return ar ? "جارٍ الاتصال..." : "Connecting...";
-    }
-
-    public static String disconnectBtn(boolean ar) {
-        return ar ? "قطع الاتصال" : "Disconnect";
-    }
-
-    public static String verifyBtnLabel(boolean ar) {
-        return ar ? "فحص المسار والمكالمات" : "Verify route & calls";
-    }
-
-    public static String verifyBtnBusy(boolean ar) {
-        return ar ? "جارٍ الفحص..." : "Verifying...";
-    }
-
-    public static String verifyLoadingBody(boolean ar) {
-        return ar
-                ? "جارٍ فحص العنوان الخارجي وخوادم تيليجرام والمكالمات..."
-                : "Testing exit IP, Telegram DC, and UDP calls...";
-    }
-
-    public static String verifySuccessTitle(boolean ar) {
-        return ar
-                ? "المسار المشفّر يعمل بنجاح"
-                : "Encrypted tunnel verified";
-    }
-
-    public static String verifyExitIpLabel(boolean ar) {
-        return ar ? "العنوان الخارجي" : "Exit IP";
-    }
-
-    public static String verifyCountryLabel(boolean ar) {
-        return ar ? "الموقع" : "Location";
-    }
-
-    public static String verifyLatencyLabel(boolean ar) {
-        return ar ? "زمن الاستجابة" : "Latency";
-    }
-
-    public static String verifyTelegramDcLabel(boolean ar) {
-        return ar ? "خوادم تيليجرام" : "Telegram DC";
-    }
-
-    public static String verifyVoipUdpLabel(boolean ar) {
-        return ar ? "مسار المكالمات" : "Calls (UDP)";
-    }
-
-    public static String formatLatency(boolean ar, long ms) {
-        return ltr(ms + " ms");
-    }
-
-    public static String formatTelegramDcStatus(boolean ar, boolean reachable, long ms) {
-        if (reachable) {
-            return ar ? ("متصل · " + ltr(ms + " ms")) : ("Reachable · " + ms + " ms");
-        }
-        return ar ? "تعذّر الوصول" : "Unreachable";
-    }
-
-    public static String formatVoipUdpStatus(boolean ar, boolean ready, long ms, boolean routeCallsEnabled) {
-        if (!routeCallsEnabled) {
-            return ar ? "معطّل" : "Disabled";
-        }
-        if (ready) {
-            return ar ? ("جاهز · " + ltr(ms + " ms")) : ("Ready · " + ms + " ms");
-        }
-        return ar ? "مسار بديل (TCP)" : "TCP fallback";
-    }
-
-    public static String verifyFailedTitle(boolean ar) {
-        return ar ? "فشل فحص المسار" : "Route check failed";
-    }
-
-    public static String profilesSectionLabel(boolean ar) {
-        return ar ? "الخوادم المحفوظة" : "Saved profiles";
-    }
-
-    public static String profilesSectionCountLabel(boolean ar, int count) {
-        return ar ? ("الخوادم المحفوظة (" + count + ")") : ("Saved profiles (" + count + ")");
-    }
-
-    public static String pingFastestBtn(boolean ar, boolean running) {
-        if (running) {
-            return ar ? "جارٍ القياس..." : "Pinging...";
-        }
-        return ar ? "قياس الأسرع" : "Ping fastest";
-    }
-
-    public static String profileTapHint(boolean ar) {
-        return ar
-                ? "اضغط على أي خادم للتبديل فورًا."
-                : "Tap any server to switch immediately.";
-    }
-
-    public static String profileConnectedTag(boolean ar) {
-        return ar ? "متصل الآن" : "Connected";
-    }
-
-    public static String profileSelectedTag(boolean ar) {
-        return ar ? "محدد" : "Selected";
-    }
-
-    public static String profileAwgTag(boolean ar) {
-        return ar ? "تمويه نشط" : "Obfuscated";
-    }
-
-    public static String profilePingTag(boolean ar, int pingMs) {
-        if (pingMs == -1) {
-            return ar ? "لا يستجيب" : "Timeout";
-        }
-        return formatLatency(ar, pingMs);
-    }
-
-    public static String profileEmptyEndpointHint(boolean ar) {
-        return ar ? "لم يُضبط عنوان الخادم بعد" : "No endpoint configured yet";
-    }
-
-    public static String editInlineBtn(boolean ar) {
-        return ar ? "تعديل" : "Edit";
-    }
-
-    public static String deleteInlineBtn(boolean ar) {
-        return ar ? "حذف" : "Delete";
-    }
-
-    public static String confirmDeleteTitle(boolean ar) {
-        return ar ? "حذف الخادم المحفوظ" : "Delete saved profile";
-    }
-
-    public static String confirmDeleteMessage(boolean ar, String profileName) {
-        String cleanName = localizeProfileName(profileName, ar);
-        if (ar) {
-            return "هل تريد حذف الخادم \"" + cleanName + "\" وإزالة مفاتيحه المشفرة نهائيًا؟";
-        }
-        return "Delete profile \"" + cleanName + "\" and permanently remove its encrypted keys?";
-    }
-
-    public static String cancelBtn(boolean ar) {
-        return ar ? "إلغاء" : "Cancel";
-    }
-
-    public static String defaultProfileName(boolean ar, int index) {
-        return ar ? ("خادم " + index) : ("Server " + index);
-    }
-
-    public static String newProfileBtn(boolean ar) {
-        return ar ? "خادم جديد" : "New";
-    }
-
-    public static String importFileBtn(boolean ar) {
-        return ar ? "استيراد ملف" : "Import file";
-    }
-
-    public static String importClipboardBtn(boolean ar) {
-        return ar ? "لصق" : "Paste";
-    }
-
-    public static String importQrImageBtn(boolean ar) {
-        return ar ? "صورة رمز" : "QR image";
-    }
-
-    public static String exportBackupBtn(boolean ar) {
-        return ar ? "نسخ الكل" : "Backup all";
-    }
-
-    public static String restoreBackupBtn(boolean ar) {
-        return ar ? "استعادة" : "Restore";
-    }
-
-    public static String configSummaryEditRow(boolean ar, boolean expanded, String summary) {
-        if (expanded) {
-            return ar ? "إخفاء تفاصيل الخادم" : "Hide server details";
-        }
-        if (summary == null || summary.isEmpty()) {
-            return ar ? "إدخال بيانات الخادم والمفاتيح" : "Enter server and key settings";
-        }
-        return ar ? ("تعديل الخادم: " + ltr(summary)) : ("Edit server: " + summary);
-    }
-
-    public static String labelProfileName(boolean ar) {
-        return ar ? "اسم الخادم" : "Profile name";
-    }
-
-    public static String hintProfileName(boolean ar) {
-        return ar ? "مثال: خادم جورجيا" : "Example: Georgia server";
-    }
-
-    public static String labelPrivateKey(boolean ar) {
-        return ar ? "المفتاح الخاص للواجهة" : "Interface private key";
-    }
-
-    public static String hintPrivateKey(boolean ar) {
-        return ar ? "مفتاح من 44 أو 64 محرفًا" : "44-char Base64 or 64-char hex";
-    }
-
-    public static String showSecretBtn(boolean ar, boolean currentlyVisible) {
-        if (ar) {
-            return currentlyVisible ? "إخفاء" : "إظهار";
-        }
-        return currentlyVisible ? "Hide" : "Show";
-    }
-
-    public static String labelAddress(boolean ar) {
-        return ar ? "عنوان النفق الداخلي" : "Tunnel address";
-    }
-
-    public static String hintAddress(boolean ar) {
-        return ltr("10.14.0.2/16");
-    }
-
-    public static String labelDns(boolean ar) {
-        return ar ? "خادم النطاقات" : "DNS server";
-    }
-
-    public static String hintDns(boolean ar) {
-        return ltr("1.1.1.1");
-    }
-
-    public static String labelPublicKey(boolean ar) {
-        return ar ? "المفتاح العام للخادم" : "Peer public key";
-    }
-
-    public static String hintPublicKey(boolean ar) {
-        return ar ? "المفتاح العام للطرف المقابل" : "44-char Base64 or 64-char hex";
-    }
-
-    public static String labelEndpoint(boolean ar) {
-        return ar ? "عنوان الخادم والمنفذ" : "Endpoint host:port";
-    }
-
-    public static String hintEndpoint(boolean ar) {
-        return ltr("host.example.com:51820");
-    }
-
-    public static String labelKeepAlive(boolean ar) {
-        return ar ? "إبقاء الاتصال (ث)" : "Keepalive (s)";
-    }
-
-    public static String hintKeepAlive(boolean ar) {
-        return "25";
-    }
-
-    public static String advancedToggleLabel(boolean ar, boolean expanded) {
-        if (ar) {
-            return expanded ? "إخفاء التمويه والخيارات المتقدمة" : "تمويه الحزم وحجم الرزمة والنسخ";
-        }
-        return expanded ? "Hide obfuscation & advanced options" : "DPI obfuscation, MTU & QR export";
-    }
-
-    public static String labelPresharedKey(boolean ar) {
-        return ar ? "المفتاح المشترك المسبق (اختياري)" : "Preshared key (optional)";
-    }
-
-    public static String hintPresharedKey(boolean ar) {
-        return ar ? "اتركه فارغًا إن لم يطلبه الخادم" : "Leave empty if unused";
-    }
-
-    public static String labelMtu(boolean ar) {
-        return ar ? "حجم الرزمة الأقصى" : "Tunnel MTU";
-    }
-
-    public static String hintMtu(boolean ar) {
-        return "1280";
-    }
-
-    public static String autoMtuBtn(boolean ar, boolean running) {
-        if (running) {
-            return ar ? "جارٍ فحص أنسب حجم رزمة..." : "Probing optimal MTU...";
-        }
-        return ar ? "ضبط حجم الرزمة تلقائيًا للشبكة" : "Auto-detect optimal MTU";
-    }
-
-    public static String awgSectionHeading(boolean ar) {
-        return ar
-                ? "تمويه الحزم وتجاوز الفحص العميق (متوافق مع أمنيزيا)"
-                : "Packet obfuscation & DPI evasion (AmneziaWG)";
-    }
-
-    public static String awgSectionHint(boolean ar) {
-        return ar
-                ? "نبضات التمويه العشوائية تعمل حتى مع خوادم وايرجارد العادية، بينما تُقرأ قيم الحشو والترويسات تلقائيًا عند استيراد ملف أمنيزيا."
-                : "Decoy junk bursts work even on standard WireGuard servers; padding and header values load automatically from AmneziaWG configs.";
-    }
-
-    public static String quickWarpBtn(boolean ar, boolean busy) {
-        if (busy) {
-            return ar ? ("جارٍ تجهيز اتصال " + ltr("Cloudflare") + " الذكي...") : "Connecting Smart Cloudflare...";
-        }
-        return ar ? ("اتصال ذكي فوري: " + ltr("Cloudflare")) : "1-Tap Smart Cloudflare";
-    }
-
-    public static String newWarpChipBtn(boolean ar) {
-        return ar ? ("+ " + ltr("Cloudflare") + " ذكي") : "+ Smart Cloudflare";
-    }
-
-    public static String statusGeneratingWarp(boolean ar) {
-        return ar ? ("جارٍ تسجيل وتفعيل نفق " + ltr("Cloudflare") + " الذكي...") : "Provisioning Smart Cloudflare (MASQUE + WARP)...";
-    }
-
-    public static String toastQuickWarpConnected(boolean ar, boolean createdNew, int port) {
-        String addr = ltr("127.0.0.1:" + port);
-        if (createdNew) {
-            return ar
-                    ? ("تم إنشاء وتشغيل نفق " + ltr("Cloudflare") + " الذكي على " + addr)
-                    : ("Created and connected Smart Cloudflare on " + addr);
-        }
-        return ar
-                ? ("تم الاتصال بنفق " + ltr("Cloudflare") + " الذكي على " + addr)
-                : ("Connected Smart Cloudflare on " + addr);
-    }
-
-    public static String awgPresetQuic15Btn(boolean ar) {
-        return ar ? ("تجاوز تقييد متقدم (" + ltr("AWG 1.5") + ")") : "Strong DPI bypass (AWG 1.5)";
-    }
-
-    public static String awgPresetOffBtn(boolean ar) {
-        return ar ? "عادي (بدون تمويه)" : "Standard (none)";
-    }
-
-    public static String awgRawToggleLabel(boolean ar, boolean expanded) {
-        if (ar) {
-            return expanded ? "إخفاء المعاملات المتقدمة" : "المعاملات المتقدمة (للخبراء)";
-        }
-        return expanded ? "Hide raw parameters" : "Advanced parameters";
-    }
-
-    public static String labelAwgI1(boolean ar) {
-        return ar ? ("توقيع البدء (" + ltr("I1") + ")") : "Init signature (I1)";
-    }
-
-    public static String labelAwgReserved(boolean ar) {
-        return ar ? ("بايتات حجز " + ltr("WARP (Reserved)")) : "WARP Reserved bytes";
-    }
-
-    public static String awgPresetVanillaBtn(boolean ar) {
-        return ar ? "تجاوز تقييد قياسي" : "Standard DPI bypass";
-    }
-
-    public static String awgClearBtn(boolean ar) {
-        return ar ? "إلغاء التمويه" : "Clear";
-    }
-
-    public static String labelAwgJc(boolean ar) {
-        return ar ? "عدد الحزم التمويهية" : "Junk count (Jc)";
-    }
-
-    public static String labelAwgJmin(boolean ar) {
-        return ar ? "أدنى حجم تمويه" : "Min junk bytes (Jmin)";
-    }
-
-    public static String labelAwgJmax(boolean ar) {
-        return ar ? "أقصى حجم تمويه" : "Max junk bytes (Jmax)";
-    }
-
-    public static String labelAwgS1(boolean ar) {
-        return ar ? "حشو البدء الأول" : "Init pad (S1)";
-    }
-
-    public static String labelAwgS2(boolean ar) {
-        return ar ? "حشو الاستجابة الثاني" : "Resp pad (S2)";
-    }
-
-    public static String labelAwgS3(boolean ar) {
-        return ar ? "حشو التحقق الثالث" : "Cookie pad (S3)";
-    }
-
-    public static String labelAwgS4(boolean ar) {
-        return ar ? "حشو البيانات الرابع" : "Data pad (S4)";
-    }
-
-    public static String labelAwgH1(boolean ar) {
-        return ar ? "ترويسة البدء الأولى" : "Init header (H1)";
-    }
-
-    public static String labelAwgH2(boolean ar) {
-        return ar ? "ترويسة الاستجابة الثانية" : "Resp header (H2)";
-    }
-
-    public static String labelAwgH3(boolean ar) {
-        return ar ? "ترويسة التحقق الثالثة" : "Cookie header (H3)";
-    }
-
-    public static String labelAwgH4(boolean ar) {
-        return ar ? "ترويسة البيانات الرابعة" : "Data header (H4)";
-    }
-
-    public static String copyConfBtn(boolean ar) {
-        return ar ? "نسخ الإعدادات" : "Copy config";
-    }
-
-    public static String showQrBtn(boolean ar) {
-        return ar ? ("نقل بالرمز المربع (" + ltr("QR") + ")") : "Transfer via QR";
-    }
-
-    public static String qrModalTitle(boolean ar, String profileName) {
-        String clean = localizeProfileName(profileName, ar);
-        if (clean.isEmpty()) {
-            return ar ? "نقل الخادم عبر الرمز المربع" : "Transfer server QR code";
-        }
-        return ar ? ("نقل الخادم: " + clean) : ("Transfer QR: " + clean);
-    }
-
-    public static String qrModalHint(boolean ar) {
-        return ar
-                ? ("امسح هذا الرمز من " + appTitle(true) + " على ويندوز أو هاتف آخر لنقل الخادم فورًا.")
-                : "Scan or paste this code in WireGuard Plus on Windows or another phone to transfer this server.";
-    }
-
-    public static String deleteProfileBtn(boolean ar) {
-        return ar ? "حذف الخادم" : "Delete profile";
-    }
-
-    public static String closeBtn(boolean ar) {
-        return ar ? "إغلاق" : "Close";
-    }
-
-    public static String saveChangesBtn(boolean ar) {
-        return ar ? "حفظ التعديلات" : "Save changes";
-    }
-
-    public static String toastSaved(boolean ar) {
-        return ar ? "تم حفظ إعدادات الخادم" : "Profile saved";
-    }
-
-    public static String toastImportedConf(boolean ar) {
-        return ar ? "تمت إضافة إعدادات الخادم بنجاح" : "Profile imported and added";
-    }
-
-    public static String toastImportedNamedProfile(boolean ar, String profileName) {
-        String cleanName = localizeProfileName(profileName, ar);
-        if (cleanName.isEmpty()) {
-            return toastImportedConf(ar);
-        }
-        return ar ? ("تمت إضافة الخادم: " + cleanName) : ("Added profile: " + cleanName);
-    }
-
-    public static String toastCreatedNewProfile(boolean ar, String profileName) {
-        String cleanName = localizeProfileName(profileName, ar);
-        return ar ? ("تم إنشاء " + cleanName) : ("Created " + cleanName);
-    }
-
-    public static String toastSelectedProfile(boolean ar, String profileName) {
-        String cleanName = localizeProfileName(profileName, ar);
-        return ar ? ("تم اختيار الخادم: " + cleanName) : ("Selected profile: " + cleanName);
-    }
-
-    public static String toastSwitchedProfile(boolean ar, String profileName, int port) {
-        String cleanName = localizeProfileName(profileName, ar);
-        String addr = ltr("127.0.0.1:" + port);
-        return ar
-                ? ("تم التحويل إلى " + cleanName + " (" + addr + ")")
-                : ("Switched to " + cleanName + " (" + addr + ")");
-    }
-
-    public static String toastFailoverSwitched(boolean ar, String profileName) {
-        String cleanName = localizeProfileName(profileName, ar);
-        return ar
-                ? ("انقطع الخادم السابق فتم التحويل تلقائيًا إلى " + cleanName)
-                : ("Primary tunnel dropped; failed over to " + cleanName);
-    }
-
-    public static String toastPingWinner(boolean ar, String profileName, int ms) {
-        String cleanName = localizeProfileName(profileName, ar);
-        return ar
-                ? ("الأسرع: " + cleanName + " (" + ms + " مللي ثانية)")
-                : ("Fastest: " + cleanName + " (" + ms + " ms)");
-    }
-
-    public static String toastOptimalMtuFound(boolean ar, int mtu) {
-        return ar
-                ? ("تم ضبط أفضل حجم رزمة لشبكتك: " + mtu)
-                : ("Optimal path MTU applied: " + mtu);
-    }
-
-    public static String toastAwgPresetApplied(boolean ar) {
-        return ar
-                ? "تم تفعيل نبضات التمويه لتجاوز فحص الحزم"
-                : "Applied universal DPI junk preset";
-    }
-
-    public static String toastAwgCleared(boolean ar) {
-        return ar ? "تمت إزالة قيم التمويه" : "Cleared obfuscation fields";
-    }
-
-    public static String toastCopiedConf(boolean ar) {
-        return ar ? "تم نسخ إعدادات الخادم إلى الحافظة" : "Configuration copied to clipboard";
-    }
-
-    public static String toastExportedBackup(boolean ar, int count) {
-        return ar
-                ? ("تم نسخ الحزمة الاحتياطية للحافظة (" + count + " خوادم)")
-                : ("Copied full backup to clipboard (" + count + " profiles)");
-    }
-
-    public static String toastRestoredBackup(boolean ar, int count) {
-        return ar
-                ? ("تمت استعادة " + count + " خوادم من الحافظة")
-                : ("Restored " + count + " profiles from clipboard");
-    }
-
-    public static String toastDeletedProfile(boolean ar) {
-        return ar ? "تم حذف الخادم المحفوظ" : "Profile deleted";
-    }
-
-    public static String toastConnected(boolean ar, int port) {
-        String addr = ltr("127.0.0.1:" + port);
-        return ar ? ("تم الاتصال عبر " + addr) : ("Connected on " + addr);
-    }
-
-    public static String channelInviteNotice(boolean ar) {
-        return ar
-                ? "تم الاتصال بنجاح. ندعوك بلطف للاشتراك في قناة تيليجرام الرسمية لمتابعة التحديثات والإصدارات الجديدة."
-                : "Connected successfully. We warmly invite you to join our official Telegram channel for updates and new releases.";
-    }
-
-    public static String toastDisconnected(boolean ar) {
-        return ar ? "تم قطع الاتصال" : "Tunnel disconnected";
-    }
-
-    public static String launcherStatusHeading(boolean ar) {
-        return ar ? "حالة نفق الاتصال" : "Tunnel status";
-    }
-
-    public static String launcherGuideHeading(boolean ar) {
-        return ar ? "طريقة التشغيل داخل تيليجرام" : "How to use inside Telegram";
-    }
-
-    public static String[] launcherSteps(boolean ar) {
-        if (ar) {
-            return new String[]{
-                    "١. فعّل هذه الإضافة على تيليجرام أو تيليجرام بلس أو تليجراف أو " + ltr("AyuGram") + " أو " + ltr("Telegram X") + " من أداة الدمج.",
-                    "٢. افتح تيليجرام ثم ادخل إلى الإعدادات ثم البيانات والتخزين ثم إعدادات البروكسي.",
-                    "٣. اضغط زر نفق وايرجارد أسفل الشاشة لاستيراد ملف أو صورة رمز مربع أو تشغيل " + ltr("WARP") + " بضغطة واحدة.",
-                    "٤. اضغط فحص المسار والمكالمات للتأكد من تغيّر العنوان الخارجي وجاهزية المكالمات."
-            };
-        }
+        if (mins < 60L) return WgLocale.format(lang, "handshakeMinAgo", mins);
+        return WgLocale.format(lang, "handshakeHourAgo", mins / 60L);
+    }
+
+    public static String routeCallsLabel(boolean ar) { return routeCallsLabel(toLang(ar)); }
+    public static String routeCallsLabel(String lang) { return WgLocale.get(lang, "routeCallsLabel"); }
+    public static String autoStartLabel(boolean ar) { return autoStartLabel(toLang(ar)); }
+    public static String autoStartLabel(String lang) { return WgLocale.get(lang, "autoStartLabel"); }
+    public static String killSwitchLabel(boolean ar) { return killSwitchLabel(toLang(ar)); }
+    public static String killSwitchLabel(String lang) { return WgLocale.get(lang, "killSwitchLabel"); }
+    public static String autoFailoverLabel(boolean ar) { return autoFailoverLabel(toLang(ar)); }
+    public static String autoFailoverLabel(String lang) { return WgLocale.get(lang, "autoFailoverLabel"); }
+    public static String networkBatteryToggleBtn(boolean ar, boolean expanded) { return networkBatteryToggleBtn(toLang(ar), expanded); }
+    public static String networkBatteryToggleBtn(String lang, boolean expanded) { return WgLocale.get(lang, expanded ? "networkBatteryToggleExpanded" : "networkBatteryToggleCollapsed"); }
+    public static String encryptedDohLabel(boolean ar) { return encryptedDohLabel(toLang(ar)); }
+    public static String encryptedDohLabel(String lang) { return WgLocale.get(lang, "encryptedDohLabel"); }
+    public static String smartKeepaliveLabel(boolean ar) { return smartKeepaliveLabel(toLang(ar)); }
+    public static String smartKeepaliveLabel(String lang) { return WgLocale.get(lang, "smartKeepaliveLabel"); }
+
+    public static String connectPrimaryBtn(boolean ar) { return connectPrimaryBtn(toLang(ar)); }
+    public static String connectPrimaryBtn(String lang) { return WgLocale.get(lang, "connectPrimaryBtn"); }
+    public static String reconnectPrimaryBtn(boolean ar) { return reconnectPrimaryBtn(toLang(ar)); }
+    public static String reconnectPrimaryBtn(String lang) { return WgLocale.get(lang, "reconnectPrimaryBtn"); }
+    public static String switchToProfileBtn(boolean ar) { return switchToProfileBtn(toLang(ar)); }
+    public static String switchToProfileBtn(String lang) { return WgLocale.get(lang, "switchToProfileBtn"); }
+    public static String connectingBtn(boolean ar) { return connectingBtn(toLang(ar)); }
+    public static String connectingBtn(String lang) { return WgLocale.get(lang, "connectingBtn"); }
+    public static String disconnectBtn(boolean ar) { return disconnectBtn(toLang(ar)); }
+    public static String disconnectBtn(String lang) { return WgLocale.get(lang, "disconnectBtn"); }
+
+    public static String verifyBtnLabel(boolean ar) { return verifyBtnLabel(toLang(ar)); }
+    public static String verifyBtnLabel(String lang) { return WgLocale.get(lang, "verifyBtnLabel"); }
+    public static String verifyBtnBusy(boolean ar) { return verifyBtnBusy(toLang(ar)); }
+    public static String verifyBtnBusy(String lang) { return WgLocale.get(lang, "verifyBtnBusy"); }
+    public static String verifyLoadingBody(boolean ar) { return verifyLoadingBody(toLang(ar)); }
+    public static String verifyLoadingBody(String lang) { return WgLocale.get(lang, "verifyLoadingBody"); }
+    public static String verifySuccessTitle(boolean ar) { return verifySuccessTitle(toLang(ar)); }
+    public static String verifySuccessTitle(String lang) { return WgLocale.get(lang, "verifySuccessTitle"); }
+    public static String verifyExitIpLabel(boolean ar) { return verifyExitIpLabel(toLang(ar)); }
+    public static String verifyExitIpLabel(String lang) { return WgLocale.get(lang, "verifyExitIpLabel"); }
+    public static String verifyCountryLabel(boolean ar) { return verifyCountryLabel(toLang(ar)); }
+    public static String verifyCountryLabel(String lang) { return WgLocale.get(lang, "verifyCountryLabel"); }
+    public static String verifyLatencyLabel(boolean ar) { return verifyLatencyLabel(toLang(ar)); }
+    public static String verifyLatencyLabel(String lang) { return WgLocale.get(lang, "verifyLatencyLabel"); }
+    public static String verifyTelegramDcLabel(boolean ar) { return verifyTelegramDcLabel(toLang(ar)); }
+    public static String verifyTelegramDcLabel(String lang) { return WgLocale.get(lang, "verifyTelegramDcLabel"); }
+    public static String verifyVoipUdpLabel(boolean ar) { return verifyVoipUdpLabel(toLang(ar)); }
+    public static String verifyVoipUdpLabel(String lang) { return WgLocale.get(lang, "verifyVoipUdpLabel"); }
+    public static String formatLatency(boolean ar, long ms) { return ltr(ms + " ms"); }
+    public static String formatLatency(String lang, long ms) { return ltr(ms + " ms"); }
+    public static String formatTelegramDcStatus(boolean ar, boolean reachable, long ms) { return formatTelegramDcStatus(toLang(ar), reachable, ms); }
+    public static String formatTelegramDcStatus(String lang, boolean reachable, long ms) { return reachable ? WgLocale.format(lang, "dcReachable", iso(lang, ms + " ms")) : WgLocale.get(lang, "dcUnreachable"); }
+    public static String formatVoipUdpStatus(boolean ar, boolean ready, long ms, boolean routeCallsEnabled) { return formatVoipUdpStatus(toLang(ar), ready, ms, routeCallsEnabled); }
+    public static String formatVoipUdpStatus(String lang, boolean ready, long ms, boolean routeCallsEnabled) {
+        if (!routeCallsEnabled) return WgLocale.get(lang, "voipDisabled");
+        return ready ? WgLocale.format(lang, "voipReady", iso(lang, ms + " ms")) : WgLocale.get(lang, "voipTcpFallback");
+    }
+    public static String verifyFailedTitle(boolean ar) { return verifyFailedTitle(toLang(ar)); }
+    public static String verifyFailedTitle(String lang) { return WgLocale.get(lang, "verifyFailedTitle"); }
+
+    public static String profilesSectionLabel(boolean ar) { return profilesSectionLabel(toLang(ar)); }
+    public static String profilesSectionLabel(String lang) { return WgLocale.get(lang, "profilesSectionLabel"); }
+    public static String profilesSectionCountLabel(boolean ar, int count) { return profilesSectionCountLabel(toLang(ar), count); }
+    public static String profilesSectionCountLabel(String lang, int count) { return WgLocale.format(lang, "profilesSectionCountLabel", count); }
+    public static String pingFastestBtn(boolean ar, boolean running) { return pingFastestBtn(toLang(ar), running); }
+    public static String pingFastestBtn(String lang, boolean running) { return WgLocale.get(lang, running ? "pingFastestBusy" : "pingFastestBtn"); }
+    public static String profileTapHint(boolean ar) { return profileTapHint(toLang(ar)); }
+    public static String profileTapHint(String lang) { return WgLocale.get(lang, "profileTapHint"); }
+    public static String profileConnectedTag(boolean ar) { return profileConnectedTag(toLang(ar)); }
+    public static String profileConnectedTag(String lang) { return WgLocale.get(lang, "profileConnectedTag"); }
+    public static String profileSelectedTag(boolean ar) { return profileSelectedTag(toLang(ar)); }
+    public static String profileSelectedTag(String lang) { return WgLocale.get(lang, "profileSelectedTag"); }
+    public static String profileAwgTag(boolean ar) { return profileAwgTag(toLang(ar)); }
+    public static String profileAwgTag(String lang) { return WgLocale.get(lang, "profileAwgTag"); }
+    public static String profilePingTag(boolean ar, int pingMs) { return profilePingTag(toLang(ar), pingMs); }
+    public static String profilePingTag(String lang, int pingMs) { return pingMs == -1 ? WgLocale.get(lang, "profilePingTimeout") : formatLatency(lang, pingMs); }
+    public static String profileEmptyEndpointHint(boolean ar) { return profileEmptyEndpointHint(toLang(ar)); }
+    public static String profileEmptyEndpointHint(String lang) { return WgLocale.get(lang, "profileEmptyEndpointHint"); }
+    public static String editInlineBtn(boolean ar) { return editInlineBtn(toLang(ar)); }
+    public static String editInlineBtn(String lang) { return WgLocale.get(lang, "editInlineBtn"); }
+    public static String deleteInlineBtn(boolean ar) { return deleteInlineBtn(toLang(ar)); }
+    public static String deleteInlineBtn(String lang) { return WgLocale.get(lang, "deleteInlineBtn"); }
+    public static String confirmDeleteTitle(boolean ar) { return confirmDeleteTitle(toLang(ar)); }
+    public static String confirmDeleteTitle(String lang) { return WgLocale.get(lang, "confirmDeleteTitle"); }
+    public static String confirmDeleteMessage(boolean ar, String profileName) { return confirmDeleteMessage(toLang(ar), profileName); }
+    public static String confirmDeleteMessage(String lang, String profileName) { return WgLocale.format(lang, "confirmDeleteMessage", localizeProfileName(profileName, lang)); }
+    public static String cancelBtn(boolean ar) { return cancelBtn(toLang(ar)); }
+    public static String cancelBtn(String lang) { return WgLocale.get(lang, "cancelBtn"); }
+    public static String defaultProfileName(boolean ar, int index) { return defaultProfileName(toLang(ar), index); }
+    public static String defaultProfileName(String lang, int index) { return WgLocale.format(lang, "defaultProfileName", index); }
+    public static String newProfileBtn(boolean ar) { return newProfileBtn(toLang(ar)); }
+    public static String newProfileBtn(String lang) { return WgLocale.get(lang, "newProfileBtn"); }
+    public static String importFileBtn(boolean ar) { return importFileBtn(toLang(ar)); }
+    public static String importFileBtn(String lang) { return WgLocale.get(lang, "importFileBtn"); }
+    public static String importClipboardBtn(boolean ar) { return importClipboardBtn(toLang(ar)); }
+    public static String importClipboardBtn(String lang) { return WgLocale.get(lang, "importClipboardBtn"); }
+    public static String importQrImageBtn(boolean ar) { return importQrImageBtn(toLang(ar)); }
+    public static String importQrImageBtn(String lang) { return WgLocale.get(lang, "importQrImageBtn"); }
+    public static String exportBackupBtn(boolean ar) { return exportBackupBtn(toLang(ar)); }
+    public static String exportBackupBtn(String lang) { return WgLocale.get(lang, "exportBackupBtn"); }
+    public static String restoreBackupBtn(boolean ar) { return restoreBackupBtn(toLang(ar)); }
+    public static String restoreBackupBtn(String lang) { return WgLocale.get(lang, "restoreBackupBtn"); }
+
+    public static String configSummaryEditRow(boolean ar, boolean expanded, String summary) { return configSummaryEditRow(toLang(ar), expanded, summary); }
+    public static String configSummaryEditRow(String lang, boolean expanded, String summary) {
+        if (expanded) return WgLocale.get(lang, "configSummaryExpanded");
+        if (summary == null || summary.isEmpty()) return WgLocale.get(lang, "configSummaryEmpty");
+        return WgLocale.format(lang, "configSummaryEdit", iso(lang, summary));
+    }
+
+    public static String labelProfileName(boolean ar) { return labelProfileName(toLang(ar)); }
+    public static String labelProfileName(String lang) { return WgLocale.get(lang, "labelProfileName"); }
+    public static String hintProfileName(boolean ar) { return hintProfileName(toLang(ar)); }
+    public static String hintProfileName(String lang) { return WgLocale.get(lang, "hintProfileName"); }
+    public static String labelPrivateKey(boolean ar) { return labelPrivateKey(toLang(ar)); }
+    public static String labelPrivateKey(String lang) { return WgLocale.get(lang, "labelPrivateKey"); }
+    public static String hintPrivateKey(boolean ar) { return hintPrivateKey(toLang(ar)); }
+    public static String hintPrivateKey(String lang) { return WgLocale.get(lang, "hintPrivateKey"); }
+    public static String showSecretBtn(boolean ar, boolean currentlyVisible) { return showSecretBtn(toLang(ar), currentlyVisible); }
+    public static String showSecretBtn(String lang, boolean currentlyVisible) { return WgLocale.get(lang, currentlyVisible ? "showSecretHide" : "showSecretShow"); }
+    public static String labelAddress(boolean ar) { return labelAddress(toLang(ar)); }
+    public static String labelAddress(String lang) { return WgLocale.get(lang, "labelAddress"); }
+    public static String hintAddress(boolean ar) { return ltr("10.14.0.2/16"); }
+    public static String hintAddress(String lang) { return ltr("10.14.0.2/16"); }
+    public static String labelDns(boolean ar) { return labelDns(toLang(ar)); }
+    public static String labelDns(String lang) { return WgLocale.get(lang, "labelDns"); }
+    public static String hintDns(boolean ar) { return ltr("1.1.1.1"); }
+    public static String hintDns(String lang) { return ltr("1.1.1.1"); }
+    public static String labelPublicKey(boolean ar) { return labelPublicKey(toLang(ar)); }
+    public static String labelPublicKey(String lang) { return WgLocale.get(lang, "labelPublicKey"); }
+    public static String hintPublicKey(boolean ar) { return hintPublicKey(toLang(ar)); }
+    public static String hintPublicKey(String lang) { return WgLocale.get(lang, "hintPublicKey"); }
+    public static String labelEndpoint(boolean ar) { return labelEndpoint(toLang(ar)); }
+    public static String labelEndpoint(String lang) { return WgLocale.get(lang, "labelEndpoint"); }
+    public static String hintEndpoint(boolean ar) { return ltr("host.example.com:51820"); }
+    public static String hintEndpoint(String lang) { return ltr("host.example.com:51820"); }
+    public static String labelKeepAlive(boolean ar) { return labelKeepAlive(toLang(ar)); }
+    public static String labelKeepAlive(String lang) { return WgLocale.get(lang, "labelKeepAlive"); }
+    public static String hintKeepAlive(boolean ar) { return "25"; }
+    public static String hintKeepAlive(String lang) { return "25"; }
+    public static String advancedToggleLabel(boolean ar, boolean expanded) { return advancedToggleLabel(toLang(ar), expanded); }
+    public static String advancedToggleLabel(String lang, boolean expanded) { return WgLocale.get(lang, expanded ? "advancedToggleExpanded" : "advancedToggleCollapsed"); }
+    public static String labelPresharedKey(boolean ar) { return labelPresharedKey(toLang(ar)); }
+    public static String labelPresharedKey(String lang) { return WgLocale.get(lang, "labelPresharedKey"); }
+    public static String hintPresharedKey(boolean ar) { return hintPresharedKey(toLang(ar)); }
+    public static String hintPresharedKey(String lang) { return WgLocale.get(lang, "hintPresharedKey"); }
+    public static String labelMtu(boolean ar) { return labelMtu(toLang(ar)); }
+    public static String labelMtu(String lang) { return WgLocale.get(lang, "labelMtu"); }
+    public static String hintMtu(boolean ar) { return "1280"; }
+    public static String hintMtu(String lang) { return "1280"; }
+    public static String autoMtuBtn(boolean ar, boolean running) { return autoMtuBtn(toLang(ar), running); }
+    public static String autoMtuBtn(String lang, boolean running) { return WgLocale.get(lang, running ? "autoMtuBusy" : "autoMtuBtn"); }
+    public static String awgSectionHeading(boolean ar) { return awgSectionHeading(toLang(ar)); }
+    public static String awgSectionHeading(String lang) { return WgLocale.get(lang, "awgSectionHeading"); }
+    public static String awgSectionHint(boolean ar) { return awgSectionHint(toLang(ar)); }
+    public static String awgSectionHint(String lang) { return WgLocale.get(lang, "awgSectionHint"); }
+    public static String quickWarpBtn(boolean ar, boolean busy) { return quickWarpBtn(toLang(ar), busy); }
+    public static String quickWarpBtn(String lang, boolean busy) { return WgLocale.get(lang, busy ? "quickWarpBusy" : "quickWarpBtn"); }
+    public static String newWarpChipBtn(boolean ar) { return newWarpChipBtn(toLang(ar)); }
+    public static String newWarpChipBtn(String lang) { return WgLocale.get(lang, "newWarpChipBtn"); }
+    public static String statusGeneratingWarp(boolean ar) { return statusGeneratingWarp(toLang(ar)); }
+    public static String statusGeneratingWarp(String lang) { return WgLocale.get(lang, "statusGeneratingWarp"); }
+    public static String toastQuickWarpConnected(boolean ar, boolean createdNew, int port) { return toastQuickWarpConnected(toLang(ar), createdNew, port); }
+    public static String toastQuickWarpConnected(String lang, boolean createdNew, int port) {
+        return WgLocale.format(lang, createdNew ? "toastQuickWarpCreated" : "toastQuickWarpConnected", iso(lang, "127.0.0.1:" + port));
+    }
+    public static String awgPresetQuic15Btn(boolean ar) { return awgPresetQuic15Btn(toLang(ar)); }
+    public static String awgPresetQuic15Btn(String lang) { return WgLocale.get(lang, "awgPresetQuic15Btn"); }
+    public static String awgPresetOffBtn(boolean ar) { return awgPresetOffBtn(toLang(ar)); }
+    public static String awgPresetOffBtn(String lang) { return WgLocale.get(lang, "awgPresetOffBtn"); }
+    public static String awgRawToggleLabel(boolean ar, boolean expanded) { return awgRawToggleLabel(toLang(ar), expanded); }
+    public static String awgRawToggleLabel(String lang, boolean expanded) { return WgLocale.get(lang, expanded ? "awgRawToggleExpanded" : "awgRawToggleCollapsed"); }
+    public static String labelAwgI1(boolean ar) { return labelAwgI1(toLang(ar)); }
+    public static String labelAwgI1(String lang) { return WgLocale.get(lang, "labelAwgI1"); }
+    public static String labelAwgReserved(boolean ar) { return labelAwgReserved(toLang(ar)); }
+    public static String labelAwgReserved(String lang) { return WgLocale.get(lang, "labelAwgReserved"); }
+    public static String awgPresetVanillaBtn(boolean ar) { return awgPresetVanillaBtn(toLang(ar)); }
+    public static String awgPresetVanillaBtn(String lang) { return WgLocale.get(lang, "awgPresetVanillaBtn"); }
+    public static String awgClearBtn(boolean ar) { return awgClearBtn(toLang(ar)); }
+    public static String awgClearBtn(String lang) { return WgLocale.get(lang, "awgClearBtn"); }
+    public static String labelAwgJc(boolean ar) { return labelAwgJc(toLang(ar)); }
+    public static String labelAwgJc(String lang) { return WgLocale.get(lang, "labelAwgJc"); }
+    public static String labelAwgJmin(boolean ar) { return labelAwgJmin(toLang(ar)); }
+    public static String labelAwgJmin(String lang) { return WgLocale.get(lang, "labelAwgJmin"); }
+    public static String labelAwgJmax(boolean ar) { return labelAwgJmax(toLang(ar)); }
+    public static String labelAwgJmax(String lang) { return WgLocale.get(lang, "labelAwgJmax"); }
+    public static String labelAwgS1(boolean ar) { return labelAwgS1(toLang(ar)); }
+    public static String labelAwgS1(String lang) { return WgLocale.get(lang, "labelAwgS1"); }
+    public static String labelAwgS2(boolean ar) { return labelAwgS2(toLang(ar)); }
+    public static String labelAwgS2(String lang) { return WgLocale.get(lang, "labelAwgS2"); }
+    public static String labelAwgS3(boolean ar) { return labelAwgS3(toLang(ar)); }
+    public static String labelAwgS3(String lang) { return WgLocale.get(lang, "labelAwgS3"); }
+    public static String labelAwgS4(boolean ar) { return labelAwgS4(toLang(ar)); }
+    public static String labelAwgS4(String lang) { return WgLocale.get(lang, "labelAwgS4"); }
+    public static String labelAwgH1(boolean ar) { return labelAwgH1(toLang(ar)); }
+    public static String labelAwgH1(String lang) { return WgLocale.get(lang, "labelAwgH1"); }
+    public static String labelAwgH2(boolean ar) { return labelAwgH2(toLang(ar)); }
+    public static String labelAwgH2(String lang) { return WgLocale.get(lang, "labelAwgH2"); }
+    public static String labelAwgH3(boolean ar) { return labelAwgH3(toLang(ar)); }
+    public static String labelAwgH3(String lang) { return WgLocale.get(lang, "labelAwgH3"); }
+    public static String labelAwgH4(boolean ar) { return labelAwgH4(toLang(ar)); }
+    public static String labelAwgH4(String lang) { return WgLocale.get(lang, "labelAwgH4"); }
+
+    public static String copyConfBtn(boolean ar) { return copyConfBtn(toLang(ar)); }
+    public static String copyConfBtn(String lang) { return WgLocale.get(lang, "copyConfBtn"); }
+    public static String showQrBtn(boolean ar) { return showQrBtn(toLang(ar)); }
+    public static String showQrBtn(String lang) { return WgLocale.get(lang, "showQrBtn"); }
+    public static String qrModalTitle(boolean ar, String profileName) { return qrModalTitle(toLang(ar), profileName); }
+    public static String qrModalTitle(String lang, String profileName) {
+        String clean = localizeProfileName(profileName, lang);
+        return clean.isEmpty() ? WgLocale.get(lang, "qrModalTitleEmpty") : WgLocale.format(lang, "qrModalTitle", clean);
+    }
+    public static String qrModalHint(boolean ar) { return qrModalHint(toLang(ar)); }
+    public static String qrModalHint(String lang) { return WgLocale.get(lang, "qrModalHint"); }
+    public static String deleteProfileBtn(boolean ar) { return deleteProfileBtn(toLang(ar)); }
+    public static String deleteProfileBtn(String lang) { return WgLocale.get(lang, "deleteProfileBtn"); }
+    public static String closeBtn(boolean ar) { return closeBtn(toLang(ar)); }
+    public static String closeBtn(String lang) { return WgLocale.get(lang, "closeBtn"); }
+    public static String saveChangesBtn(boolean ar) { return saveChangesBtn(toLang(ar)); }
+    public static String saveChangesBtn(String lang) { return WgLocale.get(lang, "saveChangesBtn"); }
+
+    public static String toastSaved(boolean ar) { return toastSaved(toLang(ar)); }
+    public static String toastSaved(String lang) { return WgLocale.get(lang, "toastSaved"); }
+    public static String toastImportedConf(boolean ar) { return toastImportedConf(toLang(ar)); }
+    public static String toastImportedConf(String lang) { return WgLocale.get(lang, "toastImportedConf"); }
+    public static String toastImportedNamedProfile(boolean ar, String profileName) { return toastImportedNamedProfile(toLang(ar), profileName); }
+    public static String toastImportedNamedProfile(String lang, String profileName) {
+        String clean = localizeProfileName(profileName, lang);
+        return clean.isEmpty() ? toastImportedConf(lang) : WgLocale.format(lang, "toastImportedNamedProfile", clean);
+    }
+    public static String toastCreatedNewProfile(boolean ar, String profileName) { return toastCreatedNewProfile(toLang(ar), profileName); }
+    public static String toastCreatedNewProfile(String lang, String profileName) { return WgLocale.format(lang, "toastCreatedNewProfile", localizeProfileName(profileName, lang)); }
+    public static String toastSelectedProfile(boolean ar, String profileName) { return toastSelectedProfile(toLang(ar), profileName); }
+    public static String toastSelectedProfile(String lang, String profileName) { return WgLocale.format(lang, "toastSelectedProfile", localizeProfileName(profileName, lang)); }
+    public static String toastSwitchedProfile(boolean ar, String profileName, int port) { return toastSwitchedProfile(toLang(ar), profileName, port); }
+    public static String toastSwitchedProfile(String lang, String profileName, int port) {
+        return WgLocale.format(lang, "toastSwitchedProfile", localizeProfileName(profileName, lang), iso(lang, "127.0.0.1:" + port));
+    }
+    public static String toastFailoverSwitched(boolean ar, String profileName) { return toastFailoverSwitched(toLang(ar), profileName); }
+    public static String toastFailoverSwitched(String lang, String profileName) { return WgLocale.format(lang, "toastFailoverSwitched", localizeProfileName(profileName, lang)); }
+    public static String toastPingWinner(boolean ar, String profileName, int ms) { return toastPingWinner(toLang(ar), profileName, ms); }
+    public static String toastPingWinner(String lang, String profileName, int ms) { return WgLocale.format(lang, "toastPingWinner", localizeProfileName(profileName, lang), ms); }
+    public static String toastOptimalMtuFound(boolean ar, int mtu) { return toastOptimalMtuFound(toLang(ar), mtu); }
+    public static String toastOptimalMtuFound(String lang, int mtu) { return WgLocale.format(lang, "toastOptimalMtuFound", mtu); }
+    public static String toastAwgPresetApplied(boolean ar) { return toastAwgPresetApplied(toLang(ar)); }
+    public static String toastAwgPresetApplied(String lang) { return WgLocale.get(lang, "toastAwgPresetApplied"); }
+    public static String toastAwgCleared(boolean ar) { return toastAwgCleared(toLang(ar)); }
+    public static String toastAwgCleared(String lang) { return WgLocale.get(lang, "toastAwgCleared"); }
+    public static String toastCopiedConf(boolean ar) { return toastCopiedConf(toLang(ar)); }
+    public static String toastCopiedConf(String lang) { return WgLocale.get(lang, "toastCopiedConf"); }
+    public static String toastExportedBackup(boolean ar, int count) { return toastExportedBackup(toLang(ar), count); }
+    public static String toastExportedBackup(String lang, int count) { return WgLocale.format(lang, "toastExportedBackup", count); }
+    public static String toastRestoredBackup(boolean ar, int count) { return toastRestoredBackup(toLang(ar), count); }
+    public static String toastRestoredBackup(String lang, int count) { return WgLocale.format(lang, "toastRestoredBackup", count); }
+    public static String toastDeletedProfile(boolean ar) { return toastDeletedProfile(toLang(ar)); }
+    public static String toastDeletedProfile(String lang) { return WgLocale.get(lang, "toastDeletedProfile"); }
+    public static String toastConnected(boolean ar, int port) { return toastConnected(toLang(ar), port); }
+    public static String toastConnected(String lang, int port) { return WgLocale.format(lang, "toastConnected", iso(lang, "127.0.0.1:" + port)); }
+    public static String channelInviteNotice(boolean ar) { return channelInviteNotice(toLang(ar)); }
+    public static String channelInviteNotice(String lang) { return WgLocale.get(lang, "channelInviteNotice"); }
+    public static String toastDisconnected(boolean ar) { return toastDisconnected(toLang(ar)); }
+    public static String toastDisconnected(String lang) { return WgLocale.get(lang, "toastDisconnected"); }
+
+    public static String launcherStatusHeading(boolean ar) { return launcherStatusHeading(toLang(ar)); }
+    public static String launcherStatusHeading(String lang) { return WgLocale.get(lang, "launcherStatusHeading"); }
+    public static String launcherGuideHeading(boolean ar) { return launcherGuideHeading(toLang(ar)); }
+    public static String launcherGuideHeading(String lang) { return WgLocale.get(lang, "launcherGuideHeading"); }
+    public static String[] launcherSteps(boolean ar) { return launcherSteps(toLang(ar)); }
+    public static String[] launcherSteps(String lang) {
         return new String[]{
-                "1. Enable this module for Telegram, Plus Messenger, Telegraph, AyuGram, Web, or Telegram X in LSPosed or LSPatch.",
-                "2. Open Telegram and go to Settings, Data and Storage, then Proxy Settings.",
-                "3. Tap the WireGuard button at the bottom corner to start 1-Tap Free WARP, import a config file, or enable DPI bypass.",
-                "4. Run Verify route & calls to confirm your exit IP and voice/video call relay readiness."
+                WgLocale.get(lang, "launcherStep1"),
+                WgLocale.get(lang, "launcherStep2"),
+                WgLocale.get(lang, "launcherStep3"),
+                WgLocale.get(lang, "launcherStep4")
         };
     }
-
-    public static String launcherOpenConfigBtn(boolean ar) {
-        return ar ? "إدارة الخوادم وفحص النفق" : "Manage profiles & test tunnel";
-    }
-
-    public static String launcherManageSecondaryBtn(boolean ar) {
-        return ar ? "إدارة الخوادم أو استيراد ملف" : "Manage profiles or import file";
-    }
-
-    public static String readinessHeading(boolean ar) {
-        return ar ? "حالة الجاهزية والتشغيل" : "Readiness & setup status";
-    }
-
-    public static String readinessItemServer(boolean ar, boolean configured) {
-        if (ar) {
-            return configured ? "١. الخادم: مُعدّ وجاهز" : "١. الخادم: غير مُعدّ بعد";
-        }
-        return configured ? "1. Server profile: Configured" : "1. Server profile: Not configured";
-    }
-
-    public static String readinessItemHook(boolean ar, String hookedPkg) {
+    public static String launcherOpenConfigBtn(boolean ar) { return launcherOpenConfigBtn(toLang(ar)); }
+    public static String launcherOpenConfigBtn(String lang) { return WgLocale.get(lang, "launcherOpenConfigBtn"); }
+    public static String launcherManageSecondaryBtn(boolean ar) { return launcherManageSecondaryBtn(toLang(ar)); }
+    public static String launcherManageSecondaryBtn(String lang) { return WgLocale.get(lang, "launcherManageSecondaryBtn"); }
+    public static String readinessHeading(boolean ar) { return readinessHeading(toLang(ar)); }
+    public static String readinessHeading(String lang) { return WgLocale.get(lang, "readinessHeading"); }
+    public static String readinessItemServer(boolean ar, boolean configured) { return readinessItemServer(toLang(ar), configured); }
+    public static String readinessItemServer(String lang, boolean configured) { return WgLocale.get(lang, configured ? "readinessServerOk" : "readinessServerMissing"); }
+    public static String readinessItemHook(boolean ar, String hookedPkg) { return readinessItemHook(toLang(ar), hookedPkg); }
+    public static String readinessItemHook(String lang, String hookedPkg) {
         boolean hasPkg = hookedPkg != null && !hookedPkg.trim().isEmpty();
-        if (ar) {
-            return hasPkg
-                    ? ("٢. التكامل مع تيليجرام: مفعّل (" + ltr(hookedPkg.trim()) + ")")
-                    : "٢. التكامل مع تيليجرام: بانتظار التفعيل من أداة الدمج";
-        }
-        return hasPkg
-                ? ("2. Telegram integration: Active (" + hookedPkg.trim() + ")")
-                : "2. Telegram integration: Enable in LSPosed or LSPatch";
+        return hasPkg ? WgLocale.format(lang, "readinessHookOk", iso(lang, hookedPkg.trim())) : WgLocale.get(lang, "readinessHookMissing");
     }
-
-    public static String readinessItemHandshake(boolean ar, int stateCode) {
+    public static String readinessItemHandshake(boolean ar, int stateCode) { return readinessItemHandshake(toLang(ar), stateCode); }
+    public static String readinessItemHandshake(String lang, int stateCode) {
         switch (stateCode) {
-            case 2:
-                return ar ? "٣. حالة المصافحة: متصل ومُتحقّق" : "3. Tunnel state: Connected & verified";
-            case 1:
-                return ar ? "٣. حالة المصافحة: جارٍ إتمام المصافحة..." : "3. Tunnel state: Establishing handshake...";
-            case 3:
-                return ar ? "٣. حالة المصافحة: الخادم لا يستجيب" : "3. Tunnel state: Server unresponsive";
-            default:
-                return ar ? "٣. حالة المصافحة: متوقف" : "3. Tunnel state: Disconnected";
+            case 2: return WgLocale.get(lang, "readinessHsConnected");
+            case 1: return WgLocale.get(lang, "readinessHsEstablishing");
+            case 3: return WgLocale.get(lang, "readinessHsStalled");
+            default: return WgLocale.get(lang, "readinessHsStopped");
         }
     }
+    public static String launcherStepsToggleBtn(boolean ar, boolean expanded) { return launcherStepsToggleBtn(toLang(ar), expanded); }
+    public static String launcherStepsToggleBtn(String lang, boolean expanded) { return WgLocale.get(lang, expanded ? "launcherStepsExpanded" : "launcherStepsCollapsed"); }
 
-    public static String launcherStepsToggleBtn(boolean ar, boolean expanded) {
-        if (ar) {
-            return expanded ? "إخفاء خطوات التفعيل" : "عرض خطوات التفعيل";
-        }
-        return expanded ? "Hide setup guide" : "Show setup guide";
+    public static String cleanCacheBtn(boolean ar, boolean busy) { return cleanCacheBtn(toLang(ar), busy); }
+    public static String cleanCacheBtn(String lang, boolean busy) { return WgLocale.get(lang, busy ? "cleanCacheBusy" : "cleanCacheBtn"); }
+    public static String cleanHostCacheBtn(boolean ar, boolean busy) { return cleanHostCacheBtn(toLang(ar), busy); }
+    public static String cleanHostCacheBtn(String lang, boolean busy) { return WgLocale.get(lang, busy ? "cleanHostCacheBusy" : "cleanHostCacheBtn"); }
+    public static String cleanAllClientsCacheBtn(boolean ar, boolean busy) { return cleanAllClientsCacheBtn(toLang(ar), busy); }
+    public static String cleanAllClientsCacheBtn(String lang, boolean busy) { return WgLocale.get(lang, busy ? "cleanAllCacheBusy" : "cleanAllCacheBtn"); }
+    public static String toastCacheCleaned(boolean ar, long freedBytes, int filesDeleted) { return toastCacheCleaned(toLang(ar), freedBytes, filesDeleted); }
+    public static String toastCacheCleaned(String lang, long freedBytes, int filesDeleted) {
+        return freedBytes > 0L ? WgLocale.format(lang, "toastCacheCleanedFreed", formatBytes(lang, freedBytes)) : WgLocale.get(lang, "toastCacheCleanedAlready");
     }
-
-    public static String cleanCacheBtn(boolean ar, boolean busy) {
-        if (busy) {
-            return ar ? "جارٍ تنظيف المؤقتات..." : "Cleaning cache...";
-        }
-        return ar ? "تنظيف الملفات المؤقتة" : "Clean temporary cache";
-    }
-
-    public static String cleanHostCacheBtn(boolean ar, boolean busy) {
-        if (busy) {
-            return ar ? "جارٍ تنظيف كاش هذا التطبيق..." : "Cleaning this app cache...";
-        }
-        return ar ? "تنظيف كاش هذا التطبيق فقط" : "Clean this app cache only";
-    }
-
-    public static String cleanAllClientsCacheBtn(boolean ar, boolean busy) {
-        if (busy) {
-            return ar ? "جارٍ تنظيف جميع نسخ تيليجرام..." : "Cleaning all linked apps...";
-        }
-        return ar ? "تنظيف كاش جميع نسخ تيليجرام" : "Clean cache across all Telegram apps";
-    }
-
-    public static String toastCacheCleaned(boolean ar, long freedBytes, int filesDeleted) {
-        if (freedBytes > 0L) {
-            String sz = formatBytes(ar, freedBytes);
-            return ar
-                    ? ("تم تحرير " + sz + " وتفريغ الذاكرة المؤقتة لهذا التطبيق")
-                    : ("Freed " + sz + " and trimmed this app memory caches");
-        }
-        return ar
-                ? "تم تفريغ الذاكرة المؤقتة لهذا التطبيق (التخزين نظيف بالفعل)"
-                : "This app memory caches trimmed (temporary storage already clean)";
-    }
-
-    public static String toastEcosystemCacheCleaned(boolean ar, long freedBytes, int filesDeleted, int clientsTargeted) {
+    public static String toastEcosystemCacheCleaned(boolean ar, long freedBytes, int filesDeleted, int clientsTargeted) { return toastEcosystemCacheCleaned(toLang(ar), freedBytes, filesDeleted, clientsTargeted); }
+    public static String toastEcosystemCacheCleaned(String lang, long freedBytes, int filesDeleted, int clientsTargeted) {
         if (freedBytes > 0L || filesDeleted > 0) {
-            String sz = formatBytes(ar, freedBytes);
-            return ar
-                    ? ("تم تنظيف " + clientsTargeted + " من نسخ تيليجرام وتحرير " + sz + " (" + filesDeleted + " ملف)")
-                    : ("Cleaned " + clientsTargeted + " Telegram apps, freed " + sz + " (" + filesDeleted + " files)");
+            return WgLocale.format(lang, "toastEcoCleanedFreed", clientsTargeted, formatBytes(lang, freedBytes), filesDeleted);
         }
-        return ar
-                ? ("تم إرسال تنظيف الذاكرة لجميع نسخ تيليجرام (" + clientsTargeted + ") - التخزين نظيف بالفعل")
-                : ("Trimmed memory caches across all " + clientsTargeted + " Telegram apps (storage already clean)");
+        return WgLocale.format(lang, "toastEcoCleanedAlready", clientsTargeted);
     }
 
-    public static String inDialogPendingApprovalTitle(boolean ar) {
-        return ar ? "يتطلب اعتماد هذا التطبيق أول\u064B\u0627" : "Client approval required to sync & connect";
-    }
+    public static String inDialogPendingApprovalTitle(boolean ar) { return inDialogPendingApprovalTitle(toLang(ar)); }
+    public static String inDialogPendingApprovalTitle(String lang) { return WgLocale.get(lang, "inDialogPendingApprovalTitle"); }
+    public static String inDialogPendingApprovalBody(boolean ar) { return inDialogPendingApprovalBody(toLang(ar)); }
+    public static String inDialogPendingApprovalBody(String lang) { return WgLocale.get(lang, "inDialogPendingApprovalBody"); }
+    public static String openCompanionBtn(boolean ar) { return openCompanionBtn(toLang(ar)); }
+    public static String openCompanionBtn(String lang) { return WgLocale.get(lang, "openCompanionBtn"); }
 
-    public static String inDialogPendingApprovalBody(boolean ar) {
-        return ar
-                ? "افتح تطبيق وايرجارد بلس واضغط «اعتماد التطبيق» ليرث جميع الإعدادات ويتصل فور\u064B\u0627."
-                : "Open the WireGuard Plus companion app and tap \"Approve client\" so this Telegram app inherits all profiles and connects.";
-    }
-
-    public static String openCompanionBtn(boolean ar) {
-        return ar ? "فتح وايرجارد بلس للاعتماد" : "Open WireGuard Plus to Approve";
-    }
-
-    public static String hybridHeading(boolean ar) {
-        return ar ? "تحسين الاستقرار بالخلفية (اختياري)" : "Background stability (optional)";
-    }
-
-    public static String hybridToggleCardBtn(boolean ar, boolean expanded) {
-        if (ar) {
-            return expanded ? "إخفاء خيارات الاستقرار المتقدمة" : "إعدادات الاستقرار المتقدمة";
-        }
-        return expanded ? "Hide advanced stability options" : "Advanced stability options";
-    }
-
-    public static String hybridOptionalNote(boolean ar) {
-        return ar
-                ? "اختياري للمتقدمين: التطبيق يعمل بشكل كامل بدون تفعيل هذا القسم."
-                : "Optional setting: the app works fully without enabling this section.";
-    }
-
-    public static String hybridTierLabel(boolean ar, ContinuityBridgeManager.ContinuityTier tier) {
-        ContinuityBridgeManager.ContinuityTier safe = tier != null
-                ? tier
-                : ContinuityBridgeManager.ContinuityTier.STANDARD_FGS;
+    public static String hybridHeading(boolean ar) { return hybridHeading(toLang(ar)); }
+    public static String hybridHeading(String lang) { return WgLocale.get(lang, "hybridHeading"); }
+    public static String hybridToggleCardBtn(boolean ar, boolean expanded) { return hybridToggleCardBtn(toLang(ar), expanded); }
+    public static String hybridToggleCardBtn(String lang, boolean expanded) { return WgLocale.get(lang, expanded ? "hybridToggleExpanded" : "hybridToggleCollapsed"); }
+    public static String hybridOptionalNote(boolean ar) { return hybridOptionalNote(toLang(ar)); }
+    public static String hybridOptionalNote(String lang) { return WgLocale.get(lang, "hybridOptionalNote"); }
+    public static String hybridTierLabel(boolean ar, ContinuityBridgeManager.ContinuityTier tier) { return hybridTierLabel(toLang(ar), tier); }
+    public static String hybridTierLabel(String lang, ContinuityBridgeManager.ContinuityTier tier) {
+        ContinuityBridgeManager.ContinuityTier safe = tier != null ? tier : ContinuityBridgeManager.ContinuityTier.STANDARD_FGS;
         switch (safe) {
-            case HYBRID_FULL:
-                return ar
-                        ? "الحماية الدائمة نشطة (بدون إشعار)"
-                        : "Always-on protection active (no notification)";
-            case PRIVILEGED_ONLY:
-                return ar
-                        ? "الحماية الخلفية نشطة (بدون إشعار)"
-                        : "Background protection active (no notification)";
-            case LISTENER_BOOT_GUARD:
-                return ar
-                        ? "التشغيل التلقائي الصامت نشط (بدون إشعار)"
-                        : "Silent auto-start active (no notification)";
+            case HYBRID_FULL: return WgLocale.get(lang, "hybridTierFull");
+            case PRIVILEGED_ONLY: return WgLocale.get(lang, "hybridTierPriv");
+            case LISTENER_BOOT_GUARD: return WgLocale.get(lang, "hybridTierListener");
             case STANDARD_FGS:
-            default:
-                return ar
-                        ? "الوضع العادي (بإشعار النظام)"
-                        : "Standard mode (system notification)";
+            default: return WgLocale.get(lang, "hybridTierStandard");
         }
     }
-
-    public static String hybridDetailLine(boolean ar, ContinuityBridgeManager.StealthSnapshot snap) {
-        if (snap == null) {
-            return ar
-                    ? "حالة الحماية: قيد التحقق"
-                    : "Protection status: checking";
-        }
-        String stabilityPart;
-        if (snap.rootActive) {
-            stabilityPart = ar ? "صلاحيات النظام الكاملة: مفعّلة" : "Full system access: active";
-        } else if (snap.daemonActive || snap.selfPrivileged) {
-            stabilityPart = ar ? "استقرار الخلفية: مفعّل وجاهز" : "Background stability: active";
-        } else if (snap.builtinAdbPaired) {
-            stabilityPart = ar ? "التفعيل محفوظ: قيد التشغيل التلقائي" : "Setup saved: activating automatically";
-        } else {
-            stabilityPart = ar ? "الإعداد السريع: يحتاج تفعيلًا لمرة واحدة" : "Quick setup: one-time activation needed";
-        }
-        String autoStartPart;
-        if (snap.listenerConnected) {
-            autoStartPart = ar ? "التشغيل التلقائي: نشط" : "Auto-start: active";
-        } else if (snap.listenerEnabled) {
-            autoStartPart = ar ? "التشغيل التلقائي: جاهز" : "Auto-start: ready";
-        } else {
-            autoStartPart = ar ? "التشغيل التلقائي: غير مفعّل" : "Auto-start: off";
-        }
-        return stabilityPart + " • " + autoStartPart;
+    public static String hybridDetailLine(boolean ar, ContinuityBridgeManager.StealthSnapshot snap) { return hybridDetailLine(toLang(ar), snap); }
+    public static String hybridDetailLine(String lang, ContinuityBridgeManager.StealthSnapshot snap) {
+        if (snap == null) return WgLocale.get(lang, "hybridDetailChecking");
+        String stabKey = snap.rootActive ? "hybridStabRoot"
+                : ((snap.daemonActive || snap.selfPrivileged) ? "hybridStabDaemon"
+                : (snap.builtinAdbPaired ? "hybridStabPaired" : "hybridStabNeeded"));
+        String autoKey = snap.listenerConnected ? "hybridAutoActive"
+                : (snap.listenerEnabled ? "hybridAutoReady" : "hybridAutoOff");
+        return WgLocale.get(lang, stabKey) + " • " + WgLocale.get(lang, autoKey);
     }
+    public static String hybridStealthToggleTitle(boolean ar) { return hybridStealthToggleTitle(toLang(ar)); }
+    public static String hybridStealthToggleTitle(String lang) { return WgLocale.get(lang, "hybridStealthToggleTitle"); }
+    public static String hybridMobileTcpToggleTitle(boolean ar) { return hybridMobileTcpToggleTitle(toLang(ar)); }
+    public static String hybridMobileTcpToggleTitle(String lang) { return WgLocale.get(lang, "hybridMobileTcpToggleTitle"); }
+    public static String hybridActionOneTimeSetup(boolean ar) { return hybridActionOneTimeSetup(toLang(ar)); }
+    public static String hybridActionOneTimeSetup(String lang) { return WgLocale.get(lang, "hybridActionOneTimeSetup"); }
+    public static String hybridActionActivateNow(boolean ar) { return hybridActionActivateNow(toLang(ar)); }
+    public static String hybridActionActivateNow(String lang) { return WgLocale.get(lang, "hybridActionActivateNow"); }
+    public static String hybridActionOpenListenerSettings(boolean ar) { return hybridActionOpenListenerSettings(toLang(ar)); }
+    public static String hybridActionOpenListenerSettings(String lang) { return WgLocale.get(lang, "hybridActionOpenListenerSettings"); }
+    public static String hybridHelperNote(boolean ar) { return hybridHelperNote(toLang(ar)); }
+    public static String hybridHelperNote(String lang) { return WgLocale.get(lang, "hybridHelperNote"); }
+    public static String hybridAppliedToast(boolean ar, boolean protectedNow) { return hybridAppliedToast(toLang(ar), protectedNow); }
+    public static String hybridAppliedToast(String lang, boolean protectedNow) { return WgLocale.get(lang, protectedNow ? "hybridAppliedProtected" : "hybridAppliedUpdated"); }
+    public static String hybridPairingHintToast(boolean ar) { return hybridPairingHintToast(toLang(ar)); }
+    public static String hybridPairingHintToast(String lang) { return WgLocale.get(lang, "hybridPairingHintToast"); }
 
-    public static String hybridStealthToggleTitle(boolean ar) {
-        return ar
-                ? "العمل بالخلفية بصمت بدون إشعار"
-                : "Run silently in background without notification";
-    }
+    public static String adbPairingChannelName(boolean ar) { return adbPairingChannelName(toLang(ar)); }
+    public static String adbPairingChannelName(String lang) { return WgLocale.get(lang, "adbPairingChannelName"); }
+    public static String adbPairingNotifTitle(boolean ar, int discoveredPort) { return adbPairingNotifTitle(toLang(ar), discoveredPort); }
+    public static String adbPairingNotifTitle(String lang, int discoveredPort) { return WgLocale.get(lang, discoveredPort > 0 ? "adbPairingNotifReady" : "adbPairingNotifPreparing"); }
+    public static String adbPairingNotifBody(boolean ar) { return adbPairingNotifBody(toLang(ar)); }
+    public static String adbPairingNotifBody(String lang) { return WgLocale.get(lang, "adbPairingNotifBody"); }
+    public static String adbPairingActionReply(boolean ar) { return adbPairingActionReply(toLang(ar)); }
+    public static String adbPairingActionReply(String lang) { return WgLocale.get(lang, "adbPairingActionReply"); }
+    public static String adbPairingHint(boolean ar) { return adbPairingHint(toLang(ar)); }
+    public static String adbPairingHint(String lang) { return WgLocale.get(lang, "adbPairingHint"); }
+    public static String adbPairingCancel(boolean ar) { return adbPairingCancel(toLang(ar)); }
+    public static String adbPairingCancel(String lang) { return WgLocale.get(lang, "adbPairingCancel"); }
+    public static String adbPairingResultToast(boolean ar, boolean ok) { return adbPairingResultToast(toLang(ar), ok); }
+    public static String adbPairingResultToast(String lang, boolean ok) { return WgLocale.get(lang, ok ? "adbPairingOkToast" : "adbPairingFailToast"); }
 
-    public static String hybridMobileTcpToggleTitle(boolean ar) {
-        return ar
-                ? "استمرار الحماية التلقائية على بيانات الهاتف"
-                : "Keep automatic protection active on Mobile Data";
-    }
+    public static String localizedCountryName(String isoCode, boolean ar) { return localizedCountryName(isoCode, toLang(ar)); }
+    public static String localizedCountryName(String isoCode, String lang) { return WgLocale.countryName(lang, isoCode); }
 
-    public static String hybridActionOneTimeSetup(boolean ar) {
-        return ar ? "تفعيل الحماية المتقدمة لمرة واحدة" : "One-time protection setup";
-    }
-
-    public static String hybridActionActivateNow(boolean ar) {
-        return ar ? "تنشيط الحماية واستثناءات البطارية الآن" : "Activate protection & battery exemptions";
-    }
-
-    public static String hybridActionOpenListenerSettings(boolean ar) {
-        return ar ? "منح صلاحية التشغيل التلقائي بالخلفية" : "Enable background auto-start permission";
-    }
-
-    public static String hybridHelperNote(boolean ar) {
-        return ar
-                ? "يُفعّل لمرة واحدة فقط برمز من ٦ أرقام، وبعدها يستمر الاتصال تلقائيًا عند إعادة التشغيل وعلى الوايفاي وبيانات الهاتف بدون أي إشعارات دائمة."
-                : "Set up once with a 6-digit code so your connection stays protected across reboots, Wi-Fi, and Mobile Data with zero ongoing notifications.";
-    }
-
-    public static String hybridAppliedToast(boolean ar, boolean protectedNow) {
-        if (ar) {
-            return protectedNow
-                    ? "تم تفعيل الحماية الصامتة بنجاح"
-                    : "تم تحديث حالة الحماية";
-        }
-        return protectedNow
-                ? "Silent protection enabled"
-                : "Protection status updated";
-    }
-
-    public static String hybridPairingHintToast(boolean ar) {
-        return ar
-                ? "فعّل تصحيح الأخطاء اللاسلكي من خيارات المطور ثم أدخل الرمز داخل الإشعار"
-                : "Enable Wireless debugging in Developer options, then enter the 6-digit code in the notification.";
-    }
-
-    public static String adbPairingChannelName(boolean ar) {
-        return ar ? "تفعيل الحماية لمرة واحدة" : "One-time protection setup";
-    }
-
-    public static String adbPairingNotifTitle(boolean ar, int discoveredPort) {
-        if (ar) {
-            return discoveredPort > 0
-                    ? "جاهز لإدخال رمز التفعيل"
-                    : "جاري التحضير للربط اللاسلكي...";
-        }
-        return discoveredPort > 0
-                ? "Ready for setup code"
-                : "Preparing wireless pairing...";
-    }
-
-    public static String adbPairingNotifBody(boolean ar) {
-        return ar
-                ? "افتح إقران الجهاز برمز الإقران ثم اضغط إدخال الرمز واكتب الأرقام الستة."
-                : "Open 'Pair device with pairing code', tap Enter code, and type the 6-digit code.";
-    }
-
-    public static String adbPairingActionReply(boolean ar) {
-        return ar ? "إدخال الرمز" : "Enter code";
-    }
-
-    public static String adbPairingHint(boolean ar) {
-        return ar ? "اكتب الأرقام الستة" : "6-digit code";
-    }
-
-    public static String adbPairingCancel(boolean ar) {
-        return ar ? "إغلاق" : "Cancel";
-    }
-
-    public static String adbPairingResultToast(boolean ar, boolean ok) {
-        if (ar) {
-            return ok
-                    ? "تم التفعيل بنجاح! الحماية الدائمة تعمل الآن بصمت"
-                    : "تعذر الإكمال، تأكد من الرمز وتفعيل تصحيح الأخطاء اللاسلكي";
-        }
-        return ok
-                ? "Setup complete! Permanent silent protection is now active."
-                : "Setup failed. Check the 6-digit code and ensure Wireless debugging is enabled.";
-    }
-
-    public static String localizedCountryName(String isoCode, boolean ar) {
-        if (isoCode == null || isoCode.trim().isEmpty()) {
-            return ar ? "غير معروف" : "Unknown";
-        }
-        String upper = isoCode.trim().toUpperCase(Locale.ROOT);
-        if (ar) {
-            String mapped = AR_COUNTRIES.get(upper);
-            if (mapped != null) {
-                return mapped;
-            }
-            String display = new Locale("", upper).getDisplayCountry(new Locale("ar"));
-            if (display != null && !display.trim().isEmpty() && !display.equalsIgnoreCase(upper)) {
-                return display;
-            }
-            return "دولة أخرى";
-        }
-        String displayEn = new Locale("", upper).getDisplayCountry(Locale.ENGLISH);
-        if (displayEn == null || displayEn.trim().isEmpty() || displayEn.equalsIgnoreCase(upper)) {
-            return upper;
-        }
-        return displayEn + " (" + upper + ")";
-    }
-
-    public static String localizeError(Throwable t, boolean ar) {
+    public static String localizeError(Throwable t, boolean ar) { return localizeError(t, toLang(ar)); }
+    public static String localizeError(Throwable t, String lang) {
         if (t instanceof WgException) {
             WgException we = (WgException) t;
-            return localizeErrorCode(we.code, we.detail, ar);
+            return localizeErrorCode(we.code, we.detail, lang);
         }
         String raw = t != null && t.getMessage() != null ? t.getMessage().trim() : "";
         String lower = raw.toLowerCase(Locale.ROOT);
-
-        if (lower.contains("amneziawg") || lower.contains("header range") || lower.contains("junk")) {
-            return ar
-                    ? "إعدادات تمويه الحزم غير صالحة. تحقق من الأرقام المدخلة أو اضغط مسح التمويه."
-                    : "Packet obfuscation values are invalid. Check numeric ranges or clear obfuscation fields.";
-        }
-        if (lower.contains("preshared key")) {
-            return ar
-                    ? "المفتاح المشترك المسبق غير صالح. تأكد من إدخاله كاملًا أو اتركه فارغًا."
-                    : "Preshared key is invalid. Enter a valid 32-byte key or leave it empty.";
-        }
-        if (lower.contains("private key")) {
-            return localizeErrorCode(ErrorCode.INVALID_KEY_FORMAT, "", ar);
-        }
-        if (lower.contains("public key")) {
-            return ar
-                    ? "المفتاح العام للخادم غير صالح. تأكد من نسخ المفتاح كاملًا."
-                    : "Peer public key is invalid. Enter a complete 44-char Base64 or 64-char hex key.";
-        }
-        if (lower.contains("address")) {
-            return ar
-                    ? "عنوان النفق الداخلي غير صالح. اكتبه بصيغة مثل " + ltr("10.14.0.2/16") + "."
-                    : "Tunnel address is invalid. Use CIDR format such as 10.14.0.2/16.";
-        }
-        if (lower.contains("dns")) {
-            return ar
-                    ? "عنوان خادم النطاقات غير صالح. استخدم عنوانًا رقميًا مثل " + ltr("1.1.1.1") + "."
-                    : "DNS server address is invalid. Enter an IP address such as 1.1.1.1.";
-        }
-        if (lower.contains("resolve endpoint") || lower.contains("unknownhost")) {
-            return ar
-                    ? "تعذّر الوصول إلى نطاق الخادم. فعّل الاستعلام المشفّر للنطاقات أو ضع عنوان الخادم الرقمي مباشرة."
-                    : "Could not resolve endpoint hostname. Enable encrypted DoH or enter a direct server IP.";
-        }
-        if (lower.contains("endpoint")) {
-            return ar
-                    ? "صيغة عنوان الخادم غير صحيحة. اكتبه بصيغة " + ltr("host.com:51820") + "."
-                    : "Endpoint format is invalid. Use host:port format such as host.com:51820.";
-        }
-        if (lower.contains("timeout") || lower.contains("timed out") || lower.contains("socks")) {
-            return ar
-                    ? "انتهت مهلة المصافحة مع الخادم. تحقق من المفاتيح أو جرّب تفعيل تمويه الحزم."
-                    : "Handshake timed out. Verify your keys or try enabling packet obfuscation.";
-        }
-        if (ar) {
-            return "تعذّر إتمام العملية. راجع بيانات الخادم وحاول مرة أخرى.";
-        }
-        return raw.isEmpty() ? "Operation failed. Check your configuration and try again." : raw;
+        if (lower.contains("amneziawg") || lower.contains("header range") || lower.contains("junk")) return WgLocale.get(lang, "errAmnezia");
+        if (lower.contains("preshared key")) return WgLocale.get(lang, "errPsk");
+        if (lower.contains("private key")) return localizeErrorCode(ErrorCode.INVALID_KEY_FORMAT, "", lang);
+        if (lower.contains("public key")) return WgLocale.get(lang, "errPubKey");
+        if (lower.contains("address")) return WgLocale.get(lang, "errAddress");
+        if (lower.contains("dns")) return WgLocale.get(lang, "errDns");
+        if (lower.contains("resolve endpoint") || lower.contains("unknownhost")) return WgLocale.get(lang, "errResolve");
+        if (lower.contains("endpoint")) return WgLocale.get(lang, "errEndpoint");
+        if (lower.contains("timeout") || lower.contains("timed out") || lower.contains("socks")) return WgLocale.get(lang, "errTimeout");
+        if (isRtl(lang)) return WgLocale.get(lang, "errGeneric");
+        return raw.isEmpty() ? WgLocale.get(lang, "errGeneric") : raw;
     }
 
-    private static String localizeErrorCode(ErrorCode code, String detail, boolean ar) {
+    private static String localizeErrorCode(ErrorCode code, String detail, String lang) {
         switch (code) {
-            case EMPTY_CLIPBOARD:
-                return ar
-                        ? "الحافظة فارغة. انسخ محتوى الإعدادات أولًا ثم أعد المحاولة."
-                        : "Clipboard is empty. Copy a WireGuard config or backup first, then try again.";
-            case INVALID_CONF:
-                return ar
-                        ? "لم يُعثر على بيانات وايرجارد صالحة في النص المختار."
-                        : "No valid WireGuard configuration fields were found.";
-            case FILE_READ_FAILED:
-                return ar
-                        ? "تعذّرت قراءة الملف أو الصورة المختارة."
-                        : "Could not read the selected file or image.";
-            case MISSING_PRIVATE_KEY:
-                return ar
-                        ? "أدخل المفتاح الخاص للواجهة قبل بدء الاتصال."
-                        : "Enter the interface private key before connecting.";
-            case MISSING_PUBLIC_KEY:
-                return ar
-                        ? "أدخل المفتاح العام للخادم قبل بدء الاتصال."
-                        : "Enter the peer public key before connecting.";
-            case MISSING_ENDPOINT:
-                return ar
-                        ? "أدخل عنوان الخادم والمنفذ مثل " + ltr("host.com:51820") + "."
-                        : "Enter the peer endpoint host and port (for example, host.com:51820).";
-            case MISSING_ADDRESS:
-                return ar
-                        ? "أدخل عنوان النفق الداخلي مثل " + ltr("10.0.0.2/32") + "."
-                        : "Enter the tunnel IP address (for example, 10.0.0.2/32).";
-            case INVALID_KEY_FORMAT:
-                return ar
-                        ? "صيغة المفتاح غير صحيحة. يجب أن يتكون من 44 محرفًا أو 64 محرفًا ست عشريًا."
-                        : "Invalid key encoding. Provide a 44-char Base64 or 64-char hex key.";
-            case INVALID_KEY_LENGTH:
-                return ar
-                        ? "طول المفتاح غير مكتمل (32 بايت مطلوب). تأكد من نسخ المفتاح كاملًا."
-                        : "Key length is incomplete (expected 32 bytes). Check that no characters are missing.";
-            case TUNNEL_STOPPED:
-                return ar
-                        ? "النفق غير متصل حاليًا. اضغط اتصال أولًا ثم أعد الفحص."
-                        : "Tunnel is disconnected. Tap Connect first, then verify.";
-            case NO_ACTIVE_PORT:
-                return ar
-                        ? "لا يوجد منفذ محلي نشط للنفق. أعد الاتصال وحاول ثانية."
-                        : "No active local proxy port found. Reconnect and try again.";
-            case VERIFY_ROUTE_FAILED:
-                return ar
-                        ? "لم تكتمل المصافحة عبر النفق خلال المهلة. تحقق من المفاتيح أو جرّب تفعيل تمويه الحزم."
-                        : "No traffic passed through the tunnel before timeout. Verify keys or enable packet obfuscation.";
-            case QR_NOT_FOUND:
-                return ar
-                        ? "لم يُعثر على رمز مربع واضح في الصورة المختارة."
-                        : "No readable QR code was found in the selected image.";
-            case QR_ENCODE_FAILED:
-                return ar
-                        ? "تعذّر إنشاء الرمز المربع. أكمل بيانات الخادم الأساسية أولًا."
-                        : "Could not generate QR code. Fill in the required server fields first.";
-            case BACKUP_INVALID:
-                return ar
-                        ? "النص المنسوخ في الحافظة ليس حزمة نسخ احتياطي صالحة للخوادم."
-                        : "Clipboard does not contain a valid multi-profile backup bundle.";
-            case PING_ALL_FAILED:
-                return ar
-                        ? "لم يستجب أي خادم محفوظ للمصافحة. تحقق من اتصال الإنترنت أو فعّل تمويه الحزم."
-                        : "None of the saved servers completed a handshake. Check your network or enable obfuscation.";
-            case MTU_DISCOVERY_FAILED:
-                return ar
-                        ? "تعذّر قياس حجم الرزمة عبر هذا الخادم. تأكد من صحة المفاتيح وعنوان الخادم."
-                        : "Could not probe path MTU through this server. Verify keys and endpoint reachability.";
+            case EMPTY_CLIPBOARD: return WgLocale.get(lang, "errCodeEmptyClipboard");
+            case INVALID_CONF: return WgLocale.get(lang, "errCodeInvalidConf");
+            case FILE_READ_FAILED: return WgLocale.get(lang, "errCodeFileRead");
+            case MISSING_PRIVATE_KEY: return WgLocale.get(lang, "errCodeMissingPrivKey");
+            case MISSING_PUBLIC_KEY: return WgLocale.get(lang, "errCodeMissingPubKey");
+            case MISSING_ENDPOINT: return WgLocale.get(lang, "errCodeMissingEndpoint");
+            case MISSING_ADDRESS: return WgLocale.get(lang, "errCodeMissingAddress");
+            case INVALID_KEY_FORMAT: return WgLocale.get(lang, "errCodeInvalidKeyFormat");
+            case INVALID_KEY_LENGTH: return WgLocale.get(lang, "errCodeInvalidKeyLen");
+            case TUNNEL_STOPPED: return WgLocale.get(lang, "errCodeTunnelStopped");
+            case NO_ACTIVE_PORT: return WgLocale.get(lang, "errCodeNoActivePort");
+            case VERIFY_ROUTE_FAILED: return WgLocale.get(lang, "errCodeVerifyRouteFailed");
+            case QR_NOT_FOUND: return WgLocale.get(lang, "errCodeQrNotFound");
+            case QR_ENCODE_FAILED: return WgLocale.get(lang, "errCodeQrEncode");
+            case BACKUP_INVALID: return WgLocale.get(lang, "errCodeBackupInvalid");
+            case PING_ALL_FAILED: return WgLocale.get(lang, "errCodePingAllFailed");
+            case MTU_DISCOVERY_FAILED: return WgLocale.get(lang, "errCodeMtuFailed");
             case NATIVE_BRIDGE_FAILED:
             default:
-                return ar
-                        ? "تعذّر تشغيل المحرك الأصلي داخل التطبيق. أعد فتح تيليجرام وحاول مجددًا."
-                        : ("Native tunnel engine failed to initialize" + (detail.isEmpty() ? "." : (": " + detail)));
+                if (detail == null || detail.isEmpty() || LANG_AR.equals(normalizeLang(lang))) {
+                    return WgLocale.get(lang, "errCodeNativeBridge");
+                }
+                return WgLocale.format(lang, "errCodeNativeBridgeDetail", iso(lang, detail));
         }
     }
 
-    public static String diagnosticsBtn(boolean ar) {
-        return ar ? "التشخيص والأخطاء" : "Diagnostics";
-    }
+    public static String diagnosticsBtn(boolean ar) { return diagnosticsBtn(toLang(ar)); }
+    public static String diagnosticsBtn(String lang) { return WgLocale.get(lang, "diagnosticsBtn"); }
+    public static String officialChannelBtn(boolean ar) { return officialChannelBtn(toLang(ar)); }
+    public static String officialChannelBtn(String lang) { return WgLocale.get(lang, "officialChannelBtn"); }
+    public static String diagnosticsTitle(boolean ar) { return diagnosticsTitle(toLang(ar)); }
+    public static String diagnosticsTitle(String lang) { return WgLocale.get(lang, "diagnosticsTitle"); }
+    public static String diagnosticsDesc(boolean ar) { return diagnosticsDesc(toLang(ar)); }
+    public static String diagnosticsDesc(String lang) { return WgLocale.get(lang, "diagnosticsDesc"); }
+    public static String diagnosticsCopyBtn(boolean ar) { return diagnosticsCopyBtn(toLang(ar)); }
+    public static String diagnosticsCopyBtn(String lang) { return WgLocale.get(lang, "diagnosticsCopyBtn"); }
+    public static String diagnosticsGithubBtn(boolean ar) { return diagnosticsGithubBtn(toLang(ar)); }
+    public static String diagnosticsGithubBtn(String lang) { return WgLocale.get(lang, "diagnosticsGithubBtn"); }
+    public static String diagnosticsClearBtn(boolean ar) { return diagnosticsClearBtn(toLang(ar)); }
+    public static String diagnosticsClearBtn(String lang) { return WgLocale.get(lang, "diagnosticsClearBtn"); }
+    public static String diagnosticsLoading(boolean ar) { return diagnosticsLoading(toLang(ar)); }
+    public static String diagnosticsLoading(String lang) { return WgLocale.get(lang, "diagnosticsLoading"); }
+    public static String diagnosticsEmpty(boolean ar) { return diagnosticsEmpty(toLang(ar)); }
+    public static String diagnosticsEmpty(String lang) { return WgLocale.get(lang, "diagnosticsEmpty"); }
+    public static String diagnosticsCopiedToast(boolean ar) { return diagnosticsCopiedToast(toLang(ar)); }
+    public static String diagnosticsCopiedToast(String lang) { return WgLocale.get(lang, "diagnosticsCopiedToast"); }
+    public static String diagnosticsGithubToast(boolean ar) { return diagnosticsGithubToast(toLang(ar)); }
+    public static String diagnosticsGithubToast(String lang) { return WgLocale.get(lang, "diagnosticsGithubToast"); }
+    public static String diagnosticsClearedToast(boolean ar) { return diagnosticsClearedToast(toLang(ar)); }
+    public static String diagnosticsClearedToast(String lang) { return WgLocale.get(lang, "diagnosticsClearedToast"); }
 
-    public static String officialChannelBtn(boolean ar) {
-        return ar
-                ? ("القناة الرسمية (" + ltr("@wgplus_official") + ")")
-                : "Official Channel (@wgplus_official)";
-    }
+    public static String backupPassphraseTitle(boolean ar, boolean isExport) { return backupPassphraseTitle(toLang(ar), isExport); }
+    public static String backupPassphraseTitle(String lang, boolean isExport) { return WgLocale.get(lang, isExport ? "backupPassphraseExportTitle" : "backupPassphraseImportTitle"); }
+    public static String backupPassphraseHint(boolean ar) { return backupPassphraseHint(toLang(ar)); }
+    public static String backupPassphraseHint(String lang) { return WgLocale.get(lang, "backupPassphraseHint"); }
+    public static String backupEncryptBtn(boolean ar) { return backupEncryptBtn(toLang(ar)); }
+    public static String backupEncryptBtn(String lang) { return WgLocale.get(lang, "backupEncryptBtn"); }
+    public static String backupDecryptBtn(boolean ar) { return backupDecryptBtn(toLang(ar)); }
+    public static String backupDecryptBtn(String lang) { return WgLocale.get(lang, "backupDecryptBtn"); }
+    public static String backupExportedEncryptedToast(boolean ar, int count) { return backupExportedEncryptedToast(toLang(ar), count); }
+    public static String backupExportedEncryptedToast(String lang, int count) { return WgLocale.format(lang, "backupExportedEncryptedToast", count); }
 
-    public static String diagnosticsTitle(boolean ar) {
-        return ar ? "تقرير التشخيص والإبلاغ عبر " + ltr("GitHub") : "Diagnostics & GitHub Issue Report";
-    }
+    public static String telemetryConsentTitle(boolean ar) { return telemetryConsentTitle(toLang(ar)); }
+    public static String telemetryConsentTitle(String lang) { return WgLocale.get(lang, "telemetryConsentTitle"); }
+    public static String telemetryConsentIntro(boolean ar) { return telemetryConsentIntro(toLang(ar)); }
+    public static String telemetryConsentIntro(String lang) { return WgLocale.get(lang, "telemetryConsentIntro"); }
+    public static String telemetryConsentPrivacyHeading(boolean ar) { return telemetryConsentPrivacyHeading(toLang(ar)); }
+    public static String telemetryConsentPrivacyHeading(String lang) { return WgLocale.get(lang, "telemetryConsentPrivacyHeading"); }
+    public static String telemetryConsentPointKeys(boolean ar) { return telemetryConsentPointKeys(toLang(ar)); }
+    public static String telemetryConsentPointKeys(String lang) { return WgLocale.get(lang, "telemetryConsentPointKeys"); }
+    public static String telemetryConsentPointNoPersonal(boolean ar) { return telemetryConsentPointNoPersonal(toLang(ar)); }
+    public static String telemetryConsentPointNoPersonal(String lang) { return WgLocale.get(lang, "telemetryConsentPointNoPersonal"); }
+    public static String telemetryConsentPointControl(boolean ar) { return telemetryConsentPointControl(toLang(ar)); }
+    public static String telemetryConsentPointControl(String lang) { return WgLocale.get(lang, "telemetryConsentPointControl"); }
+    public static String telemetryConsentAcceptBtn(boolean ar) { return telemetryConsentAcceptBtn(toLang(ar)); }
+    public static String telemetryConsentAcceptBtn(String lang) { return WgLocale.get(lang, "telemetryConsentAcceptBtn"); }
+    public static String telemetryConsentDeclineBtn(boolean ar) { return telemetryConsentDeclineBtn(toLang(ar)); }
+    public static String telemetryConsentDeclineBtn(String lang) { return WgLocale.get(lang, "telemetryConsentDeclineBtn"); }
+    public static String telemetryAutoSwitchLabel(boolean ar) { return telemetryAutoSwitchLabel(toLang(ar)); }
+    public static String telemetryAutoSwitchLabel(String lang) { return WgLocale.get(lang, "telemetryAutoSwitchLabel"); }
+    public static String telemetryAutoStatusSummary(boolean ar, boolean enabled) { return telemetryAutoStatusSummary(toLang(ar), enabled); }
+    public static String telemetryAutoStatusSummary(String lang, boolean enabled) { return WgLocale.get(lang, enabled ? "telemetryAutoOn" : "telemetryAutoOff"); }
+    public static String usageCounterSwitchLabel(boolean ar) { return usageCounterSwitchLabel(toLang(ar)); }
+    public static String usageCounterSwitchLabel(String lang) { return WgLocale.get(lang, "usageCounterSwitchLabel"); }
+    public static String usageCounterStatusSummary(boolean ar, boolean enabled) { return usageCounterStatusSummary(toLang(ar), enabled); }
+    public static String usageCounterStatusSummary(String lang, boolean enabled) { return WgLocale.get(lang, enabled ? "usageCounterOn" : "usageCounterOff"); }
+    public static String telemetrySendNowBtn(boolean ar, boolean busy) { return telemetrySendNowBtn(toLang(ar), busy); }
+    public static String telemetrySendNowBtn(String lang, boolean busy) { return WgLocale.get(lang, busy ? "telemetrySendNowBusy" : "telemetrySendNowBtn"); }
+    public static String telemetrySentSuccessToast(boolean ar) { return telemetrySentSuccessToast(toLang(ar)); }
+    public static String telemetrySentSuccessToast(String lang) { return WgLocale.get(lang, "telemetrySentSuccessToast"); }
+    public static String telemetrySentFailedToast(boolean ar) { return telemetrySentFailedToast(toLang(ar)); }
+    public static String telemetrySentFailedToast(String lang) { return WgLocale.get(lang, "telemetrySentFailedToast"); }
+    public static String telemetryRateLimitedToast(boolean ar) { return telemetryRateLimitedToast(toLang(ar)); }
+    public static String telemetryRateLimitedToast(String lang) { return WgLocale.get(lang, "telemetryRateLimitedToast"); }
 
-    public static String diagnosticsDesc(boolean ar) {
-        return ar
-                ? "تُحذف المفاتيح الخاصة وعناوين الخوادم وكلمات المرور تلقائيًا قبل النسخ أو الإرسال."
-                : "Private keys, preshared keys, endpoints, and passwords are automatically redacted before copying or submitting.";
+    public static String standaloneBindTelegramBtn(boolean ar) { return standaloneBindTelegramBtn(toLang(ar)); }
+    public static String standaloneBindTelegramBtn(String lang) { return WgLocale.get(lang, "standaloneBindTelegramBtn"); }
+    public static String standaloneBindTelegramToast(boolean ar) { return standaloneBindTelegramToast(toLang(ar)); }
+    public static String standaloneBindTelegramToast(String lang) { return WgLocale.get(lang, "standaloneBindTelegramToast"); }
+    public static String allowUnrestrictedBatteryBtn(boolean ar) { return allowUnrestrictedBatteryBtn(toLang(ar)); }
+    public static String allowUnrestrictedBatteryBtn(String lang) { return WgLocale.get(lang, "allowUnrestrictedBatteryBtn"); }
+    public static String pendingClientApprovalTitle(boolean ar, boolean certChanged) { return pendingClientApprovalTitle(toLang(ar), certChanged); }
+    public static String pendingClientApprovalTitle(String lang, boolean certChanged) { return WgLocale.get(lang, certChanged ? "pendingApprovalTitleChanged" : "pendingApprovalTitleUnknown"); }
+    public static String pendingClientApprovalDesc(boolean ar, String pkg, String certPrefix, boolean certChanged) { return pendingClientApprovalDesc(toLang(ar), pkg, certPrefix, certChanged); }
+    public static String pendingClientApprovalDesc(String lang, String pkg, String certPrefix, boolean certChanged) {
+        return WgLocale.format(lang, certChanged ? "pendingApprovalDescChanged" : "pendingApprovalDescUnknown", iso(lang, pkg), iso(lang, certPrefix + "..."));
     }
+    public static String approveClientBtn(boolean ar) { return approveClientBtn(toLang(ar)); }
+    public static String approveClientBtn(String lang) { return WgLocale.get(lang, "approveClientBtn"); }
+    public static String rejectClientBtn(boolean ar) { return rejectClientBtn(toLang(ar)); }
+    public static String rejectClientBtn(String lang) { return WgLocale.get(lang, "rejectClientBtn"); }
+    public static String clientApprovedToast(boolean ar, String pkg) { return clientApprovedToast(toLang(ar), pkg); }
+    public static String clientApprovedToast(String lang, String pkg) { return WgLocale.format(lang, "clientApprovedToast", iso(lang, pkg)); }
+    public static String clientRejectedToast(boolean ar, String pkg) { return clientRejectedToast(toLang(ar), pkg); }
+    public static String clientRejectedToast(String lang, String pkg) { return WgLocale.format(lang, "clientRejectedToast", iso(lang, pkg)); }
 
-    public static String diagnosticsCopyBtn(boolean ar) {
-        return ar ? "نسخ التقرير" : "Copy Report";
-    }
+    public static String cancelConnectBtn(boolean ar) { return cancelConnectBtn(toLang(ar)); }
+    public static String cancelConnectBtn(String lang) { return WgLocale.get(lang, "cancelConnectBtn"); }
+    public static String cancellingBtn(boolean ar) { return cancellingBtn(toLang(ar)); }
+    public static String cancellingBtn(String lang) { return WgLocale.get(lang, "cancellingBtn"); }
+    public static String statusCancelling(boolean ar) { return statusCancelling(toLang(ar)); }
+    public static String statusCancelling(String lang) { return WgLocale.get(lang, "statusCancelling"); }
+    public static String toastConnectCancelled(boolean ar) { return toastConnectCancelled(toLang(ar)); }
+    public static String toastConnectCancelled(String lang) { return WgLocale.get(lang, "toastConnectCancelled"); }
 
-    public static String diagnosticsGithubBtn(boolean ar) {
-        return ar ? "إرسال بلاغ على " + ltr("GitHub") : "Report on GitHub";
-    }
+    // Extracted UpdateGate strings
+    public static String updateTitleMandatory(String lang) { return WgLocale.get(lang, "updateTitleMandatory"); }
+    public static String updateSubMandatoryPortable(String lang) { return WgLocale.get(lang, "updateSubMandatoryPortable"); }
+    public static String updateSubMandatory(String lang) { return WgLocale.get(lang, "updateSubMandatory"); }
+    public static String updateTitleOptional(String lang) { return WgLocale.get(lang, "updateTitleOptional"); }
+    public static String updateSubOptional(String lang) { return WgLocale.get(lang, "updateSubOptional"); }
+    public static String updateTitleWhatsNew(String lang) { return WgLocale.get(lang, "updateTitleWhatsNew"); }
+    public static String updateSubWhatsNew(String lang) { return WgLocale.get(lang, "updateSubWhatsNew"); }
+    public static String updateOpenReleasePageBtn(String lang) { return WgLocale.get(lang, "updateOpenReleasePageBtn"); }
+    public static String updateContinueBtn(String lang) { return WgLocale.get(lang, "updateContinueBtn"); }
+    public static String updateNowBtn(String lang) { return WgLocale.get(lang, "updateNowBtn"); }
+    public static String updateOpenCompanionBtn(String lang) { return WgLocale.get(lang, "updateOpenCompanionBtn"); }
+    public static String updateDownloadingVerifying(String lang) { return WgLocale.get(lang, "updateDownloadingVerifying"); }
+    public static String updateDownloadingPct(String lang, int pct) { return WgLocale.format(lang, "updateDownloadingPct", iso(lang, pct + "%")); }
+    public static String updateVerifyingSig(String lang) { return WgLocale.get(lang, "updateVerifyingSig"); }
+    public static String updateInstalling(String lang) { return WgLocale.get(lang, "updateInstalling"); }
+    public static String updateContinueInstall(String lang) { return WgLocale.get(lang, "updateContinueInstall"); }
+    public static String updateInstallStarted(String lang) { return WgLocale.get(lang, "updateInstallStarted"); }
+    public static String updateRetryBtn(String lang) { return WgLocale.get(lang, "updateRetryBtn"); }
+    public static String updateInAppFailedSub(String lang) { return WgLocale.get(lang, "updateInAppFailedSub"); }
+    public static String updateQuitBtn(String lang) { return WgLocale.get(lang, "updateQuitBtn"); }
+    public static String updateEscapeDirectTelegramBtn(String lang) { return WgLocale.get(lang, "updateEscapeDirectTelegramBtn"); }
+    public static String updateLaterBtn(String lang) { return WgLocale.get(lang, "updateLaterBtn"); }
 
-    public static String diagnosticsClearBtn(boolean ar) {
-        return ar ? "مسح السجل" : "Clear Logs";
+    // Extracted WgSpeedBooster strings
+    public static String speedRecheckStillActiveToast(String lang) { return WgLocale.get(lang, "speedRecheckStillActiveToast"); }
+    public static String speedRecheckClearToast(String lang) { return WgLocale.get(lang, "speedRecheckClearToast"); }
+    public static String speedConflictDisabledToast(String lang) { return WgLocale.get(lang, "speedConflictDisabledToast"); }
+    public static String speedConflictDisableFailedToast(String lang) { return WgLocale.get(lang, "speedConflictDisableFailedToast"); }
+    public static String speedBoostEnabledChip(String lang) { return WgLocale.get(lang, "speedBoostEnabledChip"); }
+    public static String speedBoostOffChip(String lang) { return WgLocale.get(lang, "speedBoostOffChip"); }
+    public static String speedConflictBannerTitle(String lang) { return WgLocale.get(lang, "speedConflictBannerTitle"); }
+    public static String speedConflictBannerBody(String lang, String source) {
+        String safe = (source == null || source.trim().isEmpty()) ? speedExternalModFallback(lang) : source.trim();
+        return WgLocale.format(lang, "speedConflictBannerBody", iso(lang, safe));
     }
+    public static String speedConflictPrimaryDisableBtn(String lang) { return WgLocale.get(lang, "speedConflictPrimaryDisableBtn"); }
+    public static String speedConflictPrimaryOpenBtn(String lang) { return WgLocale.get(lang, "speedConflictPrimaryOpenBtn"); }
+    public static String speedConflictLaterBtn(String lang) { return WgLocale.get(lang, "speedConflictLaterBtn"); }
+    public static String speedConflictRecheckBtn(String lang) { return WgLocale.get(lang, "speedConflictRecheckBtn"); }
+    public static String speedCloudflareOnlyHint(String lang) { return WgLocale.get(lang, "speedCloudflareOnlyHint"); }
+    public static String speedBoostRowTitle(String lang) { return WgLocale.get(lang, "speedBoostRowTitle"); }
+    public static String speedBoostHintLocked(String lang, String source) {
+        String safe = (source == null || source.trim().isEmpty()) ? speedExternalModFallback(lang) : source.trim();
+        return WgLocale.format(lang, "speedBoostHintLocked", iso(lang, safe));
+    }
+    public static String speedBoostHintOff(String lang) { return WgLocale.get(lang, "speedBoostHintOff"); }
+    public static String speedBoostHintDefault(String lang) { return WgLocale.get(lang, "speedBoostHintDefault"); }
+    public static String speedTransportLabel(String lang) { return WgLocale.get(lang, "speedTransportLabel"); }
+    public static String speedTransportChipAuto(String lang) { return WgLocale.get(lang, "speedTransportChipAuto"); }
+    public static String speedTransportValMasque(String lang) { return WgLocale.get(lang, "speedTransportValMasque"); }
+    public static String speedTransportValWarp(String lang) { return WgLocale.get(lang, "speedTransportValWarp"); }
+    public static String speedTransportValAuto(String lang) { return WgLocale.get(lang, "speedTransportValAuto"); }
+    public static String speedStripingLabel(String lang) { return WgLocale.get(lang, "speedStripingLabel"); }
+    public static String speedStripingChipSingle(String lang) { return WgLocale.get(lang, "speedStripingChipSingle"); }
+    public static String speedStripingChipAutoLocked(String lang) { return WgLocale.get(lang, "speedStripingChipAutoLocked"); }
+    public static String speedStripingChipAuto(String lang) { return WgLocale.get(lang, "speedStripingChipAuto"); }
+    public static String speedStripingValSingle(String lang) { return WgLocale.get(lang, "speedStripingValSingle"); }
+    public static String speedStripingValAuto(String lang) { return WgLocale.get(lang, "speedStripingValAuto"); }
+    public static String speedTransportCaptionUpdated(String lang, String sel) { return WgLocale.format(lang, "speedTransportCaptionUpdated", sel); }
+    public static String speedTransportCaptionActive(String lang, String sel, String active) { return WgLocale.format(lang, "speedTransportCaptionActive", sel, active); }
+    public static String speedTransportCaptionSelected(String lang, String sel) { return WgLocale.format(lang, "speedTransportCaptionSelected", sel); }
+    public static String speedStripingCaptionLocked(String lang, String source) {
+        String safe = (source == null || source.trim().isEmpty()) ? speedExternalModFallback(lang) : source.trim();
+        return WgLocale.format(lang, "speedStripingCaptionLocked", iso(lang, safe));
+    }
+    public static String speedStripingCaptionUpdated(String lang, String mode) { return WgLocale.format(lang, "speedStripingCaptionUpdated", mode); }
+    public static String speedStripingCaptionActive(String lang, String mode, String channels) { return WgLocale.format(lang, "speedStripingCaptionActive", mode, iso(lang, channels)); }
+    public static String speedExternalModFallback(String lang) { return WgLocale.get(lang, "speedExternalModFallback"); }
 
-    public static String diagnosticsLoading(boolean ar) {
-        return ar ? "جارٍ تجميع تقرير التشخيص المنظّف..." : "Collecting sanitized diagnostic report...";
-    }
-
-    public static String diagnosticsEmpty(boolean ar) {
-        return ar ? "لا توجد أحداث أخطاء مسجّلة حاليًا." : "No error events recorded yet.";
-    }
-
-    public static String diagnosticsCopiedToast(boolean ar) {
-        return ar ? "تم نسخ تقرير التشخيص المنظّف للحافظة." : "Sanitized diagnostic report copied to clipboard.";
-    }
-
-    public static String diagnosticsGithubToast(boolean ar) {
-        return ar
-                ? "تم نسخ التقرير المنظّف؛ الصقه داخل صفحة البلاغ في " + ltr("GitHub") + "."
-                : "Sanitized report copied. Paste it into the GitHub issue form.";
-    }
-
-    public static String diagnosticsClearedToast(boolean ar) {
-        return ar ? "تم مسح سجل التشخيص." : "Diagnostic logs cleared.";
-    }
-
-    public static String backupPassphraseTitle(boolean ar, boolean isExport) {
-        if (isExport) {
-            return ar ? "تشفير النسخة الاحتياطية (" + ltr(".wgplus") + ")" : "Encrypt Backup Bundle (.wgplus)";
-        }
-        return ar ? "فك تشفير النسخة الاحتياطية (" + ltr(".wgplus") + ")" : "Decrypt Backup Bundle (.wgplus)";
-    }
-
-    public static String backupPassphraseHint(boolean ar) {
-        return ar ? "أدخل كلمة مرور (4 محارف فأكثر)" : "Enter passphrase (4+ characters)";
-    }
-
-    public static String backupEncryptBtn(boolean ar) {
-        return ar ? "تشفير ونسخ" : "Encrypt & Copy";
-    }
-
-    public static String backupDecryptBtn(boolean ar) {
-        return ar ? "فك التشفير والاستيراد" : "Decrypt & Import";
-    }
-
-    public static String backupExportedEncryptedToast(boolean ar, int count) {
-        return ar
-                ? "تم تشفير ونسخ " + ltr(String.valueOf(count)) + " خوادم بصيغة " + ltr("wgplus-backup-v1") + "."
-                : "Encrypted and copied " + count + " server(s) in wgplus-backup-v1 format.";
-    }
-
-    public static String telemetryConsentTitle(boolean ar) {
-        return ar ? "المساهمة في تحسين استقرار التطبيق" : "Help improve connection reliability";
-    }
-
-    public static String telemetryConsentIntro(boolean ar) {
-        return ar
-                ? "هل توافق على إرسال تقارير الأخطاء التقنية تلقائي\u064B\u0627 إلى المطور عند حدوث تعثّر في الاتصال أو المكالمات؟ تساعدنا هذه التقارير على اكتشاف مشاكل الأجهزة والشبكات وإصلاحها بشكل أسرع."
-                : "Do you agree to automatically send anonymous error reports to the developer when connection or call failures happen? These reports help us find and fix device and network issues faster.";
-    }
-
-    public static String telemetryConsentPrivacyHeading(boolean ar) {
-        return ar ? "ضمانات الخصوصية والبيانات المرسلة:" : "Privacy and data guarantees:";
-    }
-
-    public static String telemetryConsentPointKeys(boolean ar) {
-        return ar
-                ? "• تُحذف المفاتيح الخاصة وعناوين الخوادم وكلمات المرور تلقائي\u064B\u0627 قبل الإرسال."
-                : "• Private keys, server endpoints, and passwords are stripped automatically before sending.";
-    }
-
-    public static String telemetryConsentPointNoPersonal(boolean ar) {
-        return ar
-                ? "• لا يتم جمع أي رسائل أو أرقام هواتف أو جهات اتصال أو معرّفات لحسابك في تيليجرام."
-                : "• No messages, phone numbers, contacts, or Telegram account identifiers are ever collected.";
-    }
-
-    public static String telemetryConsentPointControl(boolean ar) {
-        return ar
-                ? "• يُرسل فقط سجل الأعطال وطراز الجهاز ونظام التشغيل، ويمكنك إيقاف ذلك بأي وقت من نافذة التشخيص."
-                : "• Only error logs, Android version, and device model are sent, and you can toggle this anytime in Diagnostics.";
-    }
-
-    public static String telemetryConsentAcceptBtn(boolean ar) {
-        return ar ? "موافقة وتفعيل الإرسال التلقائي" : "Allow automatic error reports";
-    }
-
-    public static String telemetryConsentDeclineBtn(boolean ar) {
-        return ar ? "عدم الإرسال الآن" : "No thanks";
-    }
-
-    public static String telemetryAutoSwitchLabel(boolean ar) {
-        return ar ? "الإرسال التلقائي لسجل الأخطاء للمطور" : "Send error logs automatically to developer";
-    }
-
-    public static String telemetryAutoStatusSummary(boolean ar, boolean enabled) {
-        if (ar) {
-            return enabled
-                    ? "مفعّل: تُرسل تقارير الأعطال المنظّفة تلقائي\u064B\u0627 عند حدوث خلل دون أي بيانات سرية."
-                    : "متوقف: لن يُرسل أي تقرير تلقائي\u064B\u0627 إلا عند ضغطك على زر الإرسال يدوي\u064B\u0627.";
-        }
-        return enabled
-                ? "Enabled: sanitized failure reports are sent automatically with secrets removed."
-                : "Disabled: reports are sent only when you choose Send Report manually.";
-    }
-
-    public static String usageCounterSwitchLabel(boolean ar) {
-        return ar ? "عداد الاستخدام المجهول البسيط" : "Minimal anonymous usage counter";
-    }
-
-    public static String usageCounterStatusSummary(boolean ar, boolean enabled) {
-        if (ar) {
-            return enabled
-                    ? "مفعّل: يرسل 7 حقول فقط بلا عنوان " + ltr("IP") + " أو بيانات شخصية (معطّل حتى ضبط الخادم)."
-                    : "متوقف: تم مسح المعرّف المحلي وإيقاف عداد الاستخدام بالكامل.";
-        }
-        return enabled
-                ? "Enabled: sends 7 fields only, no IP or personal data (no-op until endpoint configured)."
-                : "Disabled: local salt cleared and usage counter pings stopped.";
-    }
-
-    public static String telemetrySendNowBtn(boolean ar, boolean busy) {
-        if (busy) {
-            return ar ? "جارٍ إرسال التقرير..." : "Sending report...";
-        }
-        return ar ? "إرسال تقرير التشخيص للمطور الآن" : "Send report to developer now";
-    }
-
-    public static String telemetrySentSuccessToast(boolean ar) {
-        return ar
-                ? "تم إرسال التقرير المنظّف للمطور بنجاح. شكر\u064B\u0627 لمساهمتك!"
-                : "Sanitized diagnostic report sent to developer. Thank you!";
-    }
-
-    public static String telemetrySentFailedToast(boolean ar) {
-        return ar
-                ? "تعذّر إرسال التقرير حالي\u064B\u0627. تحقق من الاتصال أو انسخ التقرير."
-                : "Could not send report right now. Check connection or copy the report.";
-    }
-
-    public static String telemetryRateLimitedToast(boolean ar) {
-        return ar
-                ? "تم إرسال تقرير قبل لحظات. انتظر بضع ثوانٍ ثم حاول مجدد\u064B\u0627."
-                : "A report was just sent. Wait a few seconds before sending again.";
-    }
-
-    public static String standaloneBindTelegramBtn(boolean ar) {
-        return ar
-                ? "ربط تيليجرام تلقائي\u064B\u0627 بالبروكسي (بدون روت)"
-                : "Bind Telegram to Proxy (1-Tap, No Root)";
-    }
-
-    public static String standaloneBindTelegramToast(boolean ar) {
-        return ar
-                ? "تم فتح ربط البروكسي داخل تيليجرام؛ اضغط تفعيل البروكسي."
-                : "Opened proxy link in Telegram; tap Enable Proxy.";
-    }
-
-    public static String allowUnrestrictedBatteryBtn(boolean ar) {
-        return ar
-                ? "إلغاء تقييد البطارية للعمل 24/7"
-                : "Allow Unrestricted 24/7 Battery";
-    }
-
-    public static String pendingClientApprovalTitle(boolean ar, boolean certChanged) {
-        if (certChanged) {
-            return ar
-                    ? "تغيّرت شهادة توقيع تطبيق تيليجرام"
-                    : "Telegram Client Signing Certificate Changed";
-        }
-        return ar
-                ? "طلب ربط تطبيق تيليجرام بشهادة غير معروفة"
-                : "Telegram Client Requests Trust Approval";
-    }
-
-    public static String pendingClientApprovalDesc(boolean ar, String pkg, String certPrefix, boolean certChanged) {
-        if (ar) {
-            String warn = certChanged
-                    ? "تنبيه: بصمة الشهادة الجديدة مختلفة عن البصمة المعتمدة سابق\u064B\u0627 لهذا التطبيق. "
-                    : "";
-            return warn + "الحزمة " + ltr(pkg) + " تطلب الوصول إلى نفق وايرجارد المحلي ببصمة توقيع "
-                    + ltr(certPrefix + "...") + ". إذا لم تقم بتعديلها أو تثبيتها بنفسك فاختر رفض.";
-        }
-        String warn = certChanged
-                ? "Warning: this signing fingerprint differs from the previously approved certificate. "
-                : "";
-        return warn + "Package " + pkg + " (cert " + certPrefix
-                + "...) requested local tunnel access. Reject if you did not install or patch this build.";
-    }
-
-    public static String approveClientBtn(boolean ar) {
-        return ar ? "اعتماد التطبيق" : "Approve client";
-    }
-
-    public static String rejectClientBtn(boolean ar) {
-        return ar ? "رفض" : "Reject";
-    }
-
-    public static String clientApprovedToast(boolean ar, String pkg) {
-        return ar
-                ? "تم اعتماد شهادة " + ltr(pkg) + "."
-                : "Approved signing certificate for " + pkg + ".";
-    }
-
-    public static String clientRejectedToast(boolean ar, String pkg) {
-        return ar
-                ? "تم رفض وحظر الشهادة غير المعتمدة للحزمة " + ltr(pkg) + "."
-                : "Rejected untrusted signing certificate for " + pkg + ".";
-    }
-
-    public static String cancelConnectBtn(boolean ar) {
-        return ar ? "إلغاء الاتصال" : "Cancel";
-    }
-
-    public static String cancellingBtn(boolean ar) {
-        return ar ? "جارٍ الإلغاء..." : "Cancelling...";
-    }
-
-    public static String statusCancelling(boolean ar) {
-        return ar ? "جارٍ إلغاء الاتصال..." : "Cancelling connection...";
-    }
-
-    public static String toastConnectCancelled(boolean ar) {
-        return ar ? "تم إلغاء الاتصال." : "Connection cancelled.";
-    }
+    // Extracted XposedInit strings
+    public static String continuityGuardTitle(String lang) { return WgLocale.get(lang, "continuityGuardTitle"); }
+    public static String continuityGuardBody(String lang) { return WgLocale.get(lang, "continuityGuardBody"); }
 }

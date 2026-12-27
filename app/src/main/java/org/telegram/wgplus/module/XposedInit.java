@@ -797,11 +797,9 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
         if (service == null) {
             return;
         }
-        boolean isAr = WireGuardManager.isArabic(service);
-        String title = isAr ? "حماية استمرارية الاتصال" : "Continuity Guard Active";
-        String body = isAr
-                ? "النفق المشفر يعمل باستمرار للحفاظ على الرسائل والمكالمات"
-                : "Encrypted tunnel is active for continuous messages and calls";
+        String lang = WireGuardManager.getLanguage(service);
+        String title = WgStrings.continuityGuardTitle(lang);
+        String body = WgStrings.continuityGuardBody(lang);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager nm = (NotificationManager) service.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -1571,13 +1569,14 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                 triggerLabel.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
 
                                 final Runnable syncTriggerStyle = () -> {
-                                    boolean isAr = WireGuardManager.isArabic(dialogCtx);
+                                    String lang = WireGuardManager.getLanguage(dialogCtx);
+                                    boolean isRtl = WgStrings.isRtl(lang);
                                     WgTheme theme = WgTheme.of(WireGuardManager.isDarkTheme(dialogCtx));
                                     boolean active = WireGuardManager.isTunnelRunning(dialogCtx, MODULE_PATH);
                                     boolean guarded = !active && WireGuardManager.isKillSwitchGuardActiveNow(dialogCtx, MODULE_PATH);
 
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-                                        triggerBtn.setLayoutDirection(isAr ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+                                        triggerBtn.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
                                     }
                                     triggerBtn.removeAllViews();
 
@@ -1587,14 +1586,14 @@ public class XposedInit implements IXposedHookLoadPackage, IXposedHookZygoteInit
                                     LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dotSize, dotSize);
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
                                         dotLp.setMarginEnd(WgTheme.dp(dialogCtx, 8));
-                                    } else if (isAr) {
+                                    } else if (isRtl) {
                                         dotLp.leftMargin = WgTheme.dp(dialogCtx, 8);
                                     } else {
                                         dotLp.rightMargin = WgTheme.dp(dialogCtx, 8);
                                     }
                                     triggerBtn.addView(stateDot, dotLp);
 
-                                    triggerLabel.setText(WgStrings.floatingTriggerLabel(isAr));
+                                    triggerLabel.setText(WgStrings.floatingTriggerLabel(lang));
                                     triggerLabel.setTextColor(active ? theme.activeText : (guarded ? theme.pendingText : theme.textPrimary));
                                     triggerBtn.addView(triggerLabel);
 

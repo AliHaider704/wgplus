@@ -59,7 +59,7 @@ public class ModuleLauncherActivity extends Activity {
         }
         mQuickWarpBusy = snap != null && snap.isBusy();
         mObservedActiveNoHsAtMs = snap != null ? snap.observedActiveNoHsAtMs : 0L;
-        boolean isArNow = WireGuardManager.isArabic(this);
+        String langNow = WireGuardManager.getLanguage(this);
         boolean dialogOpen = WireGuardDialog.hasActiveDialog();
         if (snap != null
                 && snap.noticeKind != WgTunnelStateMachine.NoticeKind.NONE
@@ -69,24 +69,24 @@ public class ModuleLauncherActivity extends Activity {
                 String msg = null;
                 switch (snap.noticeKind) {
                     case CONNECTED:
-                        msg = WgStrings.toastConnected(isArNow, snap.noticePort);
+                        msg = WgStrings.toastConnected(langNow, snap.noticePort);
                         break;
                     case SWITCHED:
-                        msg = WgStrings.toastSwitchedProfile(isArNow, snap.noticeName, snap.noticePort);
+                        msg = WgStrings.toastSwitchedProfile(langNow, snap.noticeName, snap.noticePort);
                         break;
                     case QUICK_WARP:
-                        msg = WgStrings.toastQuickWarpConnected(isArNow, snap.noticeCreatedNew, snap.noticePort);
-                        WireGuardManager.maybeInviteToOfficialChannel(this, isArNow);
+                        msg = WgStrings.toastQuickWarpConnected(langNow, snap.noticeCreatedNew, snap.noticePort);
+                        WireGuardManager.maybeInviteToOfficialChannel(this, WgStrings.LANG_AR.equals(langNow));
                         break;
                     case AWG_RECOVERED:
-                        msg = WgStrings.toastAwgRecovered(isArNow, snap.noticePort);
-                        WireGuardManager.maybeInviteToOfficialChannel(this, isArNow);
+                        msg = WgStrings.toastAwgRecovered(langNow, snap.noticePort);
+                        WireGuardManager.maybeInviteToOfficialChannel(this, WgStrings.LANG_AR.equals(langNow));
                         break;
                     case DISCONNECTED:
-                        msg = WgStrings.toastDisconnected(isArNow);
+                        msg = WgStrings.toastDisconnected(langNow);
                         break;
                     case CANCELLED:
-                        msg = WgStrings.toastConnectCancelled(isArNow);
+                        msg = WgStrings.toastConnectCancelled(langNow);
                         break;
                     case NONE:
                     default:
@@ -103,7 +103,7 @@ public class ModuleLauncherActivity extends Activity {
             mLastHandledErrorEpoch = snap.lastErrorEpoch;
             if (!dialogOpen) {
                 if (snap.lastError != null) {
-                    Toast.makeText(this, WgStrings.localizeError(snap.lastError, isArNow), Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, WgStrings.localizeError(snap.lastError, langNow), Toast.LENGTH_LONG).show();
                 }
                 WgTunnelStateMachine.acknowledgeError(snap.lastErrorEpoch);
             }
@@ -246,12 +246,13 @@ public class ModuleLauncherActivity extends Activity {
     }
 
     private void renderScreen() {
-        final boolean isAr = WireGuardManager.isArabic(this);
+        final String lang = WireGuardManager.getLanguage(this);
+        final boolean isRtl = WgStrings.isRtl(lang);
         final boolean isDark = WireGuardManager.isDarkTheme(this);
         final WgTheme theme = WgTheme.of(isDark);
         final String sourceApk = getApplicationInfo() != null ? getApplicationInfo().sourceDir : null;
 
-        String localizedTitle = WgStrings.appTitle(isAr);
+        String localizedTitle = WgStrings.appTitle(lang);
         setTitle(localizedTitle);
         if (Build.VERSION.SDK_INT >= 33) {
             try {
@@ -279,7 +280,7 @@ public class ModuleLauncherActivity extends Activity {
         screenRoot.setOrientation(LinearLayout.VERTICAL);
         screenRoot.setBackgroundColor(theme.surfaceBase);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            screenRoot.setLayoutDirection(isAr ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            screenRoot.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         }
 
         int padH = WgTheme.dp(this, 20);
@@ -291,34 +292,36 @@ public class ModuleLauncherActivity extends Activity {
         topBar.setPadding(padH, WgTheme.dp(this, 16), padH, WgTheme.dp(this, 14));
 
         TextView h1 = new TextView(this);
-        styleText(h1, isAr, theme.textPrimary, 19f, true);
+        styleText(h1, isRtl, theme.textPrimary, 19f, true);
         h1.setText(localizedTitle);
         topBar.addView(h1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button themeToggle = createHeaderChip(WgStrings.themeToggleLabel(isAr, isDark), theme);
+        Button themeToggle = createHeaderChip(WgStrings.themeToggleLabel(lang, isDark), theme);
         themeToggle.setContentDescription("wgplus_btn_theme");
         LinearLayout.LayoutParams themeLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        setMarginStart(themeLp, WgTheme.dp(this, 6), isAr);
+        setMarginStart(themeLp, WgTheme.dp(this, 6), isRtl);
         themeToggle.setOnClickListener(v -> {
             WireGuardManager.setDarkTheme(this, !isDark);
             renderScreen();
         });
         topBar.addView(themeToggle, themeLp);
 
-        Button langToggle = createHeaderChip(WgStrings.langToggleLabel(isAr), theme);
+        Button langToggle = createHeaderChip(WgStrings.langChipLabel(lang), theme);
         langToggle.setContentDescription("wgplus_btn_lang");
         LinearLayout.LayoutParams langLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        setMarginStart(langLp, WgTheme.dp(this, 6), isAr);
-        langToggle.setOnClickListener(v -> {
-            WireGuardManager.setArabic(this, !isAr);
-            renderScreen();
-        });
+        setMarginStart(langLp, WgTheme.dp(this, 6), isRtl);
+        langToggle.setOnClickListener(v -> WgDialogModals.showLanguagePickerDialog(
+                this, lang, theme, chosen -> {
+                    WireGuardManager.setLanguage(this, chosen);
+                    renderScreen();
+                }
+        ));
         topBar.addView(langToggle, langLp);
 
         screenRoot.addView(topBar);
@@ -356,8 +359,8 @@ public class ModuleLauncherActivity extends Activity {
         statusCard.setPadding(cardPad, cardPad, cardPad, cardPad);
 
         TextView statusHeading = new TextView(this);
-        styleText(statusHeading, isAr, theme.textSecondary, 12.5f, true);
-        statusHeading.setText(WgStrings.launcherStatusHeading(isAr));
+        styleText(statusHeading, isRtl, theme.textSecondary, 12.5f, true);
+        statusHeading.setText(WgStrings.launcherStatusHeading(lang));
         LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -378,7 +381,7 @@ public class ModuleLauncherActivity extends Activity {
                 ? smSnap.connectedProfileName
                 : (shownProfile != null && shownProfile.name != null ? shownProfile.name : "");
         String profileName = !rawProfileName.isEmpty()
-                ? WgStrings.localizeProfileName(rawProfileName, isAr)
+                ? WgStrings.localizeProfileName(rawProfileName, lang)
                 : "";
 
         WireGuardManager.TunnelStats stats = new WireGuardManager.TunnelStats();
@@ -421,7 +424,7 @@ public class ModuleLauncherActivity extends Activity {
                 : ((handshakeStateCode == 1 || handshakeStateCode == 3 || guarded) ? theme.pendingDot : theme.stoppedDot));
         dot.setBackground(WgTheme.statusDot(this, dotCol));
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dotPx, dotPx);
-        setMarginEnd(dotLp, WgTheme.dp(this, 9), isAr);
+        setMarginEnd(dotLp, WgTheme.dp(this, 9), isRtl);
         stateRow.addView(dot, dotLp);
 
         TextView stateLabel = new TextView(this);
@@ -431,45 +434,45 @@ public class ModuleLauncherActivity extends Activity {
                 : (handshakeStateCode == 2
                 ? theme.activeText
                 : ((handshakeStateCode == 1 || handshakeStateCode == 3 || guarded) ? theme.pendingText : theme.stoppedText));
-        styleText(stateLabel, isAr, labelCol, 15f, true);
+        styleText(stateLabel, isRtl, labelCol, 15f, true);
         if (busyOp) {
             if (smSnap.phase == WgTunnelStateMachine.Phase.CANCELLING) {
-                stateLabel.setText(WgStrings.statusCancelling(isAr));
+                stateLabel.setText(WgStrings.statusCancelling(lang));
             } else if (smSnap.phase == WgTunnelStateMachine.Phase.PROVISIONING) {
-                stateLabel.setText(WgStrings.statusGeneratingWarp(isAr));
+                stateLabel.setText(WgStrings.statusGeneratingWarp(lang));
             } else if (smSnap.phase == WgTunnelStateMachine.Phase.SWITCHING && !smSnap.targetProfileName.isEmpty()) {
-                stateLabel.setText(WgStrings.statusSwitchingTo(isAr, smSnap.targetProfileName));
+                stateLabel.setText(WgStrings.statusSwitchingTo(lang, smSnap.targetProfileName));
             } else {
-                stateLabel.setText(WgStrings.statusConnecting(isAr));
+                stateLabel.setText(WgStrings.statusConnecting(lang));
             }
         } else if (handshakeStateCode == 2) {
-            stateLabel.setText(WgStrings.statusActiveWithProfile(isAr, profileName, port));
+            stateLabel.setText(WgStrings.statusActiveWithProfile(lang, profileName, port));
         } else if (handshakeStateCode == 1) {
-            stateLabel.setText(WgStrings.statusAwaitingHandshakeWithProfile(isAr, profileName));
+            stateLabel.setText(WgStrings.statusAwaitingHandshakeWithProfile(lang, profileName));
         } else if (handshakeStateCode == 3) {
-            stateLabel.setText(WgStrings.statusStalledWithProfile(isAr, profileName));
+            stateLabel.setText(WgStrings.statusStalledWithProfile(lang, profileName));
         } else if (guarded) {
-            stateLabel.setText(WgStrings.statusKillSwitchGuarded(isAr, profileName));
+            stateLabel.setText(WgStrings.statusKillSwitchGuarded(lang, profileName));
         } else {
-            stateLabel.setText(WgStrings.statusStoppedWithProfile(isAr, profileName));
+            stateLabel.setText(WgStrings.statusStoppedWithProfile(lang, profileName));
         }
         stateRow.addView(stateLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         statusCard.addView(stateRow);
 
         TextView helper = new TextView(this);
-        styleText(helper, isAr, theme.textSecondary, 13f, false);
+        styleText(helper, isRtl, theme.textSecondary, 13f, false);
         if (busyOp) {
-            helper.setText(WgStrings.verifyLoadingBody(isAr));
+            helper.setText(WgStrings.verifyLoadingBody(lang));
         } else if (sharedObserved) {
-            helper.setText(WgStrings.sharedTunnelActiveSubline(isAr, port));
+            helper.setText(WgStrings.sharedTunnelActiveSubline(lang, port));
         } else if (handshakeStateCode == 2 || handshakeStateCode == 1) {
-            helper.setText(WgStrings.liveStatsLine(isAr, stats.rxBytes, stats.txBytes, stats.lastHandshakeSec));
+            helper.setText(WgStrings.liveStatsLine(lang, stats.rxBytes, stats.txBytes, stats.lastHandshakeSec));
         } else if (handshakeStateCode == 3) {
-            helper.setText(WgStrings.statusStalledHint(isAr));
+            helper.setText(WgStrings.statusStalledHint(lang));
         } else if (guarded) {
-            helper.setText(WgStrings.statusKillSwitchSubline(isAr));
+            helper.setText(WgStrings.statusKillSwitchSubline(lang));
         } else {
-            helper.setText(WgStrings.statusEmptyHint(isAr));
+            helper.setText(WgStrings.statusEmptyHint(lang));
         }
         LinearLayout.LayoutParams helpLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -481,8 +484,8 @@ public class ModuleLauncherActivity extends Activity {
         if (smSnap.isBusy()) {
             Button cancelBusyBtn = createActionButton(
                     smSnap.phase == WgTunnelStateMachine.Phase.CANCELLING
-                            ? WgStrings.cancellingBtn(isAr)
-                            : WgStrings.cancelConnectBtn(isAr),
+                            ? WgStrings.cancellingBtn(lang)
+                            : WgStrings.cancelConnectBtn(lang),
                     theme,
                     false
             );
@@ -511,7 +514,7 @@ public class ModuleLauncherActivity extends Activity {
             );
             recLp.topMargin = WgTheme.dp(this, 10);
 
-            Button recAwgBtn = createActionButton(WgStrings.recoverAwgBtn(isAr), theme, true);
+            Button recAwgBtn = createActionButton(WgStrings.recoverAwgBtn(lang), theme, true);
             recAwgBtn.setContentDescription("wgplus_btn_recover_awg");
             recAwgBtn.setEnabled(!busyOp);
             recAwgBtn.setOnClickListener(v -> {
@@ -525,10 +528,10 @@ public class ModuleLauncherActivity extends Activity {
                     ViewGroup.LayoutParams.WRAP_CONTENT
             ));
 
-            Button recWarpBtn = createActionButton(WgStrings.recoverWarpBtn(isAr), theme, true);
+            Button recWarpBtn = createActionButton(WgStrings.recoverWarpBtn(lang), theme, true);
             recWarpBtn.setContentDescription("wgplus_btn_recover_warp");
             recWarpBtn.setEnabled(!busyOp);
-            recWarpBtn.setOnClickListener(v -> launchQuickWarpFlow(isAr, sourceApk));
+            recWarpBtn.setOnClickListener(v -> launchQuickWarpFlow(sourceApk));
             LinearLayout.LayoutParams rwLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
@@ -540,18 +543,18 @@ public class ModuleLauncherActivity extends Activity {
         }
 
         String manageLabel = hasProfile
-                ? WgStrings.launcherOpenConfigBtn(isAr)
-                : WgStrings.launcherManageSecondaryBtn(isAr);
+                ? WgStrings.launcherOpenConfigBtn(lang)
+                : WgStrings.launcherManageSecondaryBtn(lang);
         Button openConfigBtn = createActionButton(manageLabel, theme, !hasProfile);
         openConfigBtn.setContentDescription("wgplus_btn_manage");
         openConfigBtn.setOnClickListener(v ->
                 WireGuardDialog.show(this, null, sourceApk, this::renderScreen)
         );
 
-        Button quickWarpBtn = createActionButton(WgStrings.quickWarpBtn(isAr, busyOp), theme, hasProfile);
+        Button quickWarpBtn = createActionButton(WgStrings.quickWarpBtn(lang, busyOp), theme, hasProfile);
         quickWarpBtn.setContentDescription("wgplus_btn_quick_warp");
         quickWarpBtn.setEnabled(!busyOp);
-        quickWarpBtn.setOnClickListener(v -> launchQuickWarpFlow(isAr, sourceApk));
+        quickWarpBtn.setOnClickListener(v -> launchQuickWarpFlow(sourceApk));
 
         // Adaptive single accentPrimary button: promote 1-Tap Free WARP when zero servers exist
         Button firstBtn = hasProfile ? openConfigBtn : quickWarpBtn;
@@ -582,23 +585,23 @@ public class ModuleLauncherActivity extends Activity {
         java.util.List<KeepaliveStatusProvider.PendingClientApproval> pendingClients =
                 KeepaliveStatusProvider.getPendingClientApprovals(this);
         for (final KeepaliveStatusProvider.PendingClientApproval req : pendingClients) {
-            content.addView(buildPendingClientApprovalCard(isAr, theme, cardPad, req), createCardParamsWithBottom(12));
+            content.addView(buildPendingClientApprovalCard(lang, theme, cardPad, req), createCardParamsWithBottom(12));
         }
 
         // 2. Live Setup Readiness Checklist + Collapsible Quick Guide + Safe Cache Optimizer
         content.addView(
-                buildReadinessChecklistCard(isAr, theme, cardPad, hasProfile, handshakeStateCode, active, port),
+                buildReadinessChecklistCard(lang, theme, cardPad, hasProfile, handshakeStateCode, active, port),
                 createCardParamsWithBottom(16)
         );
 
         // 3. Optional Advanced Background Stability Card (collapsed by default)
-        content.addView(buildHybridContinuityCard(isAr, theme, cardPad), createCardParamsWithBottom(12));
+        content.addView(buildHybridContinuityCard(lang, theme, cardPad), createCardParamsWithBottom(12));
 
         // 4. Sanitized Diagnostics & GitHub Issue Reporter Entry
-        Button diagEntryBtn = createActionButton(WgStrings.diagnosticsBtn(isAr), theme, false);
+        Button diagEntryBtn = createActionButton(WgStrings.diagnosticsBtn(lang), theme, false);
         diagEntryBtn.setContentDescription("wgplus_btn_diagnostics");
         diagEntryBtn.setOnClickListener(v ->
-                WireGuardDialog.showDiagnosticsModal(this, sourceApk, isAr, theme)
+                WireGuardDialog.showDiagnosticsModal(this, sourceApk, lang, theme)
         );
         LinearLayout.LayoutParams diagLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -608,7 +611,7 @@ public class ModuleLauncherActivity extends Activity {
         content.addView(diagEntryBtn, diagLp);
 
         // 5. Direct Official Channel Link (@wgplus_official)
-        Button channelEntryBtn = createActionButton(WgStrings.officialChannelBtn(isAr), theme, true);
+        Button channelEntryBtn = createActionButton(WgStrings.officialChannelBtn(lang), theme, true);
         channelEntryBtn.setContentDescription("wgplus_btn_channel");
         channelEntryBtn.setOnClickListener(v ->
                 WireGuardManager.openOfficialChannel(this, null)
@@ -642,7 +645,7 @@ public class ModuleLauncherActivity extends Activity {
         }
     }
 
-    private void launchQuickWarpFlow(final boolean isAr, final String sourceApk) {
+    private void launchQuickWarpFlow(final String sourceApk) {
         if (WgTunnelStateMachine.isBusy() || mQuickWarpBusy) {
             return;
         }
@@ -650,27 +653,28 @@ public class ModuleLauncherActivity extends Activity {
     }
 
     private LinearLayout buildPendingClientApprovalCard(
-            final boolean isAr,
+            final String lang,
             WgTheme theme,
             int cardPad,
             final KeepaliveStatusProvider.PendingClientApproval req
     ) {
+        final boolean isRtl = WgStrings.isRtl(lang);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(WgTheme.cardBackground(this, theme.pendingBg, theme.pendingBorder, 12f));
         card.setPadding(cardPad, cardPad, cardPad, cardPad);
 
         TextView title = new TextView(this);
-        styleText(title, isAr, theme.pendingText, 14.5f, true);
-        title.setText(WgStrings.pendingClientApprovalTitle(isAr, req.certChanged));
+        styleText(title, isRtl, theme.pendingText, 14.5f, true);
+        title.setText(WgStrings.pendingClientApprovalTitle(lang, req.certChanged));
         card.addView(title);
 
         String certPrefix = req.certSha256 != null && req.certSha256.length() >= 12
                 ? req.certSha256.substring(0, 12)
                 : String.valueOf(req.certSha256);
         TextView desc = new TextView(this);
-        styleText(desc, isAr, theme.textSecondary, 12.5f, false);
-        desc.setText(WgStrings.pendingClientApprovalDesc(isAr, req.pkg, certPrefix, req.certChanged));
+        styleText(desc, isRtl, theme.textSecondary, 12.5f, false);
+        desc.setText(WgStrings.pendingClientApprovalDesc(lang, req.pkg, certPrefix, req.certChanged));
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -682,22 +686,22 @@ public class ModuleLauncherActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button approveBtn = createActionButton(WgStrings.approveClientBtn(isAr), theme, false);
+        Button approveBtn = createActionButton(WgStrings.approveClientBtn(lang), theme, false);
         approveBtn.setContentDescription("wgplus_btn_approve_client_" + req.pkg);
         approveBtn.setOnClickListener(v -> {
             KeepaliveStatusProvider.approveClientCertificate(this, req.pkg, req.certSha256);
-            Toast.makeText(this, WgStrings.clientApprovedToast(isAr, req.pkg), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, WgStrings.clientApprovedToast(lang, req.pkg), Toast.LENGTH_SHORT).show();
             renderScreen();
         });
         LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        setMarginEnd(aLp, WgTheme.dp(this, 8), isAr);
+        setMarginEnd(aLp, WgTheme.dp(this, 8), isRtl);
         row.addView(approveBtn, aLp);
 
-        Button rejectBtn = createActionButton(WgStrings.rejectClientBtn(isAr), theme, true);
+        Button rejectBtn = createActionButton(WgStrings.rejectClientBtn(lang), theme, true);
         rejectBtn.setContentDescription("wgplus_btn_reject_client_" + req.pkg);
         rejectBtn.setOnClickListener(v -> {
             KeepaliveStatusProvider.rejectClientCertificate(this, req.pkg, req.certSha256);
-            Toast.makeText(this, WgStrings.clientRejectedToast(isAr, req.pkg), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, WgStrings.clientRejectedToast(lang, req.pkg), Toast.LENGTH_SHORT).show();
             renderScreen();
         });
         row.addView(rejectBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -707,7 +711,7 @@ public class ModuleLauncherActivity extends Activity {
     }
 
     private LinearLayout buildReadinessChecklistCard(
-            final boolean isAr,
+            final String lang,
             WgTheme theme,
             int cardPad,
             boolean hasProfile,
@@ -715,14 +719,15 @@ public class ModuleLauncherActivity extends Activity {
             final boolean tunnelActive,
             final int tunnelPort
     ) {
+        final boolean isRtl = WgStrings.isRtl(lang);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(WgTheme.cardBackground(this, theme.surfaceCard, theme.borderSubtle, 12f));
         card.setPadding(cardPad, cardPad, cardPad, cardPad);
 
         TextView heading = new TextView(this);
-        styleText(heading, isAr, theme.textPrimary, 15f, true);
-        heading.setText(WgStrings.readinessHeading(isAr));
+        styleText(heading, isRtl, theme.textPrimary, 15f, true);
+        heading.setText(WgStrings.readinessHeading(lang));
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -751,31 +756,31 @@ public class ModuleLauncherActivity extends Activity {
         }
 
         addChecklistItem(
-                card, isAr, theme,
+                card, isRtl, theme,
                 hasProfile ? theme.activeDot : theme.stoppedDot,
                 hasProfile ? theme.textPrimary : theme.textSecondary,
-                WgStrings.readinessItemServer(isAr, hasProfile)
+                WgStrings.readinessItemServer(lang, hasProfile)
         );
         addChecklistItem(
-                card, isAr, theme,
+                card, isRtl, theme,
                 hookVerified ? theme.activeDot : theme.pendingDot,
                 hookVerified ? theme.textPrimary : theme.textSecondary,
-                WgStrings.readinessItemHook(isAr, hookSummaryDisplay)
+                WgStrings.readinessItemHook(lang, hookSummaryDisplay)
         );
         int hsDot = (handshakeStateCode == 2)
                 ? theme.activeDot
                 : ((handshakeStateCode == 1 || handshakeStateCode == 3) ? theme.pendingDot : theme.stoppedDot);
         addChecklistItem(
-                card, isAr, theme,
+                card, isRtl, theme,
                 hsDot,
                 handshakeStateCode == 2 ? theme.activeText : theme.textSecondary,
-                WgStrings.readinessItemHandshake(isAr, handshakeStateCode)
+                WgStrings.readinessItemHandshake(lang, handshakeStateCode)
         );
 
         if (tunnelActive && tunnelPort > 0 && !hookVerified && !installedTargets.isEmpty()) {
-            Button bindTgBtn = createActionButton(WgStrings.standaloneBindTelegramBtn(isAr), theme, false);
+            Button bindTgBtn = createActionButton(WgStrings.standaloneBindTelegramBtn(lang), theme, false);
             bindTgBtn.setContentDescription("wgplus_btn_bind_tg_socks");
-            bindTgBtn.setOnClickListener(v -> launchStandaloneTelegramProxyBind(isAr, tunnelPort, installedTargets.get(0)));
+            bindTgBtn.setOnClickListener(v -> launchStandaloneTelegramProxyBind(lang, tunnelPort, installedTargets.get(0)));
             LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
@@ -785,7 +790,7 @@ public class ModuleLauncherActivity extends Activity {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !isBatteryOptimizationIgnored()) {
-            Button battBtn = createActionButton(WgStrings.allowUnrestrictedBatteryBtn(isAr), theme, true);
+            Button battBtn = createActionButton(WgStrings.allowUnrestrictedBatteryBtn(lang), theme, true);
             battBtn.setContentDescription("wgplus_btn_unrestricted_battery");
             battBtn.setOnClickListener(v -> requestIgnoreBatteryOptimizations());
             LinearLayout.LayoutParams batLp = new LinearLayout.LayoutParams(
@@ -796,7 +801,7 @@ public class ModuleLauncherActivity extends Activity {
             card.addView(battBtn, batLp);
         }
 
-        Button toggleGuideBtn = createActionButton(WgStrings.launcherStepsToggleBtn(isAr, mGuideExpanded), theme, true);
+        Button toggleGuideBtn = createActionButton(WgStrings.launcherStepsToggleBtn(lang, mGuideExpanded), theme, true);
         toggleGuideBtn.setContentDescription("wgplus_toggle_guide");
         toggleGuideBtn.setOnClickListener(v -> {
             mGuideUserToggled = true;
@@ -819,10 +824,10 @@ public class ModuleLauncherActivity extends Activity {
             );
             gbLp.topMargin = WgTheme.dp(this, 10);
 
-            String[] steps = WgStrings.launcherSteps(isAr);
+            String[] steps = WgStrings.launcherSteps(lang);
             for (int i = 0; i < steps.length; i++) {
                 TextView stepView = new TextView(this);
-                styleText(stepView, isAr, theme.textSecondary, 13f, false);
+                styleText(stepView, isRtl, theme.textSecondary, 13f, false);
                 stepView.setLineSpacing(WgTheme.dp(this, 3), 1.0f);
                 stepView.setText(steps[i]);
                 LinearLayout.LayoutParams stepLp = new LinearLayout.LayoutParams(
@@ -837,7 +842,7 @@ public class ModuleLauncherActivity extends Activity {
             card.addView(guideBox, gbLp);
         }
 
-        Button cleanCacheBtn = createActionButton(WgStrings.cleanAllClientsCacheBtn(isAr, mCleaningCache), theme, true);
+        Button cleanCacheBtn = createActionButton(WgStrings.cleanAllClientsCacheBtn(lang, mCleaningCache), theme, true);
         cleanCacheBtn.setContentDescription("wgplus_btn_clean_cache");
         cleanCacheBtn.setEnabled(!mCleaningCache);
         cleanCacheBtn.setOnClickListener(v -> {
@@ -855,7 +860,7 @@ public class ModuleLauncherActivity extends Activity {
                         Toast.makeText(
                                 this,
                                 WgStrings.toastEcosystemCacheCleaned(
-                                        isAr,
+                                        lang,
                                         report.freedBytes,
                                         report.filesDeleted,
                                         report.clientsTargeted
@@ -879,7 +884,7 @@ public class ModuleLauncherActivity extends Activity {
 
     private void addChecklistItem(
             LinearLayout parent,
-            boolean isAr,
+            boolean isRtl,
             WgTheme theme,
             int dotColor,
             int textColor,
@@ -898,18 +903,18 @@ public class ModuleLauncherActivity extends Activity {
         int dotPx = WgTheme.dp(this, 8);
         dot.setBackground(WgTheme.statusDot(this, dotColor));
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dotPx, dotPx);
-        setMarginEnd(dLp, WgTheme.dp(this, 9), isAr);
+        setMarginEnd(dLp, WgTheme.dp(this, 9), isRtl);
         row.addView(dot, dLp);
 
         TextView tv = new TextView(this);
-        styleText(tv, isAr, textColor, 13.5f, false);
+        styleText(tv, isRtl, textColor, 13.5f, false);
         tv.setText(text);
         row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         parent.addView(row, rLp);
     }
 
-    private void launchStandaloneTelegramProxyBind(boolean isAr, int port, String preferredPkg) {
+    private void launchStandaloneTelegramProxyBind(String lang, int port, String preferredPkg) {
         try {
             WireGuardManager.syncForegroundKeepaliveService(this, true);
         } catch (Throwable ignored) {
@@ -925,11 +930,11 @@ public class ModuleLauncherActivity extends Activity {
         }
         try {
             startActivity(i);
-            Toast.makeText(this, WgStrings.standaloneBindTelegramToast(isAr), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, WgStrings.standaloneBindTelegramToast(lang), Toast.LENGTH_LONG).show();
         } catch (Throwable firstErr) {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)));
-                Toast.makeText(this, WgStrings.standaloneBindTelegramToast(isAr), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, WgStrings.standaloneBindTelegramToast(lang), Toast.LENGTH_LONG).show();
             } catch (Throwable ignored) {
             }
         }
@@ -965,15 +970,16 @@ public class ModuleLauncherActivity extends Activity {
         }
     }
 
-    private LinearLayout buildHybridContinuityCard(boolean isAr, WgTheme theme, int cardPad) {
+    private LinearLayout buildHybridContinuityCard(String lang, WgTheme theme, int cardPad) {
+        final boolean isRtl = WgStrings.isRtl(lang);
         LinearLayout hybridCard = new LinearLayout(this);
         hybridCard.setOrientation(LinearLayout.VERTICAL);
         hybridCard.setBackground(WgTheme.cardBackground(this, theme.surfaceCard, theme.borderSubtle, 12f));
         hybridCard.setPadding(cardPad, cardPad, cardPad, cardPad);
 
         TextView heading = new TextView(this);
-        styleText(heading, isAr, theme.textSecondary, 12.5f, true);
-        heading.setText(WgStrings.hybridHeading(isAr));
+        styleText(heading, isRtl, theme.textSecondary, 12.5f, true);
+        heading.setText(WgStrings.hybridHeading(lang));
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -982,8 +988,8 @@ public class ModuleLauncherActivity extends Activity {
         hybridCard.addView(heading, hLp);
 
         TextView optNote = new TextView(this);
-        styleText(optNote, isAr, theme.textHint, 12.2f, false);
-        optNote.setText(WgStrings.hybridOptionalNote(isAr));
+        styleText(optNote, isRtl, theme.textHint, 12.2f, false);
+        optNote.setText(WgStrings.hybridOptionalNote(lang));
         LinearLayout.LayoutParams optLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -991,7 +997,7 @@ public class ModuleLauncherActivity extends Activity {
         optLp.bottomMargin = WgTheme.dp(this, 8);
         hybridCard.addView(optNote, optLp);
 
-        Button collapseBtn = createActionButton(WgStrings.hybridToggleCardBtn(isAr, mContinuityExpanded), theme, true);
+        Button collapseBtn = createActionButton(WgStrings.hybridToggleCardBtn(lang, mContinuityExpanded), theme, true);
         collapseBtn.setContentDescription("wgplus_toggle_continuity");
         collapseBtn.setOnClickListener(v -> {
             mContinuityExpanded = !mContinuityExpanded;
@@ -1024,21 +1030,21 @@ public class ModuleLauncherActivity extends Activity {
                 : (snap.stealthProtected ? theme.pendingDot : theme.stoppedDot);
         dot.setBackground(WgTheme.statusDot(this, dotCol));
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dotPx, dotPx);
-        setMarginEnd(dotLp, WgTheme.dp(this, 9), isAr);
+        setMarginEnd(dotLp, WgTheme.dp(this, 9), isRtl);
         tierRow.addView(dot, dotLp);
 
         TextView tierLabel = new TextView(this);
         int tierColor = snap.tier == ContinuityBridgeManager.ContinuityTier.HYBRID_FULL
                 ? theme.activeText
                 : (snap.stealthProtected ? theme.pendingText : theme.textPrimary);
-        styleText(tierLabel, isAr, tierColor, 14.5f, true);
-        tierLabel.setText(WgStrings.hybridTierLabel(isAr, snap.tier));
+        styleText(tierLabel, isRtl, tierColor, 14.5f, true);
+        tierLabel.setText(WgStrings.hybridTierLabel(lang, snap.tier));
         tierRow.addView(tierLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         hybridCard.addView(tierRow, trHeadLp);
 
         TextView detailView = new TextView(this);
-        styleText(detailView, isAr, theme.textSecondary, 12.5f, false);
-        detailView.setText(WgStrings.hybridDetailLine(isAr, snap));
+        styleText(detailView, isRtl, theme.textSecondary, 12.5f, false);
+        detailView.setText(WgStrings.hybridDetailLine(lang, snap));
         LinearLayout.LayoutParams detLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1056,10 +1062,10 @@ public class ModuleLauncherActivity extends Activity {
         trLp.topMargin = WgTheme.dp(this, 10);
 
         TextView toggleLabel = new TextView(this);
-        styleText(toggleLabel, isAr, theme.textPrimary, 13.5f, false);
-        toggleLabel.setText(WgStrings.hybridStealthToggleTitle(isAr));
+        styleText(toggleLabel, isRtl, theme.textPrimary, 13.5f, false);
+        toggleLabel.setText(WgStrings.hybridStealthToggleTitle(lang));
         LinearLayout.LayoutParams tlLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        setMarginEnd(tlLp, WgTheme.dp(this, 8), isAr);
+        setMarginEnd(tlLp, WgTheme.dp(this, 8), isRtl);
         toggleRow.addView(toggleLabel, tlLp);
 
         Switch stealthSwitch = new Switch(this);
@@ -1083,10 +1089,10 @@ public class ModuleLauncherActivity extends Activity {
         tcpLp.topMargin = WgTheme.dp(this, 6);
 
         TextView tcpLabel = new TextView(this);
-        styleText(tcpLabel, isAr, theme.textPrimary, 13.0f, false);
-        tcpLabel.setText(WgStrings.hybridMobileTcpToggleTitle(isAr));
+        styleText(tcpLabel, isRtl, theme.textPrimary, 13.0f, false);
+        tcpLabel.setText(WgStrings.hybridMobileTcpToggleTitle(lang));
         LinearLayout.LayoutParams tcpLblLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        setMarginEnd(tcpLblLp, WgTheme.dp(this, 8), isAr);
+        setMarginEnd(tcpLblLp, WgTheme.dp(this, 8), isRtl);
         tcpToggleRow.addView(tcpLabel, tcpLblLp);
 
         Switch tcpSwitch = new Switch(this);
@@ -1106,14 +1112,14 @@ public class ModuleLauncherActivity extends Activity {
                 && !snap.builtinAdbPaired;
         final boolean needsOneTimeSetup = !sovereignReady && wirelessPairingAvailable;
         String primaryLabel = needsOneTimeSetup
-                ? WgStrings.hybridActionOneTimeSetup(isAr)
-                : WgStrings.hybridActionActivateNow(isAr);
+                ? WgStrings.hybridActionOneTimeSetup(lang)
+                : WgStrings.hybridActionActivateNow(lang);
         Button primaryBtn = createActionButton(primaryLabel, theme, false);
         primaryBtn.setOnClickListener(v -> {
             if (needsOneTimeSetup) {
-                startBuiltinWirelessPairingFlow(isAr);
+                startBuiltinWirelessPairingFlow(lang);
             } else {
-                triggerHybridActivation(isAr);
+                triggerHybridActivation(lang);
             }
         });
         LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
@@ -1125,11 +1131,11 @@ public class ModuleLauncherActivity extends Activity {
 
         if (sovereignReady && wirelessPairingAvailable) {
             Button pairBtn = createActionButton(
-                    WgStrings.hybridActionOneTimeSetup(isAr),
+                    WgStrings.hybridActionOneTimeSetup(lang),
                     theme,
                     true
             );
-            pairBtn.setOnClickListener(v -> startBuiltinWirelessPairingFlow(isAr));
+            pairBtn.setOnClickListener(v -> startBuiltinWirelessPairingFlow(lang));
             LinearLayout.LayoutParams pairLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1140,7 +1146,7 @@ public class ModuleLauncherActivity extends Activity {
 
         if (!snap.listenerEnabled && !sovereignReady) {
             Button listenerBtn = createActionButton(
-                    WgStrings.hybridActionOpenListenerSettings(isAr),
+                    WgStrings.hybridActionOpenListenerSettings(lang),
                     theme,
                     true
             );
@@ -1159,9 +1165,9 @@ public class ModuleLauncherActivity extends Activity {
         }
 
         TextView noteView = new TextView(this);
-        styleText(noteView, isAr, theme.textHint, 12f, false);
+        styleText(noteView, isRtl, theme.textHint, 12f, false);
         noteView.setLineSpacing(WgTheme.dp(this, 2), 1.0f);
-        noteView.setText(WgStrings.hybridHelperNote(isAr));
+        noteView.setText(WgStrings.hybridHelperNote(lang));
         LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1172,7 +1178,7 @@ public class ModuleLauncherActivity extends Activity {
         return hybridCard;
     }
 
-    private void triggerHybridActivation(boolean isAr) {
+    private void triggerHybridActivation(String lang) {
         ContinuityBridgeManager.activateHybridAsync(this, () -> runOnUiThread(() -> {
             if (mDestroyed) {
                 return;
@@ -1180,21 +1186,21 @@ public class ModuleLauncherActivity extends Activity {
             ContinuityBridgeManager.StealthSnapshot now = ContinuityBridgeManager.captureStatusSnapshot(this);
             Toast.makeText(
                     this,
-                    WgStrings.hybridAppliedToast(isAr, now.stealthProtected),
+                    WgStrings.hybridAppliedToast(lang, now.stealthProtected),
                     Toast.LENGTH_SHORT
             ).show();
             renderScreen();
         }));
     }
 
-    private void startBuiltinWirelessPairingFlow(boolean isAr) {
+    private void startBuiltinWirelessPairingFlow(String lang) {
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             mPendingPairingAfterNotifPermission = true;
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_POST_NOTIFICATIONS);
             return;
         }
-        launchPairingServiceAndDevSettings(isAr);
+        launchPairingServiceAndDevSettings(lang);
     }
 
     @Override
@@ -1206,18 +1212,18 @@ public class ModuleLauncherActivity extends Activity {
                     && grantResults.length > 0
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             if (granted) {
-                launchPairingServiceAndDevSettings(WireGuardManager.isArabic(this));
+                launchPairingServiceAndDevSettings(WireGuardManager.getLanguage(this));
             } else {
                 Toast.makeText(
                         this,
-                        WgStrings.hybridPairingHintToast(WireGuardManager.isArabic(this)),
+                        WgStrings.hybridPairingHintToast(WireGuardManager.getLanguage(this)),
                         Toast.LENGTH_LONG
                 ).show();
             }
         }
     }
 
-    private void launchPairingServiceAndDevSettings(boolean isAr) {
+    private void launchPairingServiceAndDevSettings(String lang) {
         AdbPairingService.startForPairing(this);
         try {
             Intent devSettings = new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
@@ -1226,7 +1232,7 @@ public class ModuleLauncherActivity extends Activity {
             startActivity(devSettings);
         } catch (Throwable ignored) {
         }
-        Toast.makeText(this, WgStrings.hybridPairingHintToast(isAr), Toast.LENGTH_LONG).show();
+        Toast.makeText(this, WgStrings.hybridPairingHintToast(lang), Toast.LENGTH_LONG).show();
     }
 
     private Button createActionButton(String text, WgTheme theme, boolean secondary) {

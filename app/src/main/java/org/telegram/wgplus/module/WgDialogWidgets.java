@@ -65,41 +65,42 @@ final class WgDialogWidgets {
         EditorForm(
                 Context ctx,
                 WireGuardDialog.DialogSessionState state,
-                boolean isAr,
+                String lang,
                 WgTheme theme
         ) {
+            final boolean isRtl = WgStrings.isRtl(lang);
             profileNameInput = createProseEditText(
-                    ctx, WgStrings.hintProfileName(isAr), WgStrings.localizeProfileName(state.draft.name, isAr), isAr, theme
+                    ctx, WgStrings.hintProfileName(lang), WgStrings.localizeProfileName(state.draft.name, lang), isRtl, theme
             );
             privateKeyInput = createSecretTechnicalEditText(
-                    ctx, WgStrings.hintPrivateKey(isAr), state.draft.privateKey, state.showPrivateKey, theme
+                    ctx, WgStrings.hintPrivateKey(lang), state.draft.privateKey, state.showPrivateKey, theme
             );
             addressInput = createTechnicalEditText(
-                    ctx, WgStrings.hintAddress(isAr), state.draft.address,
+                    ctx, WgStrings.hintAddress(lang), state.draft.address,
                     InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, theme
             );
             dnsInput = createTechnicalEditText(
-                    ctx, WgStrings.hintDns(isAr), state.draft.dns,
+                    ctx, WgStrings.hintDns(lang), state.draft.dns,
                     InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, theme
             );
             publicKeyInput = createTechnicalEditText(
-                    ctx, WgStrings.hintPublicKey(isAr), state.draft.publicKey,
+                    ctx, WgStrings.hintPublicKey(lang), state.draft.publicKey,
                     InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, theme
             );
             endpointInput = createTechnicalEditText(
-                    ctx, WgStrings.hintEndpoint(isAr), state.draft.endpoint,
+                    ctx, WgStrings.hintEndpoint(lang), state.draft.endpoint,
                     InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, theme
             );
             keepAliveInput = createTechnicalEditText(
-                    ctx, WgStrings.hintKeepAlive(isAr),
+                    ctx, WgStrings.hintKeepAlive(lang),
                     String.valueOf(state.draft.keepAlive > 0 ? state.draft.keepAlive : 25),
                     InputType.TYPE_CLASS_NUMBER, theme
             );
             presharedKeyInput = createSecretTechnicalEditText(
-                    ctx, WgStrings.hintPresharedKey(isAr), state.draft.presharedKey, state.showPresharedKey, theme
+                    ctx, WgStrings.hintPresharedKey(lang), state.draft.presharedKey, state.showPresharedKey, theme
             );
             mtuInput = createTechnicalEditText(
-                    ctx, WgStrings.hintMtu(isAr),
+                    ctx, WgStrings.hintMtu(lang),
                     String.valueOf(state.draft.mtu > 0 ? state.draft.mtu : 1280),
                     InputType.TYPE_CLASS_NUMBER, theme
             );
@@ -220,11 +221,12 @@ final class WgDialogWidgets {
                 final Handler mainHandler,
                 final LinearLayout configCard,
                 final WireGuardDialog.DialogSessionState state,
-                final boolean isAr,
+                final String lang,
                 final WgTheme theme,
                 final Runnable captureDraftInputs,
                 final Runnable rebuildUi
         ) {
+            final boolean isRtl = WgStrings.isRtl(lang);
             LinearLayout formWrap = new LinearLayout(ctx);
             formWrap.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams fwLp = new LinearLayout.LayoutParams(
@@ -233,15 +235,15 @@ final class WgDialogWidgets {
             );
             fwLp.topMargin = WgTheme.dp(ctx, 12);
 
-            addFieldToContainer(formWrap, ctx, WgStrings.labelProfileName(isAr), profileNameInput, isAr, theme, WgTheme.dp(ctx, 10));
+            addFieldToContainer(formWrap, ctx, WgStrings.labelProfileName(lang), profileNameInput, isRtl, theme, WgTheme.dp(ctx, 10));
 
             addSecretFieldWithToggle(
                     formWrap,
                     ctx,
-                    WgStrings.labelPrivateKey(isAr),
+                    WgStrings.labelPrivateKey(lang),
                     privateKeyInput,
                     state.showPrivateKey,
-                    isAr,
+                    lang,
                     theme,
                     WgTheme.dp(ctx, 10),
                     () -> {
@@ -255,25 +257,25 @@ final class WgDialogWidgets {
             if (useTwoColumns) {
                 formWrap.addView(createTwoColumnRow(
                         ctx,
-                        WgStrings.labelAddress(isAr), addressInput, 1.15f,
-                        WgStrings.labelDns(isAr), dnsInput, 1.0f,
-                        isAr, theme, WgTheme.dp(ctx, 10)
+                        WgStrings.labelAddress(lang), addressInput, 1.15f,
+                        WgStrings.labelDns(lang), dnsInput, 1.0f,
+                        isRtl, theme, WgTheme.dp(ctx, 10)
                 ));
             } else {
-                addFieldToContainer(formWrap, ctx, WgStrings.labelAddress(isAr), addressInput, isAr, theme, WgTheme.dp(ctx, 10));
-                addFieldToContainer(formWrap, ctx, WgStrings.labelDns(isAr), dnsInput, isAr, theme, WgTheme.dp(ctx, 10));
+                addFieldToContainer(formWrap, ctx, WgStrings.labelAddress(lang), addressInput, isRtl, theme, WgTheme.dp(ctx, 10));
+                addFieldToContainer(formWrap, ctx, WgStrings.labelDns(lang), dnsInput, isRtl, theme, WgTheme.dp(ctx, 10));
             }
 
-            addFieldToContainer(formWrap, ctx, WgStrings.labelPublicKey(isAr), publicKeyInput, isAr, theme, WgTheme.dp(ctx, 10));
+            addFieldToContainer(formWrap, ctx, WgStrings.labelPublicKey(lang), publicKeyInput, isRtl, theme, WgTheme.dp(ctx, 10));
 
-            addFieldToContainer(formWrap, ctx, WgStrings.labelEndpoint(isAr), endpointInput, isAr, theme, WgTheme.dp(ctx, 10));
-            addFieldToContainer(formWrap, ctx, WgStrings.labelKeepAlive(isAr), keepAliveInput, isAr, theme, WgTheme.dp(ctx, 10));
+            addFieldToContainer(formWrap, ctx, WgStrings.labelEndpoint(lang), endpointInput, isRtl, theme, WgTheme.dp(ctx, 10));
+            addFieldToContainer(formWrap, ctx, WgStrings.labelKeepAlive(lang), keepAliveInput, isRtl, theme, WgTheme.dp(ctx, 10));
 
-            Button saveDraftBtn = createSecondaryButton(ctx, WgStrings.saveChangesBtn(isAr), theme);
+            Button saveDraftBtn = createSecondaryButton(ctx, WgStrings.saveChangesBtn(lang), theme);
             saveDraftBtn.setOnClickListener(v -> {
                 captureDraftInputs.run();
                 WireGuardManager.saveConfig(ctx, state.draft);
-                Toast.makeText(ctx, WgStrings.toastSaved(isAr), Toast.LENGTH_SHORT).show();
+                Toast.makeText(ctx, WgStrings.toastSaved(lang), Toast.LENGTH_SHORT).show();
                 rebuildUi.run();
             });
             LinearLayout.LayoutParams saveDraftLp = new LinearLayout.LayoutParams(
@@ -285,7 +287,7 @@ final class WgDialogWidgets {
 
             Button advToggleBtn = createSecondaryButton(
                     ctx,
-                    WgStrings.advancedToggleLabel(isAr, state.advancedExpanded),
+                    WgStrings.advancedToggleLabel(lang, state.advancedExpanded),
                     theme
             );
             advToggleBtn.setOnClickListener(v -> {
@@ -310,10 +312,10 @@ final class WgDialogWidgets {
                 addSecretFieldWithToggle(
                         advBox,
                         ctx,
-                        WgStrings.labelPresharedKey(isAr),
+                        WgStrings.labelPresharedKey(lang),
                         presharedKeyInput,
                         state.showPresharedKey,
-                        isAr,
+                        lang,
                         theme,
                         WgTheme.dp(ctx, 10),
                         () -> {
@@ -324,9 +326,9 @@ final class WgDialogWidgets {
                 );
 
                 // MTU field + Auto-MTU Path Finder button
-                addFieldToContainer(advBox, ctx, WgStrings.labelMtu(isAr), mtuInput, isAr, theme, WgTheme.dp(ctx, 6));
+                addFieldToContainer(advBox, ctx, WgStrings.labelMtu(lang), mtuInput, isRtl, theme, WgTheme.dp(ctx, 6));
 
-                Button autoMtuBtn = createSecondaryButton(ctx, WgStrings.autoMtuBtn(isAr, state.discoveringMtu), theme);
+                Button autoMtuBtn = createSecondaryButton(ctx, WgStrings.autoMtuBtn(lang, state.discoveringMtu), theme);
                 autoMtuBtn.setEnabled(!state.discoveringMtu && !state.connecting && !WgTunnelStateMachine.isBusy());
                 autoMtuBtn.setOnClickListener(v -> {
                     if (state.discoveringMtu || WgTunnelStateMachine.isBusy()) {
@@ -351,7 +353,7 @@ final class WgDialogWidgets {
                                     return;
                                 }
                                 state.draft.mtu = bestMtu;
-                                Toast.makeText(ctx, WgStrings.toastOptimalMtuFound(isAr, bestMtu), Toast.LENGTH_SHORT).show();
+                                Toast.makeText(ctx, WgStrings.toastOptimalMtuFound(lang, bestMtu), Toast.LENGTH_SHORT).show();
                                 rebuildUi.run();
                             });
                         } catch (final Throwable err) {
@@ -360,7 +362,7 @@ final class WgDialogWidgets {
                                 if (Build.VERSION.SDK_INT >= 19 && !autoMtuBtn.isAttachedToWindow()) {
                                     return;
                                 }
-                                Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
+                                Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show();
                                 rebuildUi.run();
                             });
                         }
@@ -377,8 +379,8 @@ final class WgDialogWidgets {
 
                 // AmneziaWG DPI Obfuscation Subsection
                 TextView awgHeading = new TextView(ctx);
-                applyProseTextStyle(awgHeading, isAr, theme.textPrimary, 13f, true);
-                awgHeading.setText(WgStrings.awgSectionHeading(isAr));
+                applyProseTextStyle(awgHeading, isRtl, theme.textPrimary, 13f, true);
+                awgHeading.setText(WgStrings.awgSectionHeading(lang));
                 LinearLayout.LayoutParams awgHeadLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
@@ -387,8 +389,8 @@ final class WgDialogWidgets {
                 advBox.addView(awgHeading, awgHeadLp);
 
                 TextView awgHint = new TextView(ctx);
-                applyProseTextStyle(awgHint, isAr, theme.textSecondary, 11.8f, false);
-                awgHint.setText(WgStrings.awgSectionHint(isAr));
+                applyProseTextStyle(awgHint, isRtl, theme.textSecondary, 11.8f, false);
+                awgHint.setText(WgStrings.awgSectionHint(lang));
                 LinearLayout.LayoutParams awgHintLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
@@ -405,9 +407,9 @@ final class WgDialogWidgets {
                 );
                 awgPresetLp1.bottomMargin = WgTheme.dp(ctx, 6);
 
-                Button awgClearBtn = createChipButton(ctx, WgStrings.awgPresetOffBtn(isAr), theme, false);
-                Button awgPresetBtn = createChipButton(ctx, WgStrings.awgPresetVanillaBtn(isAr), theme, false);
-                Button awgQuic15Btn = createChipButton(ctx, WgStrings.awgPresetQuic15Btn(isAr), theme, false);
+                Button awgClearBtn = createChipButton(ctx, WgStrings.awgPresetOffBtn(lang), theme, false);
+                Button awgPresetBtn = createChipButton(ctx, WgStrings.awgPresetVanillaBtn(lang), theme, false);
+                Button awgQuic15Btn = createChipButton(ctx, WgStrings.awgPresetQuic15Btn(lang), theme, false);
 
                 awgPresetBtn.setOnClickListener(v -> {
                     captureDraftInputs.run();
@@ -415,7 +417,7 @@ final class WgDialogWidgets {
                     state.draft.jmin = 50;
                     state.draft.jmax = 250;
                     WireGuardManager.saveConfig(ctx, state.draft);
-                    Toast.makeText(ctx, WgStrings.toastAwgPresetApplied(isAr), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, WgStrings.toastAwgPresetApplied(lang), Toast.LENGTH_SHORT).show();
                     rebuildUi.run();
                 });
 
@@ -426,7 +428,7 @@ final class WgDialogWidgets {
                     state.draft.jmax = 120;
                     state.draft.i1 = "<b 0xc70000000108><r 8><b 0x0000449e><r 1200>";
                     WireGuardManager.saveConfig(ctx, state.draft);
-                    Toast.makeText(ctx, WgStrings.toastAwgPresetApplied(isAr), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, WgStrings.toastAwgPresetApplied(lang), Toast.LENGTH_SHORT).show();
                     rebuildUi.run();
                 });
 
@@ -450,12 +452,12 @@ final class WgDialogWidgets {
                     state.draft.i5 = "";
                     state.draft.reserved = "";
                     WireGuardManager.saveConfig(ctx, state.draft);
-                    Toast.makeText(ctx, WgStrings.toastAwgCleared(isAr), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, WgStrings.toastAwgCleared(lang), Toast.LENGTH_SHORT).show();
                     rebuildUi.run();
                 });
 
                 LinearLayout.LayoutParams prLp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                setMarginEndCompat(prLp1, WgTheme.dp(ctx, 6), isAr);
+                setMarginEndCompat(prLp1, WgTheme.dp(ctx, 6), isRtl);
                 LinearLayout.LayoutParams prLp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
                 awgPresetRow1.addView(awgClearBtn, prLp1);
                 awgPresetRow1.addView(awgPresetBtn, prLp2);
@@ -470,7 +472,7 @@ final class WgDialogWidgets {
 
                 Button rawAwgToggleBtn = createSecondaryButton(
                         ctx,
-                        WgStrings.awgRawToggleLabel(isAr, state.rawAwgFieldsExpanded),
+                        WgStrings.awgRawToggleLabel(lang, state.rawAwgFieldsExpanded),
                         theme
                 );
                 rawAwgToggleBtn.setContentDescription("wgplus_dlg_toggle_raw_awg");
@@ -490,58 +492,58 @@ final class WgDialogWidgets {
                     if (useTwoColumns) {
                         advBox.addView(createTwoColumnRow(
                                 ctx,
-                                WgStrings.labelAwgJc(isAr), jcInput, 1f,
-                                WgStrings.labelAwgJmin(isAr), jminInput, 1f,
-                                isAr, theme, WgTheme.dp(ctx, 8)
+                                WgStrings.labelAwgJc(lang), jcInput, 1f,
+                                WgStrings.labelAwgJmin(lang), jminInput, 1f,
+                                isRtl, theme, WgTheme.dp(ctx, 8)
                         ));
                         advBox.addView(createTwoColumnRow(
                                 ctx,
-                                WgStrings.labelAwgJmax(isAr), jmaxInput, 1f,
-                                WgStrings.labelAwgS1(isAr), s1Input, 1f,
-                                isAr, theme, WgTheme.dp(ctx, 8)
+                                WgStrings.labelAwgJmax(lang), jmaxInput, 1f,
+                                WgStrings.labelAwgS1(lang), s1Input, 1f,
+                                isRtl, theme, WgTheme.dp(ctx, 8)
                         ));
                         advBox.addView(createTwoColumnRow(
                                 ctx,
-                                WgStrings.labelAwgS2(isAr), s2Input, 1f,
-                                WgStrings.labelAwgS3(isAr), s3Input, 1f,
-                                isAr, theme, WgTheme.dp(ctx, 8)
+                                WgStrings.labelAwgS2(lang), s2Input, 1f,
+                                WgStrings.labelAwgS3(lang), s3Input, 1f,
+                                isRtl, theme, WgTheme.dp(ctx, 8)
                         ));
-                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgS4(isAr), s4Input, isAr, theme, WgTheme.dp(ctx, 8));
+                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgS4(lang), s4Input, isRtl, theme, WgTheme.dp(ctx, 8));
                         advBox.addView(createTwoColumnRow(
                                 ctx,
-                                WgStrings.labelAwgH1(isAr), h1Input, 1f,
-                                WgStrings.labelAwgH2(isAr), h2Input, 1f,
-                                isAr, theme, WgTheme.dp(ctx, 8)
+                                WgStrings.labelAwgH1(lang), h1Input, 1f,
+                                WgStrings.labelAwgH2(lang), h2Input, 1f,
+                                isRtl, theme, WgTheme.dp(ctx, 8)
                         ));
                         advBox.addView(createTwoColumnRow(
                                 ctx,
-                                WgStrings.labelAwgH3(isAr), h3Input, 1f,
-                                WgStrings.labelAwgH4(isAr), h4Input, 1f,
-                                isAr, theme, WgTheme.dp(ctx, 10)
+                                WgStrings.labelAwgH3(lang), h3Input, 1f,
+                                WgStrings.labelAwgH4(lang), h4Input, 1f,
+                                isRtl, theme, WgTheme.dp(ctx, 10)
                         ));
                     } else {
-                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgJc(isAr), jcInput, isAr, theme, WgTheme.dp(ctx, 8));
-                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgJmin(isAr), jminInput, isAr, theme, WgTheme.dp(ctx, 8));
-                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgJmax(isAr), jmaxInput, isAr, theme, WgTheme.dp(ctx, 8));
-                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgS1(isAr), s1Input, isAr, theme, WgTheme.dp(ctx, 8));
-                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgS2(isAr), s2Input, isAr, theme, WgTheme.dp(ctx, 8));
-                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgS3(isAr), s3Input, isAr, theme, WgTheme.dp(ctx, 8));
-                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgS4(isAr), s4Input, isAr, theme, WgTheme.dp(ctx, 8));
-                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgH1(isAr), h1Input, isAr, theme, WgTheme.dp(ctx, 8));
-                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgH2(isAr), h2Input, isAr, theme, WgTheme.dp(ctx, 8));
-                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgH3(isAr), h3Input, isAr, theme, WgTheme.dp(ctx, 8));
-                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgH4(isAr), h4Input, isAr, theme, WgTheme.dp(ctx, 8));
+                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgJc(lang), jcInput, isRtl, theme, WgTheme.dp(ctx, 8));
+                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgJmin(lang), jminInput, isRtl, theme, WgTheme.dp(ctx, 8));
+                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgJmax(lang), jmaxInput, isRtl, theme, WgTheme.dp(ctx, 8));
+                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgS1(lang), s1Input, isRtl, theme, WgTheme.dp(ctx, 8));
+                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgS2(lang), s2Input, isRtl, theme, WgTheme.dp(ctx, 8));
+                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgS3(lang), s3Input, isRtl, theme, WgTheme.dp(ctx, 8));
+                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgS4(lang), s4Input, isRtl, theme, WgTheme.dp(ctx, 8));
+                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgH1(lang), h1Input, isRtl, theme, WgTheme.dp(ctx, 8));
+                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgH2(lang), h2Input, isRtl, theme, WgTheme.dp(ctx, 8));
+                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgH3(lang), h3Input, isRtl, theme, WgTheme.dp(ctx, 8));
+                        addFieldToContainer(advBox, ctx, WgStrings.labelAwgH4(lang), h4Input, isRtl, theme, WgTheme.dp(ctx, 8));
                     }
-                    addFieldToContainer(advBox, ctx, WgStrings.labelAwgI1(isAr), i1Input, isAr, theme, WgTheme.dp(ctx, 8));
-                    addFieldToContainer(advBox, ctx, WgStrings.labelAwgReserved(isAr), reservedInput, isAr, theme, WgTheme.dp(ctx, 10));
+                    addFieldToContainer(advBox, ctx, WgStrings.labelAwgI1(lang), i1Input, isRtl, theme, WgTheme.dp(ctx, 8));
+                    addFieldToContainer(advBox, ctx, WgStrings.labelAwgReserved(lang), reservedInput, isRtl, theme, WgTheme.dp(ctx, 10));
                 }
 
                 // Export Row: Copy .conf + Show QR Code Modal
                 LinearLayout exportRow = new LinearLayout(ctx);
                 exportRow.setOrientation(LinearLayout.HORIZONTAL);
 
-                Button copyConfBtn = createSecondaryButton(ctx, WgStrings.copyConfBtn(isAr), theme);
-                Button showQrBtn = createSecondaryButton(ctx, WgStrings.showQrBtn(isAr), theme);
+                Button copyConfBtn = createSecondaryButton(ctx, WgStrings.copyConfBtn(lang), theme);
+                Button showQrBtn = createSecondaryButton(ctx, WgStrings.showQrBtn(lang), theme);
 
                 copyConfBtn.setOnClickListener(v -> {
                     captureDraftInputs.run();
@@ -550,7 +552,7 @@ final class WgDialogWidgets {
                     ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
                     if (cm != null) {
                         cm.setPrimaryClip(ClipData.newPlainText("WireGuard", conf));
-                        Toast.makeText(ctx, WgStrings.toastCopiedConf(isAr), Toast.LENGTH_SHORT).show();
+                        Toast.makeText(ctx, WgStrings.toastCopiedConf(lang), Toast.LENGTH_SHORT).show();
                     }
                 });
 
@@ -560,16 +562,16 @@ final class WgDialogWidgets {
                     if (!state.draft.hasPeerConfigured()) {
                         Toast.makeText(
                                 ctx,
-                                WgStrings.localizeError(new WgStrings.WgException(WgStrings.ErrorCode.QR_ENCODE_FAILED), isAr),
+                                WgStrings.localizeError(new WgStrings.WgException(WgStrings.ErrorCode.QR_ENCODE_FAILED), lang),
                                 Toast.LENGTH_LONG
                         ).show();
                         return;
                     }
-                    WgDialogModals.showQrCodeModal(ctx, state.draft, isAr, theme);
+                    WgDialogModals.showQrCodeModal(ctx, state.draft, lang, theme);
                 });
 
                 LinearLayout.LayoutParams exLp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                setMarginEndCompat(exLp1, WgTheme.dp(ctx, 8), isAr);
+                setMarginEndCompat(exLp1, WgTheme.dp(ctx, 8), isRtl);
                 LinearLayout.LayoutParams exLp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
                 exportRow.addView(copyConfBtn, exLp1);
                 exportRow.addView(showQrBtn, exLp2);
@@ -671,11 +673,12 @@ final class WgDialogWidgets {
             String labelText,
             EditText secretInput,
             boolean visible,
-            boolean isAr,
+            String lang,
             WgTheme theme,
             int bottomMarginPx,
             Runnable onToggleVisibility
     ) {
+        final boolean isRtl = WgStrings.isRtl(lang);
         LinearLayout labelRow = new LinearLayout(ctx);
         labelRow.setOrientation(LinearLayout.HORIZONTAL);
         labelRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -686,11 +689,11 @@ final class WgDialogWidgets {
         lrLp.bottomMargin = WgTheme.dp(ctx, 4);
 
         TextView label = new TextView(ctx);
-        applyProseTextStyle(label, isAr, theme.textSecondary, 12f, false);
+        applyProseTextStyle(label, isRtl, theme.textSecondary, 12f, false);
         label.setText(labelText);
         labelRow.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button showBtn = createChipButton(ctx, WgStrings.showSecretBtn(isAr, visible), theme, false);
+        Button showBtn = createChipButton(ctx, WgStrings.showSecretBtn(lang, visible), theme, false);
         showBtn.setOnClickListener(v -> onToggleVisibility.run());
         labelRow.addView(showBtn);
         container.addView(labelRow, lrLp);

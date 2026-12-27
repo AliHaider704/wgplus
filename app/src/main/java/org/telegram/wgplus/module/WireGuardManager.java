@@ -524,21 +524,32 @@ public final class WireGuardManager {
         return sTunnelStartedAtMs;
     }
 
-    public static boolean isArabic(Context context) {
+    public static String getLanguage(Context context) {
         SharedPreferences prefs = getPrefs(context);
         String saved = prefs.getString(KEY_UI_LANG, null);
-        if (saved != null) {
-            return WgStrings.LANG_AR.equals(saved);
+        if (saved != null && !saved.trim().isEmpty()) {
+            return WgStrings.normalizeLang(saved);
         }
-        String sysLang = Locale.getDefault().getLanguage();
-        return sysLang != null && sysLang.toLowerCase(Locale.ROOT).startsWith("ar");
+        return WgStrings.fromLocale(Locale.getDefault());
+    }
+
+    public static void setLanguage(Context context, String lang) {
+        getPrefs(context).edit()
+                .putString(KEY_UI_LANG, WgStrings.normalizeLang(lang))
+                .apply();
+        scheduleSyncPushToProvider(context);
+    }
+
+    public static boolean isRtl(Context context) {
+        return WgStrings.isRtl(getLanguage(context));
+    }
+
+    public static boolean isArabic(Context context) {
+        return WgStrings.LANG_AR.equals(getLanguage(context));
     }
 
     public static void setArabic(Context context, boolean arabic) {
-        getPrefs(context).edit()
-                .putString(KEY_UI_LANG, arabic ? WgStrings.LANG_AR : WgStrings.LANG_EN)
-                .apply();
-        scheduleSyncPushToProvider(context);
+        setLanguage(context, arabic ? WgStrings.LANG_AR : WgStrings.LANG_EN);
     }
 
     public static boolean isDarkTheme(Context context) {
@@ -668,13 +679,13 @@ public final class WireGuardManager {
         SharedPreferences prefs = getPrefs(context);
         boolean globalEnabled = prefs.getBoolean(KEY_ENABLED, false);
         boolean globalCalls = prefs.getBoolean(KEY_ROUTE_CALLS, true);
-        boolean isAr = isArabic(context);
+        String lang = getLanguage(context);
 
         List<TunnelConfig> list = new ArrayList<>();
         String rawJson = prefs.getString(KEY_PROFILES_JSON, null);
 
         if (rawJson != null && !rawJson.trim().isEmpty()) {
-            list = WgConfigCodec.loadProfilesCached(rawJson, globalEnabled, globalCalls, isAr);
+            list = WgConfigCodec.loadProfilesCached(rawJson, globalEnabled, globalCalls, lang);
         }
 
         if (list.isEmpty()) {
@@ -691,7 +702,7 @@ public final class WireGuardManager {
             migrated.endpoint = prefs.getString(KEY_ENDPOINT, "");
             migrated.keepAlive = clampKeepAlive(prefs.getInt(KEY_KEEPALIVE, 25));
             migrated.mtu = 1280;
-            migrated.name = WgConfigCodec.deriveProfileName(migrated.endpoint, isAr, 1);
+            migrated.name = WgConfigCodec.deriveProfileName(migrated.endpoint, lang, 1);
             list.add(migrated);
 
             boolean prevSuppress = sSuppressSyncPush;
@@ -767,7 +778,7 @@ public final class WireGuardManager {
         List<TunnelConfig> incoming = deserializeProfilesBackupJson(rawJson);
         SharedPreferences prefs = getPrefs(context);
         List<TunnelConfig> existing = loadProfiles(context);
-        boolean isAr = isArabic(context);
+        String lang = getLanguage(context);
         boolean autoStart = prefs.getBoolean(KEY_ENABLED, false);
         boolean routeCalls = prefs.getBoolean(KEY_ROUTE_CALLS, true);
 
@@ -783,7 +794,7 @@ public final class WireGuardManager {
             item.routeCalls = routeCalls;
             String baseName = safeTrim(item.name);
             if (baseName.isEmpty()) {
-                baseName = WgConfigCodec.deriveProfileName(item.endpoint, isAr, existing.size() + 1);
+                baseName = WgConfigCodec.deriveProfileName(item.endpoint, lang, existing.size() + 1);
             }
             item.name = WgConfigCodec.uniqueProfileName(baseName, existing, item.id);
             existing.add(item);
@@ -825,13 +836,13 @@ public final class WireGuardManager {
     public static synchronized void saveConfig(Context context, TunnelConfig updated) {
         SharedPreferences prefs = getPrefs(context);
         List<TunnelConfig> profiles = loadProfiles(context);
-        boolean isAr = isArabic(context);
+        String lang = getLanguage(context);
 
         if (updated.id == null || updated.id.trim().isEmpty()) {
             updated.id = UUID.randomUUID().toString();
         }
         if (safeTrim(updated.name).isEmpty()) {
-            updated.name = WgConfigCodec.deriveProfileName(updated.endpoint, isAr, profiles.size() + 1);
+            updated.name = WgConfigCodec.deriveProfileName(updated.endpoint, lang, profiles.size() + 1);
         }
 
         boolean replaced = false;
@@ -867,11 +878,11 @@ public final class WireGuardManager {
     public static synchronized TunnelConfig createNewProfile(Context context) {
         SharedPreferences prefs = getPrefs(context);
         List<TunnelConfig> profiles = loadProfiles(context);
-        boolean isAr = isArabic(context);
+        String lang = getLanguage(context);
 
         TunnelConfig fresh = new TunnelConfig();
         fresh.id = UUID.randomUUID().toString();
-        String baseName = WgStrings.defaultProfileName(isAr, profiles.size() + 1);
+        String baseName = WgStrings.defaultProfileName(lang, profiles.size() + 1);
         fresh.name = WgConfigCodec.uniqueProfileName(baseName, profiles, fresh.id);
         fresh.enabled = prefs.getBoolean(KEY_ENABLED, false);
         fresh.routeCalls = prefs.getBoolean(KEY_ROUTE_CALLS, true);
@@ -894,7 +905,7 @@ public final class WireGuardManager {
     ) throws WgStrings.WgException {
         SharedPreferences prefs = getPrefs(context);
         List<TunnelConfig> profiles = loadProfiles(context);
-        boolean isAr = isArabic(context);
+        String lang = getLanguage(context);
 
         TunnelConfig parsed = parseConfText(confText, null);
         parsed.enabled = autoStart;
@@ -909,7 +920,7 @@ public final class WireGuardManager {
 
         String candidateName = WgConfigCodec.sanitizeSuggestedName(suggestedName);
         if (candidateName.isEmpty()) {
-            candidateName = WgConfigCodec.deriveProfileName(parsed.endpoint, isAr, reuseSingleEmptySlot ? 1 : (profiles.size() + 1));
+            candidateName = WgConfigCodec.deriveProfileName(parsed.endpoint, lang, reuseSingleEmptySlot ? 1 : (profiles.size() + 1));
         }
         parsed.name = WgConfigCodec.uniqueProfileName(candidateName, profiles, parsed.id);
 
@@ -944,7 +955,7 @@ public final class WireGuardManager {
         if (profiles.isEmpty()) {
             TunnelConfig fallback = new TunnelConfig();
             fallback.id = UUID.randomUUID().toString();
-            fallback.name = WgStrings.defaultProfileName(isArabic(context), 1);
+            fallback.name = WgStrings.defaultProfileName(getLanguage(context), 1);
             fallback.enabled = prefs.getBoolean(KEY_ENABLED, false);
             fallback.routeCalls = prefs.getBoolean(KEY_ROUTE_CALLS, true);
             profiles.add(fallback);

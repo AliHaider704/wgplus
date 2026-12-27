@@ -120,6 +120,22 @@ public class WgConstitutionalInvariantsTest {
         int healthLines = countLines(healthPath);
         assertTrue("WgHealthAndContinuity.java exceeded 1910 cap: " + healthLines, healthLines <= 1910);
 
+        Path stringsPath = moduleDir.resolve("WgStrings.java");
+        int stringsLines = countLines(stringsPath);
+        assertTrue("WgStrings.java must stay strictly < 1500 lines: " + stringsLines, stringsLines < 1500);
+
+        Path i18nDir = moduleDir.resolve("i18n");
+        assertTrue("i18n directory missing", Files.isDirectory(i18nDir));
+        int i18nCount = 0;
+        try (DirectoryStream<Path> ds = Files.newDirectoryStream(i18nDir, "*.java")) {
+            for (Path p : ds) {
+                i18nCount++;
+                int lines = countLines(p);
+                assertTrue("i18n/" + p.getFileName() + " must stay strictly < 1500 lines: " + lines, lines < 1500);
+            }
+        }
+        assertTrue("Expected at least 7 i18n Java files, got " + i18nCount, i18nCount >= 7);
+
         Path agentsPath = root.resolve("AGENTS.md");
         if (Files.isRegularFile(agentsPath)) {
             int agentsLines = countLines(agentsPath);

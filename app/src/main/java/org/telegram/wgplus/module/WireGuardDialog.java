@@ -125,7 +125,7 @@ public final class WireGuardDialog {
         if (uri == null) {
             return;
         }
-        final boolean isAr = WireGuardManager.isArabic(ctx);
+        final String lang = WireGuardManager.getLanguage(ctx);
         final Handler mainHandler = new Handler(Looper.getMainLooper());
 
         new Thread(() -> {
@@ -163,15 +163,15 @@ public final class WireGuardDialog {
                                     WireGuardManager.isAutoConnectEnabled(ctx),
                                     WireGuardManager.isRouteCallsEnabled(ctx)
                             );
-                            Toast.makeText(ctx, WgStrings.toastImportedNamedProfile(isAr, added.name), Toast.LENGTH_SHORT).show();
+                            Toast.makeText(ctx, WgStrings.toastImportedNamedProfile(lang, added.name), Toast.LENGTH_SHORT).show();
                         } catch (Throwable err) {
-                            Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
+                            Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show();
                         }
                     }
                 });
             } catch (final Throwable err) {
                 mainHandler.post(() ->
-                        Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show()
+                        Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show()
                 );
             }
         }, "wg-plus-picker-decode").start();
@@ -239,12 +239,13 @@ public final class WireGuardDialog {
 
         final Runnable[] renderRef = new Runnable[1];
         renderRef[0] = () -> {
-            boolean isAr = WireGuardManager.isArabic(activityContext);
+            String lang = WireGuardManager.getLanguage(activityContext);
+            boolean isRtl = WgStrings.isRtl(lang);
             boolean isDark = WireGuardManager.isDarkTheme(activityContext);
             WgTheme theme = WgTheme.of(isDark);
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-                dialogHost.setLayoutDirection(isAr ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+                dialogHost.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
             }
             dialogHost.setBackground(WgTheme.cardBackground(activityContext, theme.surfaceBase, theme.borderSubtle, 16f));
             dialogHost.removeAllViews();
@@ -256,7 +257,7 @@ public final class WireGuardDialog {
                     mainHandler,
                     dialog,
                     state,
-                    isAr,
+                    lang,
                     theme,
                     latestStatsRefreshRef,
                     () -> {
@@ -291,12 +292,12 @@ public final class WireGuardDialog {
             }
 
             syncDialogSessionFromSnapshot(state, snap);
-            boolean isArNow = WireGuardManager.isArabic(activityContext);
+            String langNow = WireGuardManager.getLanguage(activityContext);
 
             if (snap.noticeKind != WgTunnelStateMachine.NoticeKind.NONE
                     && snap.noticeEpoch > lastHandledNoticeEpoch[0]) {
                 lastHandledNoticeEpoch[0] = snap.noticeEpoch;
-                showOneShotNoticeToast(activityContext, isArNow, snap);
+                showOneShotNoticeToast(activityContext, langNow, snap);
                 if (snap.noticeKind == WgTunnelStateMachine.NoticeKind.CONNECTED
                         || snap.noticeKind == WgTunnelStateMachine.NoticeKind.SWITCHED
                         || snap.noticeKind == WgTunnelStateMachine.NoticeKind.QUICK_WARP
@@ -309,7 +310,7 @@ public final class WireGuardDialog {
                                 || state.draft.hasAwgConfigured();
                     }
                     state.configExpanded = false;
-                    WireGuardManager.maybeInviteToOfficialChannel(activityContext, isArNow, dialog::dismiss);
+                    WireGuardManager.maybeInviteToOfficialChannel(activityContext, WgStrings.LANG_AR.equals(langNow), dialog::dismiss);
                 }
             }
 
@@ -317,7 +318,7 @@ public final class WireGuardDialog {
             if (snap.phase == WgTunnelStateMachine.Phase.ERROR && snap.lastErrorEpoch > lastHandledErrorEpoch[0]) {
                 lastHandledErrorEpoch[0] = snap.lastErrorEpoch;
                 if (snap.lastError != null) {
-                    Toast.makeText(activityContext, WgStrings.localizeError(snap.lastError, isArNow), Toast.LENGTH_LONG).show();
+                    Toast.makeText(activityContext, WgStrings.localizeError(snap.lastError, langNow), Toast.LENGTH_LONG).show();
                 }
                 WgTunnelStateMachine.acknowledgeError(snap.lastErrorEpoch);
                 state.configExpanded = true;
@@ -439,29 +440,29 @@ public final class WireGuardDialog {
         state.lastVerifyError = snap.lastVerifyError;
     }
 
-    private static void showOneShotNoticeToast(Context ctx, boolean isAr, WgTunnelStateMachine.Snapshot notice) {
+    private static void showOneShotNoticeToast(Context ctx, String lang, WgTunnelStateMachine.Snapshot notice) {
         if (ctx == null || notice == null) {
             return;
         }
         String text = null;
         switch (notice.noticeKind) {
             case CONNECTED:
-                text = WgStrings.toastConnected(isAr, notice.noticePort);
+                text = WgStrings.toastConnected(lang, notice.noticePort);
                 break;
             case SWITCHED:
-                text = WgStrings.toastSwitchedProfile(isAr, notice.noticeName, notice.noticePort);
+                text = WgStrings.toastSwitchedProfile(lang, notice.noticeName, notice.noticePort);
                 break;
             case QUICK_WARP:
-                text = WgStrings.toastQuickWarpConnected(isAr, notice.noticeCreatedNew, notice.noticePort);
+                text = WgStrings.toastQuickWarpConnected(lang, notice.noticeCreatedNew, notice.noticePort);
                 break;
             case AWG_RECOVERED:
-                text = WgStrings.toastAwgRecovered(isAr, notice.noticePort);
+                text = WgStrings.toastAwgRecovered(lang, notice.noticePort);
                 break;
             case DISCONNECTED:
-                text = WgStrings.toastDisconnected(isAr);
+                text = WgStrings.toastDisconnected(lang);
                 break;
             case CANCELLED:
-                text = WgStrings.toastConnectCancelled(isAr);
+                text = WgStrings.toastConnectCancelled(lang);
                 break;
             case NONE:
             default:
@@ -479,11 +480,12 @@ public final class WireGuardDialog {
             final Handler mainHandler,
             final AlertDialog dialog,
             final DialogSessionState state,
-            final boolean isAr,
+            final String lang,
             final WgTheme theme,
             final Runnable[] latestStatsRefreshRef,
             final Runnable rebuildUi
     ) {
+        final boolean isRtl = WgStrings.isRtl(lang);
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
 
@@ -496,24 +498,24 @@ public final class WireGuardDialog {
         header.setPadding(padH, WgTheme.dp(ctx, 12), padH, WgTheme.dp(ctx, 10));
 
         TextView titleView = new TextView(ctx);
-        applyProseTextStyle(titleView, isAr, theme.textPrimary, 16.5f, true);
-        titleView.setText(WgStrings.appTitle(isAr));
+        applyProseTextStyle(titleView, isRtl, theme.textPrimary, 16.5f, true);
+        titleView.setText(WgStrings.appTitle(lang));
         header.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button themeBtn = createChipButton(ctx, WgStrings.themeToggleLabel(isAr, theme.isDark), theme, false);
+        Button themeBtn = createChipButton(ctx, WgStrings.themeToggleLabel(lang, theme.isDark), theme, false);
         LinearLayout.LayoutParams themeBtnLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        setMarginStartCompat(themeBtnLp, WgTheme.dp(ctx, 6), isAr);
+        setMarginStartCompat(themeBtnLp, WgTheme.dp(ctx, 6), isRtl);
         header.addView(themeBtn, themeBtnLp);
 
-        Button langBtn = createChipButton(ctx, WgStrings.langToggleLabel(isAr), theme, false);
+        Button langBtn = createChipButton(ctx, WgStrings.langChipLabel(lang), theme, false);
         LinearLayout.LayoutParams langBtnLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        setMarginStartCompat(langBtnLp, WgTheme.dp(ctx, 6), isAr);
+        setMarginStartCompat(langBtnLp, WgTheme.dp(ctx, 6), isRtl);
         header.addView(langBtn, langBtnLp);
 
         root.addView(header, new LinearLayout.LayoutParams(
@@ -541,13 +543,13 @@ public final class WireGuardDialog {
         ));
 
         LinearLayout approvalBanner = WgDialogModals.createInDialogPendingApprovalBannerIfNeeded(
-                ctx, isAr, theme, dialog::dismiss
+                ctx, lang, theme, dialog::dismiss
         );
         if (approvalBanner != null) {
             body.addView(approvalBanner, createCardMarginParams(ctx, 10));
         }
 
-        LinearLayout conflictBanner = WgSpeedBooster.createConflictBannerIfNeeded(ctx, isAr, theme, rebuildUi);
+        LinearLayout conflictBanner = WgSpeedBooster.createConflictBannerIfNeeded(ctx, lang, theme, rebuildUi);
         if (conflictBanner != null) {
             body.addView(conflictBanner, createCardMarginParams(ctx, 10));
         }
@@ -567,17 +569,17 @@ public final class WireGuardDialog {
         final View statusDot = new View(ctx);
         int dotPx = WgTheme.dp(ctx, 8);
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dotPx, dotPx);
-        setMarginEndCompat(dotLp, WgTheme.dp(ctx, 9), isAr);
+        setMarginEndCompat(dotLp, WgTheme.dp(ctx, 9), isRtl);
         statusHeaderRow.addView(statusDot, dotLp);
 
         final TextView statusHeadline = new TextView(ctx);
         statusHeadline.setContentDescription("wgplus_dlg_status_headline");
-        applyProseTextStyle(statusHeadline, isAr, theme.textPrimary, 14.5f, true);
+        applyProseTextStyle(statusHeadline, isRtl, theme.textPrimary, 14.5f, true);
         statusHeaderRow.addView(statusHeadline, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         statusCard.addView(statusHeaderRow);
 
         final TextView statusSubline = new TextView(ctx);
-        applyProseTextStyle(statusSubline, isAr, theme.textSecondary, 12.5f, false);
+        applyProseTextStyle(statusSubline, isRtl, theme.textSecondary, 12.5f, false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -598,14 +600,14 @@ public final class WireGuardDialog {
         // Single accentPrimary CTA rule: promote 1-Tap Free WARP when no configured profile exists;
         // otherwise Connect holds the single accentPrimary role.
         final Button connectBtn = hasConfiguredAtRender
-                ? createPrimaryAccentButton(ctx, WgStrings.connectPrimaryBtn(isAr), theme)
-                : createSecondaryButton(ctx, WgStrings.connectPrimaryBtn(isAr), theme);
+                ? createPrimaryAccentButton(ctx, WgStrings.connectPrimaryBtn(lang), theme)
+                : createSecondaryButton(ctx, WgStrings.connectPrimaryBtn(lang), theme);
         connectBtn.setContentDescription("wgplus_dlg_btn_connect");
-        final Button disconnectBtn = createDisconnectButton(ctx, WgStrings.disconnectBtn(isAr), theme);
+        final Button disconnectBtn = createDisconnectButton(ctx, WgStrings.disconnectBtn(lang), theme);
         disconnectBtn.setContentDescription("wgplus_dlg_btn_disconnect");
 
         final LinearLayout.LayoutParams connLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        setMarginEndCompat(connLp, 0, isAr);
+        setMarginEndCompat(connLp, 0, isRtl);
         final LinearLayout.LayoutParams discLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         disconnectBtn.setVisibility(View.GONE);
 
@@ -614,8 +616,8 @@ public final class WireGuardDialog {
         statusCard.addView(actionRow, actionRowLp);
 
         final Button quickWarpBtn = hasConfiguredAtRender
-                ? createSecondaryButton(ctx, WgStrings.quickWarpBtn(isAr, state.generatingWarp), theme)
-                : createPrimaryAccentButton(ctx, WgStrings.quickWarpBtn(isAr, state.generatingWarp), theme);
+                ? createSecondaryButton(ctx, WgStrings.quickWarpBtn(lang, state.generatingWarp), theme)
+                : createPrimaryAccentButton(ctx, WgStrings.quickWarpBtn(lang, state.generatingWarp), theme);
         quickWarpBtn.setContentDescription("wgplus_dlg_btn_quick_warp");
         LinearLayout.LayoutParams quickWarpLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -637,14 +639,14 @@ public final class WireGuardDialog {
         recoveryBoxLp.topMargin = WgTheme.dp(ctx, 8);
 
         TextView recoveryHint = new TextView(ctx);
-        applyProseTextStyle(recoveryHint, isAr, theme.pendingText, 12.2f, false);
-        recoveryHint.setText(WgStrings.statusStalledHint(isAr));
+        applyProseTextStyle(recoveryHint, isRtl, theme.pendingText, 12.2f, false);
+        recoveryHint.setText(WgStrings.statusStalledHint(lang));
         recoveryBox.addView(recoveryHint, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
-        final Button recoveryAwgBtn = createSecondaryButton(ctx, WgStrings.recoverAwgBtn(isAr), theme);
+        final Button recoveryAwgBtn = createSecondaryButton(ctx, WgStrings.recoverAwgBtn(lang), theme);
         recoveryAwgBtn.setContentDescription("wgplus_dlg_btn_recover_awg");
         LinearLayout.LayoutParams recAwgLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -653,7 +655,7 @@ public final class WireGuardDialog {
         recAwgLp.topMargin = WgTheme.dp(ctx, 8);
         recoveryBox.addView(recoveryAwgBtn, recAwgLp);
 
-        final Button recoveryWarpBtn = createSecondaryButton(ctx, WgStrings.recoverWarpBtn(isAr), theme);
+        final Button recoveryWarpBtn = createSecondaryButton(ctx, WgStrings.recoverWarpBtn(lang), theme);
         recoveryWarpBtn.setContentDescription("wgplus_dlg_btn_recover_warp");
         LinearLayout.LayoutParams recWarpLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -663,7 +665,7 @@ public final class WireGuardDialog {
         recoveryBox.addView(recoveryWarpBtn, recWarpLp);
         statusCard.addView(recoveryBox, recoveryBoxLp);
 
-        final Button verifyBtn = createSecondaryButton(ctx, WgStrings.verifyBtnLabel(isAr), theme);
+        final Button verifyBtn = createSecondaryButton(ctx, WgStrings.verifyBtnLabel(lang), theme);
         verifyBtn.setContentDescription("wgplus_dlg_btn_verify");
         LinearLayout.LayoutParams verifyLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -691,26 +693,26 @@ public final class WireGuardDialog {
 
         final Switch routeCallsSwitch = new Switch(ctx);
         routeCallsSwitch.setChecked(state.draft.routeCalls);
-        optionsCard.addView(createSwitchRow(ctx, WgStrings.routeCallsLabel(isAr), routeCallsSwitch, isAr, theme));
+        optionsCard.addView(createSwitchRow(ctx, WgStrings.routeCallsLabel(lang), routeCallsSwitch, isRtl, theme));
         optionsCard.addView(createDivider(ctx, theme));
 
         final Switch autoStartSwitch = new Switch(ctx);
         autoStartSwitch.setChecked(state.draft.enabled);
-        optionsCard.addView(createSwitchRow(ctx, WgStrings.autoStartLabel(isAr), autoStartSwitch, isAr, theme));
+        optionsCard.addView(createSwitchRow(ctx, WgStrings.autoStartLabel(lang), autoStartSwitch, isRtl, theme));
         optionsCard.addView(createDivider(ctx, theme));
 
         final Switch killSwitchToggle = new Switch(ctx);
         killSwitchToggle.setChecked(WireGuardManager.isKillSwitchEnabled(ctx));
-        optionsCard.addView(createSwitchRow(ctx, WgStrings.killSwitchLabel(isAr), killSwitchToggle, isAr, theme));
+        optionsCard.addView(createSwitchRow(ctx, WgStrings.killSwitchLabel(lang), killSwitchToggle, isRtl, theme));
         optionsCard.addView(createDivider(ctx, theme));
 
         final Switch autoFailoverToggle = new Switch(ctx);
         autoFailoverToggle.setChecked(WireGuardManager.isAutoFailoverEnabled(ctx));
-        optionsCard.addView(createSwitchRow(ctx, WgStrings.autoFailoverLabel(isAr), autoFailoverToggle, isAr, theme));
+        optionsCard.addView(createSwitchRow(ctx, WgStrings.autoFailoverLabel(lang), autoFailoverToggle, isRtl, theme));
 
         Button netBatteryToggleBtn = createSecondaryButton(
                 ctx,
-                WgStrings.networkBatteryToggleBtn(isAr, state.networkOptionsExpanded),
+                WgStrings.networkBatteryToggleBtn(lang, state.networkOptionsExpanded),
                 theme
         );
         LinearLayout.LayoutParams nbBtnLp = new LinearLayout.LayoutParams(
@@ -726,7 +728,7 @@ public final class WireGuardDialog {
         smartKeepaliveToggle.setChecked(WireGuardManager.isSmartKeepaliveEnabled(ctx));
 
         // Pre-create editor inputs (including AmneziaWG fields) so captureDraftInputs works from any action
-        final WgDialogWidgets.EditorForm editorForm = new WgDialogWidgets.EditorForm(ctx, state, isAr, theme);
+        final WgDialogWidgets.EditorForm editorForm = new WgDialogWidgets.EditorForm(ctx, state, lang, theme);
         editorForm.attachDirtyListener(() -> state.draftDirty = true);
         final Runnable captureDraftInputs = () -> state.draft = editorForm.captureInto(
                 state.draft,
@@ -751,14 +753,14 @@ public final class WireGuardDialog {
             );
             nbBoxLp.topMargin = WgTheme.dp(ctx, 6);
             nbBox.addView(createDivider(ctx, theme));
-            nbBox.addView(createSwitchRow(ctx, WgStrings.encryptedDohLabel(isAr), dohToggle, isAr, theme));
+            nbBox.addView(createSwitchRow(ctx, WgStrings.encryptedDohLabel(lang), dohToggle, isRtl, theme));
             nbBox.addView(createDivider(ctx, theme));
-            nbBox.addView(createSwitchRow(ctx, WgStrings.smartKeepaliveLabel(isAr), smartKeepaliveToggle, isAr, theme));
+            nbBox.addView(createSwitchRow(ctx, WgStrings.smartKeepaliveLabel(lang), smartKeepaliveToggle, isRtl, theme));
             WgSpeedBooster.appendSpeedAndCloudflareControls(
                     ctx,
                     nbBox,
                     state.draft,
-                    isAr,
+                    lang,
                     theme,
                     new WgSpeedBooster.DraftControlBridge() {
                         @Override
@@ -813,14 +815,14 @@ public final class WireGuardDialog {
             final boolean inModuleForClean = "org.telegram.wgplus.module".equals(ctx.getPackageName());
             Button cleanCacheDlgBtn = createSecondaryButton(
                     ctx,
-                    inModuleForClean ? WgStrings.cleanAllClientsCacheBtn(isAr, false) : WgStrings.cleanHostCacheBtn(isAr, false),
+                    inModuleForClean ? WgStrings.cleanAllClientsCacheBtn(lang, false) : WgStrings.cleanHostCacheBtn(lang, false),
                     theme
             );
             cleanCacheDlgBtn.setContentDescription("wgplus_dlg_btn_clean_cache");
             cleanCacheDlgBtn.setOnClickListener(v -> {
                 cleanCacheDlgBtn.setEnabled(false);
                 cleanCacheDlgBtn.setText(
-                        inModuleForClean ? WgStrings.cleanAllClientsCacheBtn(isAr, true) : WgStrings.cleanHostCacheBtn(isAr, true)
+                        inModuleForClean ? WgStrings.cleanAllClientsCacheBtn(lang, true) : WgStrings.cleanHostCacheBtn(lang, true)
                 );
                 new Thread(() -> {
                     if (inModuleForClean) {
@@ -829,7 +831,7 @@ public final class WireGuardDialog {
                         mainHandler.post(() -> {
                             Toast.makeText(
                                     ctx,
-                                    WgStrings.toastEcosystemCacheCleaned(isAr, rep.freedBytes, rep.filesDeleted, rep.clientsTargeted),
+                                    WgStrings.toastEcosystemCacheCleaned(lang, rep.freedBytes, rep.filesDeleted, rep.clientsTargeted),
                                     Toast.LENGTH_SHORT
                             ).show();
                             rebuildUi.run();
@@ -839,7 +841,7 @@ public final class WireGuardDialog {
                         mainHandler.post(() -> {
                             Toast.makeText(
                                     ctx,
-                                    WgStrings.toastCacheCleaned(isAr, report.freedBytes, report.filesDeleted),
+                                    WgStrings.toastCacheCleaned(lang, report.freedBytes, report.filesDeleted),
                                     Toast.LENGTH_SHORT
                             ).show();
                             rebuildUi.run();
@@ -874,13 +876,13 @@ public final class WireGuardDialog {
         profilesHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView profilesHeading = new TextView(ctx);
-        applyProseTextStyle(profilesHeading, isAr, theme.textPrimary, 13.5f, true);
-        profilesHeading.setText(WgStrings.profilesSectionCountLabel(isAr, allProfiles.size()));
+        applyProseTextStyle(profilesHeading, isRtl, theme.textPrimary, 13.5f, true);
+        profilesHeading.setText(WgStrings.profilesSectionCountLabel(lang, allProfiles.size()));
         profilesHeaderRow.addView(profilesHeading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final Button pingFastestBtn = createChipButton(
                 ctx,
-                WgStrings.pingFastestBtn(isAr, state.pingingAll),
+                WgStrings.pingFastestBtn(lang, state.pingingAll),
                 theme,
                 false
         );
@@ -889,13 +891,13 @@ public final class WireGuardDialog {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        setMarginStartCompat(pfBtnLp, WgTheme.dp(ctx, 8), isAr);
+        setMarginStartCompat(pfBtnLp, WgTheme.dp(ctx, 8), isRtl);
         profilesHeaderRow.addView(pingFastestBtn, pfBtnLp);
         profilesCard.addView(profilesHeaderRow);
 
         TextView profilesHint = new TextView(ctx);
-        applyProseTextStyle(profilesHint, isAr, theme.textSecondary, 12f, false);
-        profilesHint.setText(WgStrings.profileTapHint(isAr));
+        applyProseTextStyle(profilesHint, isRtl, theme.textSecondary, 12f, false);
+        profilesHint.setText(WgStrings.profileTapHint(lang));
         LinearLayout.LayoutParams pHintLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -912,14 +914,14 @@ public final class WireGuardDialog {
         );
         toolbarLp1.topMargin = WgTheme.dp(ctx, 10);
 
-        Button newProfileBtn = createChipButton(ctx, WgStrings.newProfileBtn(isAr), theme, false);
-        Button importFileBtn = createChipButton(ctx, WgStrings.importFileBtn(isAr), theme, false);
-        Button pasteClipBtn = createChipButton(ctx, WgStrings.importClipboardBtn(isAr), theme, false);
+        Button newProfileBtn = createChipButton(ctx, WgStrings.newProfileBtn(lang), theme, false);
+        Button importFileBtn = createChipButton(ctx, WgStrings.importFileBtn(lang), theme, false);
+        Button pasteClipBtn = createChipButton(ctx, WgStrings.importClipboardBtn(lang), theme, false);
 
         LinearLayout.LayoutParams tb1a = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        setMarginEndCompat(tb1a, WgTheme.dp(ctx, 6), isAr);
+        setMarginEndCompat(tb1a, WgTheme.dp(ctx, 6), isRtl);
         LinearLayout.LayoutParams tb1b = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.05f);
-        setMarginEndCompat(tb1b, WgTheme.dp(ctx, 6), isAr);
+        setMarginEndCompat(tb1b, WgTheme.dp(ctx, 6), isRtl);
         LinearLayout.LayoutParams tb1c = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
 
         profileToolbar1.addView(newProfileBtn, tb1a);
@@ -937,14 +939,14 @@ public final class WireGuardDialog {
         toolbarLp2.topMargin = WgTheme.dp(ctx, 6);
         toolbarLp2.bottomMargin = WgTheme.dp(ctx, 10);
 
-        Button importQrBtn = createChipButton(ctx, WgStrings.importQrImageBtn(isAr), theme, false);
-        Button backupAllBtn = createChipButton(ctx, WgStrings.exportBackupBtn(isAr), theme, false);
-        Button restoreAllBtn = createChipButton(ctx, WgStrings.restoreBackupBtn(isAr), theme, false);
+        Button importQrBtn = createChipButton(ctx, WgStrings.importQrImageBtn(lang), theme, false);
+        Button backupAllBtn = createChipButton(ctx, WgStrings.exportBackupBtn(lang), theme, false);
+        Button restoreAllBtn = createChipButton(ctx, WgStrings.restoreBackupBtn(lang), theme, false);
 
         LinearLayout.LayoutParams tb2a = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        setMarginEndCompat(tb2a, WgTheme.dp(ctx, 6), isAr);
+        setMarginEndCompat(tb2a, WgTheme.dp(ctx, 6), isRtl);
         LinearLayout.LayoutParams tb2b = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.05f);
-        setMarginEndCompat(tb2b, WgTheme.dp(ctx, 6), isAr);
+        setMarginEndCompat(tb2b, WgTheme.dp(ctx, 6), isRtl);
         LinearLayout.LayoutParams tb2c = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
 
         profileToolbar2.addView(importQrBtn, tb2a);
@@ -952,7 +954,7 @@ public final class WireGuardDialog {
         profileToolbar2.addView(restoreAllBtn, tb2c);
         profilesCard.addView(profileToolbar2, toolbarLp2);
 
-        final Button newWarpBtn = createSecondaryButton(ctx, WgStrings.newWarpChipBtn(isAr), theme);
+        final Button newWarpBtn = createSecondaryButton(ctx, WgStrings.newWarpChipBtn(lang), theme);
         newWarpBtn.setEnabled(!state.generatingWarp && !state.connecting);
         LinearLayout.LayoutParams nwBtnLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -977,7 +979,7 @@ public final class WireGuardDialog {
 
         Button toggleConfigBtn = createSecondaryButton(
                 ctx,
-                WgStrings.configSummaryEditRow(isAr, state.configExpanded, state.draft.summaryLabel()),
+                WgStrings.configSummaryEditRow(lang, state.configExpanded, state.draft.summaryLabel()),
                 theme
         );
         configCard.addView(toggleConfigBtn, new LinearLayout.LayoutParams(
@@ -993,7 +995,7 @@ public final class WireGuardDialog {
                     mainHandler,
                     configCard,
                     state,
-                    isAr,
+                    lang,
                     theme,
                     captureDraftInputs,
                     rebuildUi
@@ -1008,7 +1010,7 @@ public final class WireGuardDialog {
         footer.setBackgroundColor(theme.surfaceFooter);
         footer.setPadding(padH, WgTheme.dp(ctx, 10), padH, WgTheme.dp(ctx, 10));
 
-        Button channelBtn = createSecondaryButton(ctx, WgStrings.officialChannelBtn(isAr), theme);
+        Button channelBtn = createSecondaryButton(ctx, WgStrings.officialChannelBtn(lang), theme);
         channelBtn.setContentDescription("wgplus_dlg_channel");
         channelBtn.setOnClickListener(v -> {
             saveDraftIfDirty.run();
@@ -1024,12 +1026,12 @@ public final class WireGuardDialog {
         LinearLayout footerBtnRow = new LinearLayout(ctx);
         footerBtnRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button diagBtn = createSecondaryButton(ctx, WgStrings.diagnosticsBtn(isAr), theme);
-        diagBtn.setOnClickListener(v -> showDiagnosticsModal(ctx, moduleApkPath, isAr, theme));
+        Button diagBtn = createSecondaryButton(ctx, WgStrings.diagnosticsBtn(lang), theme);
+        diagBtn.setOnClickListener(v -> showDiagnosticsModal(ctx, moduleApkPath, lang, theme));
         LinearLayout.LayoutParams dBtnLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        setMarginEndCompat(dBtnLp, WgTheme.dp(ctx, 8), isAr);
+        setMarginEndCompat(dBtnLp, WgTheme.dp(ctx, 8), isRtl);
 
-        Button closeBtn = createSecondaryButton(ctx, WgStrings.closeBtn(isAr), theme);
+        Button closeBtn = createSecondaryButton(ctx, WgStrings.closeBtn(lang), theme);
         closeBtn.setOnClickListener(v -> {
             saveDraftIfDirty.run();
             dialog.dismiss();
@@ -1077,62 +1079,62 @@ public final class WireGuardDialog {
 
             boolean showDisconnect = false;
             boolean disconnectEnabled = false;
-            String disconnectText = WgStrings.disconnectBtn(isAr);
+            String disconnectText = WgStrings.disconnectBtn(lang);
 
             if (snap.phase == WgTunnelStateMachine.Phase.CANCELLING) {
                 statusDot.setBackground(WgTheme.statusDot(ctx, theme.pendingDot));
-                statusHeadline.setText(WgStrings.statusCancelling(isAr));
+                statusHeadline.setText(WgStrings.statusCancelling(lang));
                 statusHeadline.setTextColor(theme.pendingText);
-                statusSubline.setText(WgStrings.verifyLoadingBody(isAr));
+                statusSubline.setText(WgStrings.verifyLoadingBody(lang));
                 recoveryBox.setVisibility(View.GONE);
                 connectBtn.setEnabled(false);
-                connectBtn.setText(WgStrings.connectingBtn(isAr));
+                connectBtn.setText(WgStrings.connectingBtn(lang));
                 quickWarpBtn.setEnabled(false);
-                quickWarpBtn.setText(WgStrings.quickWarpBtn(isAr, false));
+                quickWarpBtn.setText(WgStrings.quickWarpBtn(lang, false));
                 showDisconnect = true;
                 disconnectEnabled = false;
-                disconnectText = WgStrings.cancellingBtn(isAr);
+                disconnectText = WgStrings.cancellingBtn(lang);
             } else if (snap.phase == WgTunnelStateMachine.Phase.PROVISIONING) {
                 statusDot.setBackground(WgTheme.statusDot(ctx, theme.pendingDot));
-                statusHeadline.setText(WgStrings.statusGeneratingWarp(isAr));
+                statusHeadline.setText(WgStrings.statusGeneratingWarp(lang));
                 statusHeadline.setTextColor(theme.pendingText);
-                statusSubline.setText(WgStrings.verifyLoadingBody(isAr));
+                statusSubline.setText(WgStrings.verifyLoadingBody(lang));
                 recoveryBox.setVisibility(View.GONE);
                 connectBtn.setEnabled(false);
                 quickWarpBtn.setEnabled(false);
-                quickWarpBtn.setText(WgStrings.quickWarpBtn(isAr, true));
+                quickWarpBtn.setText(WgStrings.quickWarpBtn(lang, true));
                 showDisconnect = true;
                 disconnectEnabled = true;
-                disconnectText = WgStrings.cancelConnectBtn(isAr);
+                disconnectText = WgStrings.cancelConnectBtn(lang);
             } else if (snap.phase == WgTunnelStateMachine.Phase.CONNECTING
                     || snap.phase == WgTunnelStateMachine.Phase.SWITCHING) {
                 statusDot.setBackground(WgTheme.statusDot(ctx, theme.pendingDot));
                 statusHeadline.setText(!snap.targetProfileName.isEmpty() && snap.phase == WgTunnelStateMachine.Phase.SWITCHING
-                        ? WgStrings.statusSwitchingTo(isAr, snap.targetProfileName)
-                        : WgStrings.statusConnecting(isAr));
+                        ? WgStrings.statusSwitchingTo(lang, snap.targetProfileName)
+                        : WgStrings.statusConnecting(lang));
                 statusHeadline.setTextColor(theme.pendingText);
-                statusSubline.setText(WgStrings.verifyLoadingBody(isAr));
+                statusSubline.setText(WgStrings.verifyLoadingBody(lang));
                 recoveryBox.setVisibility(View.GONE);
                 connectBtn.setEnabled(false);
-                connectBtn.setText(WgStrings.connectingBtn(isAr));
+                connectBtn.setText(WgStrings.connectingBtn(lang));
                 quickWarpBtn.setEnabled(false);
-                quickWarpBtn.setText(WgStrings.quickWarpBtn(isAr, false));
+                quickWarpBtn.setText(WgStrings.quickWarpBtn(lang, false));
                 showDisconnect = true;
                 disconnectEnabled = true;
-                disconnectText = WgStrings.cancelConnectBtn(isAr);
+                disconnectText = WgStrings.cancelConnectBtn(lang);
             } else if (active && port > 0) {
                 showDisconnect = true;
                 disconnectEnabled = true;
-                disconnectText = WgStrings.disconnectBtn(isAr);
+                disconnectText = WgStrings.disconnectBtn(lang);
                 long hsSec = snap.handshakeSec;
                 boolean recentHs = snap.handshakeHealthy;
                 if (recentHs) {
                     statusDot.setBackground(WgTheme.statusDot(ctx, theme.activeDot));
-                    statusHeadline.setText(WgStrings.statusActiveWithProfile(isAr, connectedName, port));
+                    statusHeadline.setText(WgStrings.statusActiveWithProfile(lang, connectedName, port));
                     statusHeadline.setTextColor(theme.activeText);
                     statusSubline.setText(sharedObserved
-                            ? WgStrings.sharedTunnelActiveSubline(isAr, port)
-                            : WgStrings.liveStatsLine(isAr, snap.rxBytes, snap.txBytes, hsSec));
+                            ? WgStrings.sharedTunnelActiveSubline(lang, port)
+                            : WgStrings.liveStatsLine(lang, snap.rxBytes, snap.txBytes, hsSec));
                     recoveryBox.setVisibility(View.GONE);
                 } else {
                     long elapsedMs = snap.observedActiveNoHsAtMs > 0L
@@ -1142,60 +1144,60 @@ public final class WireGuardDialog {
 
                     statusDot.setBackground(WgTheme.statusDot(ctx, theme.pendingDot));
                     statusHeadline.setText(stalled
-                            ? WgStrings.statusStalledWithProfile(isAr, connectedName)
-                            : WgStrings.statusAwaitingHandshakeWithProfile(isAr, connectedName));
+                            ? WgStrings.statusStalledWithProfile(lang, connectedName)
+                            : WgStrings.statusAwaitingHandshakeWithProfile(lang, connectedName));
                     statusHeadline.setTextColor(theme.pendingText);
                     statusSubline.setText(stalled
-                            ? WgStrings.statusStalledHint(isAr)
+                            ? WgStrings.statusStalledHint(lang)
                             : (sharedObserved
-                            ? WgStrings.sharedTunnelActiveSubline(isAr, port)
-                            : WgStrings.liveStatsLine(isAr, snap.rxBytes, snap.txBytes, hsSec)));
+                            ? WgStrings.sharedTunnelActiveSubline(lang, port)
+                            : WgStrings.liveStatsLine(lang, snap.rxBytes, snap.txBytes, hsSec)));
                     recoveryBox.setVisibility(stalled ? View.VISIBLE : View.GONE);
                 }
                 connectBtn.setEnabled(true);
                 connectBtn.setText(viewingDifferentFromConnected
-                        ? WgStrings.switchToProfileBtn(isAr)
-                        : WgStrings.reconnectPrimaryBtn(isAr));
+                        ? WgStrings.switchToProfileBtn(lang)
+                        : WgStrings.reconnectPrimaryBtn(lang));
                 quickWarpBtn.setEnabled(true);
-                quickWarpBtn.setText(WgStrings.quickWarpBtn(isAr, false));
+                quickWarpBtn.setText(WgStrings.quickWarpBtn(lang, false));
             } else if (guarded) {
                 statusDot.setBackground(WgTheme.statusDot(ctx, theme.pendingDot));
-                statusHeadline.setText(WgStrings.statusKillSwitchGuarded(isAr, state.draft.name));
+                statusHeadline.setText(WgStrings.statusKillSwitchGuarded(lang, state.draft.name));
                 statusHeadline.setTextColor(theme.pendingText);
-                statusSubline.setText(WgStrings.statusKillSwitchSubline(isAr));
+                statusSubline.setText(WgStrings.statusKillSwitchSubline(lang));
                 recoveryBox.setVisibility(View.GONE);
                 connectBtn.setEnabled(true);
-                connectBtn.setText(WgStrings.connectPrimaryBtn(isAr));
+                connectBtn.setText(WgStrings.connectPrimaryBtn(lang));
                 quickWarpBtn.setEnabled(true);
-                quickWarpBtn.setText(WgStrings.quickWarpBtn(isAr, false));
+                quickWarpBtn.setText(WgStrings.quickWarpBtn(lang, false));
             } else {
                 statusDot.setBackground(WgTheme.statusDot(ctx, theme.stoppedDot));
-                statusHeadline.setText(WgStrings.statusStoppedWithProfile(isAr, state.draft.name));
+                statusHeadline.setText(WgStrings.statusStoppedWithProfile(lang, state.draft.name));
                 statusHeadline.setTextColor(theme.stoppedText);
-                statusSubline.setText(WgStrings.statusEmptyHint(isAr));
+                statusSubline.setText(WgStrings.statusEmptyHint(lang));
                 recoveryBox.setVisibility(View.GONE);
                 connectBtn.setEnabled(true);
-                connectBtn.setText(WgStrings.connectPrimaryBtn(isAr));
+                connectBtn.setText(WgStrings.connectPrimaryBtn(lang));
                 quickWarpBtn.setEnabled(true);
-                quickWarpBtn.setText(WgStrings.quickWarpBtn(isAr, false));
+                quickWarpBtn.setText(WgStrings.quickWarpBtn(lang, false));
             }
 
             if (showDisconnect) {
                 disconnectBtn.setVisibility(View.VISIBLE);
                 disconnectBtn.setEnabled(disconnectEnabled);
                 disconnectBtn.setText(disconnectText);
-                setMarginEndCompat(connLp, WgTheme.dp(ctx, 8), isAr);
+                setMarginEndCompat(connLp, WgTheme.dp(ctx, 8), isRtl);
             } else {
                 disconnectBtn.setVisibility(View.GONE);
                 disconnectBtn.setEnabled(false);
-                disconnectText = WgStrings.disconnectBtn(isAr);
+                disconnectText = WgStrings.disconnectBtn(lang);
                 disconnectBtn.setText(disconnectText);
-                setMarginEndCompat(connLp, 0, isAr);
+                setMarginEndCompat(connLp, 0, isRtl);
             }
             connectBtn.setLayoutParams(connLp);
             disconnectBtn.setLayoutParams(discLp);
 
-            renderTelemetryBox(ctx, telemetryBox, verifyBtn, state, routeCallsSwitch.isChecked(), isAr, theme);
+            renderTelemetryBox(ctx, telemetryBox, verifyBtn, state, routeCallsSwitch.isChecked(), lang, theme);
         };
 
         final Runnable triggerVerification = () -> {
@@ -1216,7 +1218,7 @@ public final class WireGuardDialog {
             final WireGuardManager.TunnelConfig item = allProfiles.get(i);
             final boolean isConnectedRow = isRunningAtRender && item.id.equals(connectedIdAtRender);
             final boolean isSelectedRow = item.id.equals(state.draft.id);
-            final String displayLabel = WgStrings.localizeProfileName(item.name, isAr, i + 1);
+            final String displayLabel = WgStrings.localizeProfileName(item.name, lang, i + 1);
 
             LinearLayout rowCard = new LinearLayout(ctx);
             rowCard.setOrientation(compactRowActions ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
@@ -1267,13 +1269,13 @@ public final class WireGuardDialog {
                     : (isSelectedRow ? theme.accentPrimary : theme.borderSubtle);
             pDot.setBackground(WgTheme.statusDot(ctx, pDotColor));
             LinearLayout.LayoutParams pDotLp = new LinearLayout.LayoutParams(pDotPx, pDotPx);
-            setMarginEndCompat(pDotLp, WgTheme.dp(ctx, 8), isAr);
+            setMarginEndCompat(pDotLp, WgTheme.dp(ctx, 8), isRtl);
             topLine.addView(pDot, pDotLp);
 
             TextView pNameView = new TextView(ctx);
             applyProseTextStyle(
                     pNameView,
-                    isAr,
+                    isRtl,
                     isConnectedRow ? theme.activeText : theme.textPrimary,
                     13.5f,
                     true
@@ -1287,17 +1289,17 @@ public final class WireGuardDialog {
             StringBuilder metaTag = new StringBuilder();
             Integer cachedPing = WireGuardManager.getCachedPingMs(item.id);
             if (cachedPing != null) {
-                metaTag.append(WgStrings.profilePingTag(isAr, cachedPing));
+                metaTag.append(WgStrings.profilePingTag(lang, cachedPing));
             }
             if (item.hasAwgConfigured()) {
                 if (metaTag.length() > 0) metaTag.append(" • ");
-                metaTag.append(WgStrings.profileAwgTag(isAr));
+                metaTag.append(WgStrings.profileAwgTag(lang));
             } else if (isConnectedRow) {
                 if (metaTag.length() > 0) metaTag.append(" • ");
-                metaTag.append(WgStrings.profileConnectedTag(isAr));
+                metaTag.append(WgStrings.profileConnectedTag(lang));
             } else if (isSelectedRow) {
                 if (metaTag.length() > 0) metaTag.append(" • ");
-                metaTag.append(WgStrings.profileSelectedTag(isAr));
+                metaTag.append(WgStrings.profileSelectedTag(lang));
             }
 
             if (metaTag.length() > 0) {
@@ -1305,13 +1307,13 @@ public final class WireGuardDialog {
                 int tagColor = (cachedPing != null && cachedPing == -1)
                         ? theme.stoppedText
                         : (isConnectedRow ? theme.activeText : theme.textSecondary);
-                applyProseTextStyle(stateTag, isAr, tagColor, 11.2f, true);
+                applyProseTextStyle(stateTag, isRtl, tagColor, 11.2f, true);
                 stateTag.setText(metaTag.toString());
                 LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                 );
-                setMarginStartCompat(tagLp, WgTheme.dp(ctx, 6), isAr);
+                setMarginStartCompat(tagLp, WgTheme.dp(ctx, 6), isRtl);
                 topLine.addView(stateTag, tagLp);
             }
             infoArea.addView(topLine);
@@ -1322,14 +1324,14 @@ public final class WireGuardDialog {
                 pSubView.setTextColor(theme.textSecondary);
                 pSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
                 pSubView.setTypeface(Typeface.MONOSPACE);
-                pSubView.setGravity(isAr ? Gravity.RIGHT : Gravity.LEFT);
+                pSubView.setGravity(isRtl ? Gravity.RIGHT : Gravity.LEFT);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
                     pSubView.setTextDirection(View.TEXT_DIRECTION_LTR);
                 }
                 pSubView.setText(WgStrings.ltr(epTrim));
             } else {
-                applyProseTextStyle(pSubView, isAr, theme.textHint, 12f, false);
-                pSubView.setText(WgStrings.profileEmptyEndpointHint(isAr));
+                applyProseTextStyle(pSubView, isRtl, theme.textHint, 12f, false);
+                pSubView.setText(WgStrings.profileEmptyEndpointHint(lang));
             }
             pSubView.setSingleLine(true);
             pSubView.setEllipsize(TextUtils.TruncateAt.END);
@@ -1369,7 +1371,7 @@ public final class WireGuardDialog {
                 } else {
                     state.configExpanded = false;
                     WgTunnelStateMachine.resetVerifyState();
-                    Toast.makeText(ctx, WgStrings.toastSelectedProfile(isAr, displayLabel), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, WgStrings.toastSelectedProfile(lang, displayLabel), Toast.LENGTH_SHORT).show();
                     rebuildUi.run();
                 }
             });
@@ -1378,8 +1380,8 @@ public final class WireGuardDialog {
             rowBtns.setOrientation(LinearLayout.HORIZONTAL);
             rowBtns.setGravity(Gravity.CENTER_VERTICAL);
 
-            Button editRowBtn = createChipButton(ctx, WgStrings.editInlineBtn(isAr), theme, false);
-            Button delRowBtn = createDangerChipButton(ctx, WgStrings.deleteInlineBtn(isAr), theme);
+            Button editRowBtn = createChipButton(ctx, WgStrings.editInlineBtn(lang), theme, false);
+            Button delRowBtn = createDangerChipButton(ctx, WgStrings.deleteInlineBtn(lang), theme);
             editRowBtn.setEnabled(!renderSnap.isBusy());
             delRowBtn.setEnabled(!renderSnap.isBusy());
 
@@ -1403,7 +1405,7 @@ public final class WireGuardDialog {
                 showDeleteConfirmDialog(
                         ctx,
                         displayLabel,
-                        isAr,
+                        lang,
                         theme,
                         () -> {
                             if (WgTunnelStateMachine.isBusy()) {
@@ -1425,7 +1427,7 @@ public final class WireGuardDialog {
                             if (deletingLiveConnected) {
                                 WgTunnelStateMachine.disconnect(ctx, moduleApkPath, telegramClassLoader);
                             } else if (dialog.isShowing()) {
-                                Toast.makeText(ctx, WgStrings.toastDeletedProfile(isAr), Toast.LENGTH_SHORT).show();
+                                Toast.makeText(ctx, WgStrings.toastDeletedProfile(lang), Toast.LENGTH_SHORT).show();
                                 rebuildUi.run();
                             }
                         }
@@ -1436,14 +1438,14 @@ public final class WireGuardDialog {
                 LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
                 );
-                setMarginEndCompat(infoLp, WgTheme.dp(ctx, 8), isAr);
+                setMarginEndCompat(infoLp, WgTheme.dp(ctx, 8), isRtl);
                 rowCard.addView(infoArea, infoLp);
 
                 LinearLayout.LayoutParams eBtnLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                 );
-                setMarginEndCompat(eBtnLp, WgTheme.dp(ctx, 5), isAr);
+                setMarginEndCompat(eBtnLp, WgTheme.dp(ctx, 5), isRtl);
                 rowBtns.addView(editRowBtn, eBtnLp);
                 rowBtns.addView(delRowBtn);
                 rowCard.addView(rowBtns);
@@ -1460,7 +1462,7 @@ public final class WireGuardDialog {
                 LinearLayout.LayoutParams eBtnLp = new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
                 );
-                setMarginEndCompat(eBtnLp, WgTheme.dp(ctx, 6), isAr);
+                setMarginEndCompat(eBtnLp, WgTheme.dp(ctx, 6), isRtl);
                 LinearLayout.LayoutParams delRowLp = new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
                 );
@@ -1492,8 +1494,10 @@ public final class WireGuardDialog {
 
         langBtn.setOnClickListener(v -> {
             saveDraftIfDirty.run();
-            WireGuardManager.setArabic(ctx, !isAr);
-            rebuildUi.run();
+            WgDialogModals.showLanguagePickerDialog(ctx, lang, theme, chosen -> {
+                WireGuardManager.setLanguage(ctx, chosen);
+                rebuildUi.run();
+            });
         });
 
         netBatteryToggleBtn.setOnClickListener(v -> {
@@ -1533,7 +1537,7 @@ public final class WireGuardDialog {
                         state.advancedExpanded = state.draft.hasAwgConfigured();
                         Toast.makeText(
                                 ctx,
-                                WgStrings.toastPingWinner(isAr, winner.winner.name, winner.bestMs),
+                                WgStrings.toastPingWinner(lang, winner.winner.name, winner.bestMs),
                                 Toast.LENGTH_SHORT
                         ).show();
                         if (winner.switchedLive) {
@@ -1548,7 +1552,7 @@ public final class WireGuardDialog {
                         if (!dialog.isShowing()) {
                             return;
                         }
-                        Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
+                        Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show();
                         rebuildUi.run();
                     });
                 }
@@ -1562,7 +1566,7 @@ public final class WireGuardDialog {
             state.configExpanded = true;
             state.advancedExpanded = false;
             state.scrollToEditorNextRender = true;
-            Toast.makeText(ctx, WgStrings.toastCreatedNewProfile(isAr, state.draft.name), Toast.LENGTH_SHORT).show();
+            Toast.makeText(ctx, WgStrings.toastCreatedNewProfile(lang, state.draft.name), Toast.LENGTH_SHORT).show();
             rebuildUi.run();
         });
 
@@ -1582,10 +1586,10 @@ public final class WireGuardDialog {
                 state.draftDirty = false;
                 state.configExpanded = false;
                 state.advancedExpanded = imported.hasAwgConfigured();
-                Toast.makeText(ctx, WgStrings.toastImportedNamedProfile(isAr, imported.name), Toast.LENGTH_SHORT).show();
+                Toast.makeText(ctx, WgStrings.toastImportedNamedProfile(lang, imported.name), Toast.LENGTH_SHORT).show();
                 rebuildUi.run();
             } catch (Throwable err) {
-                Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
+                Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show();
             }
         };
 
@@ -1603,28 +1607,28 @@ public final class WireGuardDialog {
                 String text = rawText != null ? rawText.toString().trim() : "";
                 // Automatically handle multi-profile JSON backup if pasted here too
                 if (WireGuardManager.isEncryptedBackupEnvelope(text)) {
-                    promptBackupPassphraseModal(ctx, isAr, theme, false, pass -> {
+                    promptBackupPassphraseModal(ctx, lang, theme, false, pass -> {
                         try {
                             int count = WireGuardManager.importEncryptedBackupV1(ctx, moduleApkPath, text, pass);
                             state.draft = WireGuardManager.loadConfig(ctx);
                             state.configExpanded = false;
-                            Toast.makeText(ctx, WgStrings.toastRestoredBackup(isAr, count), Toast.LENGTH_SHORT).show();
+                            Toast.makeText(ctx, WgStrings.toastRestoredBackup(lang, count), Toast.LENGTH_SHORT).show();
                             rebuildUi.run();
                         } catch (Throwable err) {
-                            Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
+                            Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show();
                         }
                     });
                 } else if (text.startsWith("{") && text.contains("wgplus.profiles.v1")) {
                     int count = WireGuardManager.importProfilesBackupJson(ctx, text);
                     state.draft = WireGuardManager.loadConfig(ctx);
                     state.configExpanded = false;
-                    Toast.makeText(ctx, WgStrings.toastRestoredBackup(isAr, count), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, WgStrings.toastRestoredBackup(lang, count), Toast.LENGTH_SHORT).show();
                     rebuildUi.run();
                 } else {
                     applyImportedConf.onConfContentRead("", text);
                 }
             } catch (Throwable err) {
-                Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
+                Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show();
             }
         });
 
@@ -1645,7 +1649,7 @@ public final class WireGuardDialog {
             } catch (Throwable err) {
                 sPendingFileCallback = null;
                 sPendingFileOwner = null;
-                Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
+                Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show();
             }
         });
 
@@ -1655,7 +1659,7 @@ public final class WireGuardDialog {
             if (hostAct == null) {
                 Toast.makeText(
                         ctx,
-                        WgStrings.localizeError(new WgStrings.WgException(WgStrings.ErrorCode.FILE_READ_FAILED), isAr),
+                        WgStrings.localizeError(new WgStrings.WgException(WgStrings.ErrorCode.FILE_READ_FAILED), lang),
                         Toast.LENGTH_LONG
                 ).show();
                 return;
@@ -1670,13 +1674,13 @@ public final class WireGuardDialog {
             } catch (Throwable err) {
                 sPendingFileCallback = null;
                 sPendingFileOwner = null;
-                Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
+                Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show();
             }
         });
 
         backupAllBtn.setOnClickListener(v -> {
             saveDraftIfDirty.run();
-            promptBackupPassphraseModal(ctx, isAr, theme, true, pass -> {
+            promptBackupPassphraseModal(ctx, lang, theme, true, pass -> {
                 try {
                     String encrypted = WireGuardManager.exportEncryptedBackupV1(ctx, moduleApkPath, pass);
                     ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
@@ -1689,10 +1693,10 @@ public final class WireGuardDialog {
                         }
                         cm.setPrimaryClip(clip);
                         int count = WireGuardManager.loadProfiles(ctx).size();
-                        Toast.makeText(ctx, WgStrings.backupExportedEncryptedToast(isAr, count), Toast.LENGTH_SHORT).show();
+                        Toast.makeText(ctx, WgStrings.backupExportedEncryptedToast(lang, count), Toast.LENGTH_SHORT).show();
                     }
                 } catch (Throwable err) {
-                    Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
+                    Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show();
                 }
             });
         });
@@ -1707,17 +1711,17 @@ public final class WireGuardDialog {
                 CharSequence rawText = cm.getPrimaryClip().getItemAt(0).coerceToText(ctx);
                 final String payload = rawText != null ? rawText.toString().trim() : "";
                 if (WireGuardManager.isEncryptedBackupEnvelope(payload)) {
-                    promptBackupPassphraseModal(ctx, isAr, theme, false, pass -> {
+                    promptBackupPassphraseModal(ctx, lang, theme, false, pass -> {
                         try {
                             int count = WireGuardManager.importEncryptedBackupV1(ctx, moduleApkPath, payload, pass);
                             state.draft = WireGuardManager.loadConfig(ctx);
                             state.draftDirty = false;
                             state.configExpanded = false;
                             state.advancedExpanded = state.draft.hasAwgConfigured();
-                            Toast.makeText(ctx, WgStrings.toastRestoredBackup(isAr, count), Toast.LENGTH_SHORT).show();
+                            Toast.makeText(ctx, WgStrings.toastRestoredBackup(lang, count), Toast.LENGTH_SHORT).show();
                             rebuildUi.run();
                         } catch (Throwable err) {
-                            Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
+                            Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show();
                         }
                     });
                 } else {
@@ -1726,11 +1730,11 @@ public final class WireGuardDialog {
                     state.draftDirty = false;
                     state.configExpanded = false;
                     state.advancedExpanded = state.draft.hasAwgConfigured();
-                    Toast.makeText(ctx, WgStrings.toastRestoredBackup(isAr, count), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, WgStrings.toastRestoredBackup(lang, count), Toast.LENGTH_SHORT).show();
                     rebuildUi.run();
                 }
             } catch (Throwable err) {
-                Toast.makeText(ctx, WgStrings.localizeError(err, isAr), Toast.LENGTH_LONG).show();
+                Toast.makeText(ctx, WgStrings.localizeError(err, lang), Toast.LENGTH_LONG).show();
             }
         });
 
@@ -1835,6 +1839,15 @@ public final class WireGuardDialog {
             final boolean isAr,
             final WgTheme theme
     ) {
-        WgDialogModals.showDiagnosticsModal(ctx, moduleApkPath, isAr, theme);
+        WgDialogModals.showDiagnosticsModal(ctx, moduleApkPath, isAr ? WgStrings.LANG_AR : WgStrings.LANG_EN, theme);
+    }
+
+    public static void showDiagnosticsModal(
+            final Context ctx,
+            final String moduleApkPath,
+            final String lang,
+            final WgTheme theme
+    ) {
+        WgDialogModals.showDiagnosticsModal(ctx, moduleApkPath, lang, theme);
     }
 }

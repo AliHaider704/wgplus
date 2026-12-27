@@ -34,6 +34,15 @@ final class WgConfigCodec {
             boolean globalCalls,
             boolean isAr
     ) {
+        return loadProfilesCached(rawJson, globalEnabled, globalCalls, isAr ? WgStrings.LANG_AR : WgStrings.LANG_EN);
+    }
+
+    static List<WireGuardManager.TunnelConfig> loadProfilesCached(
+            String rawJson,
+            boolean globalEnabled,
+            boolean globalCalls,
+            String lang
+    ) {
         List<WireGuardManager.TunnelConfig> out = new ArrayList<>();
         if (rawJson == null || rawJson.trim().isEmpty()) {
             return out;
@@ -45,7 +54,7 @@ final class WgConfigCodec {
                     copy.enabled = globalEnabled;
                     copy.routeCalls = globalCalls;
                     if (copy.name.isEmpty()) {
-                        copy.name = deriveProfileName(copy.endpoint, isAr, i + 1);
+                        copy.name = deriveProfileName(copy.endpoint, lang, i + 1);
                     }
                     out.add(copy);
                 }
@@ -90,7 +99,7 @@ final class WgConfigCodec {
             copy.enabled = globalEnabled;
             copy.routeCalls = globalCalls;
             if (copy.name.isEmpty()) {
-                copy.name = deriveProfileName(copy.endpoint, isAr, i + 1);
+                copy.name = deriveProfileName(copy.endpoint, lang, i + 1);
             }
             out.add(copy);
         }
@@ -342,6 +351,10 @@ final class WgConfigCodec {
     }
 
     static String deriveProfileName(String endpoint, boolean isAr, int fallbackIndex) {
+        return deriveProfileName(endpoint, isAr ? WgStrings.LANG_AR : WgStrings.LANG_EN, fallbackIndex);
+    }
+
+    static String deriveProfileName(String endpoint, String lang, int fallbackIndex) {
         String ep = WireGuardManager.safeTrim(endpoint);
         if (!ep.isEmpty()) {
             int colon = ep.lastIndexOf(':');
@@ -356,7 +369,7 @@ final class WgConfigCodec {
                 return host;
             }
         }
-        return WgStrings.defaultProfileName(isAr, fallbackIndex);
+        return WgStrings.defaultProfileName(lang, fallbackIndex);
     }
 
     static String normalizeKeyToHex(String inputKey) throws WgStrings.WgException {

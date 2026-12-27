@@ -132,11 +132,12 @@ public final class TelemetryConsentDialog {
 
         final Runnable[] renderModal = new Runnable[1];
         renderModal[0] = () -> {
-            boolean isAr = WireGuardManager.isArabic(act);
+            final String lang = WireGuardManager.getLanguage(act);
+            final boolean isRtl = WgStrings.isRtl(lang);
             WgTheme theme = WgTheme.of(WireGuardManager.isDarkTheme(act));
             containerHost.removeAllViews();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-                containerHost.setLayoutDirection(isAr ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+                containerHost.setLayoutDirection(isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
             }
             containerHost.setBackground(WgTheme.cardBackground(act, theme.surfaceCard, theme.borderSubtle, 16f));
             int pad = WgTheme.dp(act, 20);
@@ -147,15 +148,15 @@ public final class TelemetryConsentDialog {
             headerRow.setGravity(Gravity.CENTER_VERTICAL);
 
             TextView title = new TextView(act);
-            styleProse(title, isAr, theme.textPrimary, 17.5f, true);
-            title.setText(WgStrings.telemetryConsentTitle(isAr));
+            styleProse(title, isRtl, theme.textPrimary, 17.5f, true);
+            title.setText(WgStrings.telemetryConsentTitle(lang));
             LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            setMarginEndCompat(tLp, WgTheme.dp(act, 8), isAr);
+            setMarginEndCompat(tLp, WgTheme.dp(act, 8), isRtl);
             headerRow.addView(title, tLp);
 
             Button langChip = new Button(act);
             langChip.setAllCaps(false);
-            langChip.setText(WgStrings.langToggleLabel(isAr));
+            langChip.setText(WgStrings.langChipLabel(lang));
             langChip.setTextColor(theme.textPrimary);
             langChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
             langChip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -174,10 +175,12 @@ public final class TelemetryConsentDialog {
                     theme.accentPrimary,
                     8f
             ));
-            langChip.setOnClickListener(v -> {
-                WireGuardManager.setArabic(act, !isAr);
-                renderModal[0].run();
-            });
+            langChip.setOnClickListener(v -> WgDialogModals.showLanguagePickerDialog(
+                    act, lang, theme, chosen -> {
+                        WireGuardManager.setLanguage(act, chosen);
+                        renderModal[0].run();
+                    }
+            ));
             headerRow.addView(langChip);
             containerHost.addView(headerRow);
 
@@ -186,8 +189,8 @@ public final class TelemetryConsentDialog {
             bodyCol.setOrientation(LinearLayout.VERTICAL);
 
             TextView intro = new TextView(act);
-            styleProse(intro, isAr, theme.textSecondary, 13.5f, false);
-            intro.setText(WgStrings.telemetryConsentIntro(isAr));
+            styleProse(intro, isRtl, theme.textSecondary, 13.5f, false);
+            intro.setText(WgStrings.telemetryConsentIntro(lang));
             LinearLayout.LayoutParams introLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
@@ -203,8 +206,8 @@ public final class TelemetryConsentDialog {
             privacyBox.setPadding(pBoxPad, pBoxPad, pBoxPad, pBoxPad);
 
             TextView privHead = new TextView(act);
-            styleProse(privHead, isAr, theme.textPrimary, 13f, true);
-            privHead.setText(WgStrings.telemetryConsentPrivacyHeading(isAr));
+            styleProse(privHead, isRtl, theme.textPrimary, 13f, true);
+            privHead.setText(WgStrings.telemetryConsentPrivacyHeading(lang));
             LinearLayout.LayoutParams phLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
@@ -213,13 +216,13 @@ public final class TelemetryConsentDialog {
             privacyBox.addView(privHead, phLp);
 
             String[] points = new String[]{
-                    WgStrings.telemetryConsentPointKeys(isAr),
-                    WgStrings.telemetryConsentPointNoPersonal(isAr),
-                    WgStrings.telemetryConsentPointControl(isAr)
+                    WgStrings.telemetryConsentPointKeys(lang),
+                    WgStrings.telemetryConsentPointNoPersonal(lang),
+                    WgStrings.telemetryConsentPointControl(lang)
             };
             for (int i = 0; i < points.length; i++) {
                 TextView pTv = new TextView(act);
-                styleProse(pTv, isAr, theme.textSecondary, 12.5f, false);
+                styleProse(pTv, isRtl, theme.textSecondary, 12.5f, false);
                 pTv.setText(points[i]);
                 LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -248,7 +251,7 @@ public final class TelemetryConsentDialog {
             scLp.bottomMargin = WgTheme.dp(act, 14);
             containerHost.addView(bodyScroll, scLp);
 
-            Button acceptBtn = buildConsentButton(act, WgStrings.telemetryConsentAcceptBtn(isAr), theme, true);
+            Button acceptBtn = buildConsentButton(act, WgStrings.telemetryConsentAcceptBtn(lang), theme, true);
             acceptBtn.setContentDescription("wgplus_btn_telemetry_accept");
             acceptBtn.setOnClickListener(v -> {
                 WgTelemetryReporter.setConsentDecision(act, true);
@@ -264,7 +267,7 @@ public final class TelemetryConsentDialog {
             aLp.bottomMargin = WgTheme.dp(act, 8);
             containerHost.addView(acceptBtn, aLp);
 
-            Button declineBtn = buildConsentButton(act, WgStrings.telemetryConsentDeclineBtn(isAr), theme, false);
+            Button declineBtn = buildConsentButton(act, WgStrings.telemetryConsentDeclineBtn(lang), theme, false);
             declineBtn.setContentDescription("wgplus_btn_telemetry_decline");
             declineBtn.setOnClickListener(v -> {
                 WgTelemetryReporter.setConsentDecision(act, false);

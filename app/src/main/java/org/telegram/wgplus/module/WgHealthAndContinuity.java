@@ -1476,12 +1476,12 @@ final class WgHealthAndContinuity {
                         WireGuardManager.sPingCacheMs.put(candidate.id, (int) candRtt);
                         WireGuardManager.sLastHardRestartMs = nowElapsed;
                         WireGuardManager.startAndBindProfile(appCtx, candidate, moduleApkPath, telegramClassLoader);
-                        final boolean isAr = WireGuardManager.isArabic(appCtx);
+                        final String lang = WireGuardManager.getLanguage(appCtx);
                         Handler h = WireGuardManager.getMainHandler();
                         if (h != null && WireGuardManager.sAppInForeground) {
                             h.post(() -> Toast.makeText(
                                     appCtx,
-                                    WgStrings.toastFailoverSwitched(isAr, candidate.name),
+                                    WgStrings.toastFailoverSwitched(lang, candidate.name),
                                     Toast.LENGTH_LONG
                             ).show());
                         }

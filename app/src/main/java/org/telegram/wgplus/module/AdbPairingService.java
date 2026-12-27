@@ -121,10 +121,10 @@ public class AdbPairingService extends Service {
     private void handleCodeSubmission(String rawInput, String overrideHost, int overridePort) {
         String[] parsed = BuiltinAdbKeyManager.parsePairingInput(rawInput);
         if (parsed == null) {
-            boolean isAr = WireGuardManager.isArabic(this);
+            String lang = WireGuardManager.getLanguage(this);
             mMain.post(() -> Toast.makeText(
                     getApplicationContext(),
-                    WgStrings.adbPairingResultToast(isAr, false),
+                    WgStrings.adbPairingResultToast(lang, false),
                     Toast.LENGTH_LONG
             ).show());
             showPromptNotification(mPortRef.get());
@@ -162,11 +162,11 @@ public class AdbPairingService extends Service {
                 Log.w(TAG, "Pairing submission failed: " + t.getMessage());
             } finally {
                 final boolean success = paired;
-                boolean isAr = WireGuardManager.isArabic(this);
+                String lang = WireGuardManager.getLanguage(this);
                 mMain.post(() -> {
                     Toast.makeText(
                             getApplicationContext(),
-                            WgStrings.adbPairingResultToast(isAr, success),
+                            WgStrings.adbPairingResultToast(lang, success),
                             Toast.LENGTH_LONG
                     ).show();
                     finishAndRemoveNotification();
@@ -183,10 +183,10 @@ public class AdbPairingService extends Service {
         if (nm == null) {
             return;
         }
-        boolean isAr = WireGuardManager.isArabic(this);
+        String lang = WireGuardManager.getLanguage(this);
         NotificationChannel ch = new NotificationChannel(
                 CHANNEL_ID,
-                WgStrings.adbPairingChannelName(isAr),
+                WgStrings.adbPairingChannelName(lang),
                 NotificationManager.IMPORTANCE_HIGH
         );
         ch.setShowBadge(false);
@@ -197,7 +197,7 @@ public class AdbPairingService extends Service {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             return;
         }
-        boolean isAr = WireGuardManager.isArabic(this);
+        String lang = WireGuardManager.getLanguage(this);
 
         Intent replyIntent = new Intent(this, AdbPairingService.class);
         replyIntent.setAction(ACTION_SUBMIT_CODE);
@@ -205,12 +205,12 @@ public class AdbPairingService extends Service {
         PendingIntent replyPending = PendingIntent.getService(this, 1, replyIntent, piFlags);
 
         RemoteInput remoteInput = new RemoteInput.Builder(KEY_PAIRING_CODE)
-                .setLabel(WgStrings.adbPairingHint(isAr))
+                .setLabel(WgStrings.adbPairingHint(lang))
                 .build();
 
         Notification.Action replyAction = new Notification.Action.Builder(
                 android.R.drawable.ic_menu_send,
-                WgStrings.adbPairingActionReply(isAr),
+                WgStrings.adbPairingActionReply(lang),
                 replyPending
         ).addRemoteInput(remoteInput).build();
 
@@ -224,14 +224,14 @@ public class AdbPairingService extends Service {
                 : new Notification.Builder(this);
 
         nb.setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                .setContentTitle(WgStrings.adbPairingNotifTitle(isAr, discoveredPort))
-                .setContentText(WgStrings.adbPairingNotifBody(isAr))
+                .setContentTitle(WgStrings.adbPairingNotifTitle(lang, discoveredPort))
+                .setContentText(WgStrings.adbPairingNotifBody(lang))
                 .setOnlyAlertOnce(true)
                 .setOngoing(false)
                 .addAction(replyAction)
                 .addAction(new Notification.Action.Builder(
                         android.R.drawable.ic_menu_close_clear_cancel,
-                        WgStrings.adbPairingCancel(isAr),
+                        WgStrings.adbPairingCancel(lang),
                         cancelPending
                 ).build());
 
@@ -266,7 +266,7 @@ public class AdbPairingService extends Service {
                         ? new Notification.Builder(this, CHANNEL_ID)
                         : new Notification.Builder(this);
                 clearNb.setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                        .setContentTitle(WgStrings.adbPairingChannelName(WireGuardManager.isArabic(this)))
+                        .setContentTitle(WgStrings.adbPairingChannelName(WireGuardManager.getLanguage(this)))
                         .setOngoing(false);
                 nm.notify(NOTIFICATION_ID, clearNb.build());
             }
