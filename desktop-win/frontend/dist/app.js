@@ -1,4 +1,4 @@
-import { STRINGS, lri } from "./i18n.js";
+import { LANGUAGE_META, getStrings, normalizeLanguage, isRtlLanguage, lri } from "./i18n.js";
 
 const api = () => window.go?.main?.App;
 const wailsRuntime = () => window.runtime;
@@ -17,9 +17,94 @@ let editingProfileSnapshot = null;
 
 const el = (id) => document.getElementById(id);
 
+function currentLang() {
+  return normalizeLanguage(state?.settings?.language);
+}
+
 function t() {
-  const lang = state?.settings?.language === "ar" ? "ar" : "en";
-  return STRINGS[lang];
+  return getStrings(currentLang());
+}
+
+function getLangMenuItems() {
+  const menu = el("lang-menu");
+  if (!menu) return [];
+  return Array.from(menu.querySelectorAll(".lang-menu-item"));
+}
+
+function syncLanguagePicker() {
+  const lang = currentLang();
+  const btn = el("btn-lang-toggle");
+  if (btn) {
+    btn.textContent = LANGUAGE_META[lang]?.nativeName || "English";
+  }
+  for (const item of getLangMenuItems()) {
+    const active = item.dataset.lang === lang;
+    item.setAttribute("aria-checked", active ? "true" : "false");
+    item.classList.toggle("is-active", active);
+  }
+}
+
+function isLangMenuOpen() {
+  const menu = el("lang-menu");
+  return !!(menu && !menu.classList.contains("hidden"));
+}
+
+function closeLangMenu(returnFocus) {
+  const menu = el("lang-menu");
+  const btn = el("btn-lang-toggle");
+  if (!menu || !btn) return;
+  if (returnFocus) btn.focus();
+  menu.classList.add("hidden");
+  menu.style.transform = "";
+  btn.setAttribute("aria-expanded", "false");
+}
+
+function clampLangMenuToViewport(menu) {
+  menu.style.transform = "";
+  const rect = menu.getBoundingClientRect();
+  const pad = 8;
+  const maxRight = window.innerWidth - pad;
+  let dx = 0;
+  if (rect.left < pad) {
+    dx = pad - rect.left;
+  } else if (rect.right > maxRight) {
+    dx = maxRight - rect.right;
+  }
+  if (dx !== 0) {
+    menu.style.transform = `translateX(${Math.round(dx)}px)`;
+  }
+}
+
+function openLangMenu(focusMode) {
+  const menu = el("lang-menu");
+  const btn = el("btn-lang-toggle");
+  if (!menu || !btn) return;
+  menu.classList.remove("hidden");
+  clampLangMenuToViewport(menu);
+  btn.setAttribute("aria-expanded", "true");
+  const items = getLangMenuItems();
+  if (!items.length) return;
+  if (focusMode === "first") {
+    items[0].focus();
+  } else if (focusMode === "last") {
+    items[items.length - 1].focus();
+  } else if (focusMode === "active") {
+    const cur = currentLang();
+    const match = items.find((i) => i.dataset.lang === cur) || items[0];
+    match.focus();
+  }
+}
+
+function selectLanguage(lang) {
+  const normalized = normalizeLanguage(lang);
+  closeLangMenu(true);
+  if (normalized === currentLang()) {
+    syncLanguagePicker();
+    return;
+  }
+  persistCurrentSettings((s) => {
+    s.language = normalized;
+  });
 }
 
 function formatBytes(bytes, tr) {
@@ -48,10 +133,10 @@ function showError(msg) {
 }
 
 function applyThemeAndDirection() {
-  const lang = state?.settings?.language === "ar" ? "ar" : "en";
+  const lang = currentLang();
   const theme = state?.settings?.theme === "light" ? "light" : "dark";
   document.documentElement.lang = lang;
-  document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+  document.documentElement.dir = isRtlLanguage(lang) ? "rtl" : "ltr";
   document.documentElement.setAttribute("data-theme", theme);
 }
 
@@ -63,7 +148,7 @@ function applyStaticLabels() {
   el("storage-mode-label").textContent = state?.portableMode ? tr.modePortable : tr.modeStandard;
   el("btn-open-diagnostics").textContent = tr.openDiagnostics;
   el("btn-hide-tray").textContent = tr.hideToTray;
-  el("btn-lang-toggle").textContent = tr.langToggle;
+  syncLanguagePicker();
   el("btn-theme-toggle").textContent = theme === "dark" ? tr.themeLight : tr.themeDark;
   el("btn-dismiss-error").textContent = tr.dismiss;
   el("btn-join-channel").textContent = tr.joinChannelBtn;
@@ -540,7 +625,7 @@ function renderProfiles(forceRender) {
   const listEl = el("profiles-list");
   const profiles = state.profiles || [];
   const activeId = state.activeProfileId || state.settings.activeProfileId;
-  const lang = state?.settings?.language === "ar" ? "ar" : "en";
+  const lang = currentLang();
   const activeLiveMtu = (state.connected && state.stats?.activeMtu > 0) ? state.stats.activeMtu : 0;
   const sig = `${lang}|${state.connected ? 1 : 0}|${activeId || ""}|${activeLiveMtu}|` +
     profiles.map((p) => `${p.id}:${p.name}:${p.endpoint}:${p.mtu}:${p.awgParams ? 1 : 0}:${p.lastPingMs}`).join(";");
@@ -1105,11 +1190,73 @@ function wireEvents() {
     });
   }
   el("btn-hide-tray").addEventListener("click", () => api().HideToTray());
-  el("btn-lang-toggle").addEventListener("click", () =>
-    persistCurrentSettings((s) => {
-      s.language = s.language === "ar" ? "en" : "ar";
-    })
-  );
+  const langToggleBtn = el("btn-lang-toggle");
+  const langMenu = el("lang-menu");
+  if (langToggleBtn && langMenu) {
+    langToggleBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (isLangMenuOpen()) {
+        closeLangMenu(false);
+      } else {
+        openLangMenu("active");
+      }
+    });
+    langToggleBtn.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        openLangMenu("first");
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        openLangMenu("last");
+      } else if (ev.key === "Escape" && isLangMenuOpen()) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeLangMenu(true);
+      }
+    });
+    langMenu.addEventListener("keydown", (ev) => {
+      const items = getLangMenuItems();
+      if (!items.length) return;
+      const idx = items.indexOf(document.activeElement);
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        items[(idx + 1) % items.length].focus();
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        items[idx <= 0 ? items.length - 1 : idx - 1].focus();
+      } else if (ev.key === "Home") {
+        ev.preventDefault();
+        items[0].focus();
+      } else if (ev.key === "End") {
+        ev.preventDefault();
+        items[items.length - 1].focus();
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeLangMenu(true);
+      } else if (ev.key === "Tab") {
+        closeLangMenu(true);
+      } else if (ev.key === "Enter" || ev.key === " ") {
+        const active = items[idx];
+        if (active && active.dataset.lang) {
+          ev.preventDefault();
+          selectLanguage(active.dataset.lang);
+        }
+      }
+    });
+    for (const item of getLangMenuItems()) {
+      item.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        selectLanguage(item.dataset.lang);
+      });
+    }
+    document.addEventListener("click", (ev) => {
+      if (!isLangMenuOpen()) return;
+      if (!langMenu.contains(ev.target) && !langToggleBtn.contains(ev.target)) {
+        closeLangMenu(false);
+      }
+    });
+  }
   el("btn-theme-toggle").addEventListener("click", () =>
     persistCurrentSettings((s) => {
       s.theme = s.theme === "dark" ? "light" : "dark";
@@ -1446,7 +1593,13 @@ function wireEvents() {
     });
   }
   window.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") closeAllModals();
+    if (ev.key === "Escape") {
+      if (isLangMenuOpen()) {
+        closeLangMenu(true);
+        return;
+      }
+      closeAllModals();
+    }
   });
 
   window.addEventListener("dragover", (ev) => ev.preventDefault());
@@ -1568,7 +1721,7 @@ function showUpdateOverlay({ badge, title, sub, notes, primaryLabel, onPrimary, 
 }
 
 function notesFor(info) {
-  return state?.settings?.language === "ar" ? info.notesAr : info.notesEn;
+  return currentLang() === "ar" ? info.notesAr : info.notesEn;
 }
 
 let updateOverlayActive = false;

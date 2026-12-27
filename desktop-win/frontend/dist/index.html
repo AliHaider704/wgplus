@@ -19,7 +19,17 @@
       <div class="topbar-actions">
         <button id="btn-open-diagnostics" class="btn btn-subtle" type="button"></button>
         <button id="btn-hide-tray" class="btn btn-subtle" type="button"></button>
-        <button id="btn-lang-toggle" class="btn btn-subtle" type="button">العربية</button>
+        <div class="lang-picker">
+          <button id="btn-lang-toggle" class="btn btn-subtle lang-picker-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="lang-menu">English</button>
+          <div id="lang-menu" class="lang-menu hidden" role="menu" aria-labelledby="btn-lang-toggle">
+            <button type="button" role="menuitemradio" tabindex="-1" class="lang-menu-item" data-lang="en" aria-checked="true">English</button>
+            <button type="button" role="menuitemradio" tabindex="-1" class="lang-menu-item" data-lang="ar" aria-checked="false">العربية</button>
+            <button type="button" role="menuitemradio" tabindex="-1" class="lang-menu-item" data-lang="ru" aria-checked="false">Русский</button>
+            <button type="button" role="menuitemradio" tabindex="-1" class="lang-menu-item" data-lang="fa" aria-checked="false">فارسی</button>
+            <button type="button" role="menuitemradio" tabindex="-1" class="lang-menu-item" data-lang="zh-CN" aria-checked="false">简体中文</button>
+            <button type="button" role="menuitemradio" tabindex="-1" class="lang-menu-item" data-lang="zh-TW" aria-checked="false">繁體中文</button>
+          </div>
+        </div>
         <button id="btn-theme-toggle" class="btn btn-subtle" type="button"></button>
       </div>
     </header>

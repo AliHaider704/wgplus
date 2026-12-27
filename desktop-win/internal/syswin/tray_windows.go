@@ -714,7 +714,7 @@ func (h *Host) showContextMenu(hwnd uintptr) {
 	if h.callbacks.GetSnapshot != nil {
 		lang, visState, _, connected, profiles, clients = h.callbacks.GetSnapshot()
 	}
-	isAr := lang == "ar"
+	s := GetTrayStrings(lang)
 
 	hMenu, _, _ := procCreatePopupMenu.Call()
 	if hMenu == 0 {
@@ -722,31 +722,17 @@ func (h *Host) showContextMenu(hwnd uintptr) {
 	}
 	defer procDestroyMenu.Call(hMenu)
 
-	lblOpen := "Open WireGuard Plus"
-	lblConnect := "Connect Tunnel"
+	lblOpen := s.Open
+	lblConnect := s.Connect
 	if visState == TrayConnecting {
-		lblConnect = "Cancel Connection"
+		lblConnect = s.CancelConnection
 	} else if connected {
-		lblConnect = "Disconnect Tunnel"
+		lblConnect = s.Disconnect
 	}
-	lblSwitch := "Switch Server"
-	lblAttach := "Attach to Telegram Client"
-	lblCopy := "Copy tg://socks Link"
-	lblQuit := "Quit"
-	if isAr {
-		lblOpen = "فتح نفق وايرجارد بلس"
-		if visState == TrayConnecting {
-			lblConnect = "إلغاء الاتصال"
-		} else if connected {
-			lblConnect = "قطع الاتصال"
-		} else {
-			lblConnect = "تشغيل النفق"
-		}
-		lblSwitch = "تبديل الخادم"
-		lblAttach = "ربط مع تطبيق تيليجرام"
-		lblCopy = "نسخ رابط البروكسي المحلي"
-		lblQuit = "خروج"
-	}
+	lblSwitch := s.SwitchServer
+	lblAttach := s.AttachClient
+	lblCopy := s.CopyLink
+	lblQuit := s.Quit
 
 	appendMenuText(hMenu, mfString, menuCmdOpen, lblOpen)
 	appendMenuText(hMenu, mfString, menuCmdToggle, lblConnect)
@@ -760,11 +746,7 @@ func (h *Host) showContextMenu(hwnd uintptr) {
 				}
 				label := p.Name
 				if p.LastPingMs > 0 {
-					if isAr {
-						label = fmt.Sprintf("%s (%d مللي ثانية)", p.Name, p.LastPingMs)
-					} else {
-						label = fmt.Sprintf("%s (%d ms)", p.Name, p.LastPingMs)
-					}
+					label = fmt.Sprintf("%s (%d %s)", p.Name, p.LastPingMs, s.PingUnit)
 				}
 				flags := uint32(mfString)
 				if p.Active {
@@ -785,11 +767,7 @@ func (h *Host) showContextMenu(hwnd uintptr) {
 				}
 				label := c.Name
 				if c.Running {
-					if isAr {
-						label += " [يعمل]"
-					} else {
-						label += " [Running]"
-					}
+					label += " " + s.RunningTag
 				}
 				appendMenuText(subCli, mfString, uintptr(menuCmdCliBase+i), label)
 			}

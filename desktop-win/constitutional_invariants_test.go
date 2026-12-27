@@ -186,9 +186,22 @@ func TestConstitutionalTestHooksMutexGuard(t *testing.T) {
 
 func TestConstitutionalNoEmDashAndDocsLock(t *testing.T) {
 	root := resolveRepoRoot(t)
-	i18n := readRepoFile(t, root, "desktop-win/frontend/dist/i18n.js")
-	if strings.Contains(i18n, "\u2014") {
-		t.Fatalf("desktop-win/frontend/dist/i18n.js contains forbidden U+2014 em-dash")
+	i18nFiles := []string{"desktop-win/frontend/dist/i18n.js"}
+	i18nDir := filepath.Join(root, "desktop-win", "frontend", "dist", "i18n")
+	i18nEntries, err := os.ReadDir(i18nDir)
+	if err != nil {
+		t.Fatalf("failed reading desktop-win/frontend/dist/i18n: %v", err)
+	}
+	for _, e := range i18nEntries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".js") {
+			i18nFiles = append(i18nFiles, filepath.ToSlash(filepath.Join("desktop-win/frontend/dist/i18n", e.Name())))
+		}
+	}
+	for _, rel := range i18nFiles {
+		txt := readRepoFile(t, root, rel)
+		if strings.Contains(txt, "\u2014") {
+			t.Fatalf("%s contains forbidden U+2014 em-dash", rel)
+		}
 	}
 
 	// AGENTS.md and AI_CONTEXT/ are local-only (git-excluded); enforce when present, skip only on ErrNotExist.

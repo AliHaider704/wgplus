@@ -30,6 +30,13 @@ REQUIRED_DEX_DESCRIPTORS = (
     b"Lorg/bouncycastle/crypto/signers/Ed25519Signer;",
     b"Lorg/bouncycastle/crypto/params/Ed25519PublicKeyParameters;",
     b"Lorg/bouncycastle/math/ec/rfc8032/Ed25519;",
+    b"Lorg/telegram/wgplus/module/i18n/WgLocale;",
+    b"Lorg/telegram/wgplus/module/i18n/WgLocaleEn;",
+    b"Lorg/telegram/wgplus/module/i18n/WgLocaleAr;",
+    b"Lorg/telegram/wgplus/module/i18n/WgLocaleRu;",
+    b"Lorg/telegram/wgplus/module/i18n/WgLocaleFa;",
+    b"Lorg/telegram/wgplus/module/i18n/WgLocaleZhCn;",
+    b"Lorg/telegram/wgplus/module/i18n/WgLocaleZhTw;",
 )
 PAGE_16KB = 0x4000
 PAGE_4KB = 0x1000
@@ -138,10 +145,10 @@ def audit_apk(
                 if not any(desc in blob for blob in dex_blobs)
             ]
             if missing_desc:
-                print(f"  [FAIL] Missing required Ed25519 DEX descriptor(s): {', '.join(missing_desc)}")
+                print(f"  [FAIL] Missing required DEX descriptor(s): {', '.join(missing_desc)}")
                 hard_fail = True
             else:
-                print(f"  [PASS] Required Ed25519 DEX descriptors present ({len(REQUIRED_DEX_DESCRIPTORS)}/{len(REQUIRED_DEX_DESCRIPTORS)})")
+                print(f"  [PASS] Required DEX descriptors present ({len(REQUIRED_DEX_DESCRIPTORS)}/{len(REQUIRED_DEX_DESCRIPTORS)})")
 
         so_entries: Dict[str, Dict[str, zipfile.ZipInfo]] = {}
         for info in zf.infolist():
@@ -211,31 +218,142 @@ def audit_apk(
     return not hard_fail, warnings
 
 
+ZHTW_MAINLAND_TERMS = (
+    "软件", "网络", "设置", "默认", "文件", "数据", "服务器", "内存",
+    "缓存", "支持", "性能", "运行", "信息", "哈希", "签名", "通过",
+    "本地", "连接", "数据包", "带宽",
+)
+EXTERNAL_FONT_CDN_TOKENS = (
+    "fonts.googleapis.com", "fonts.gstatic.com",
+    "cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com",
+)
+
+
+def _extract_go_map_block(text: str, key: str) -> Optional[str]:
+    """Extract balanced brace block for a Go map entry like `"ar": { ... }`."""
+    m = re.search(rf'"{re.escape(key)}":\s*\{{', text)
+    if not m:
+        return None
+    depth = 0
+    in_str = False
+    esc = False
+    start = m.end() - 1
+    for idx in range(start, len(text)):
+        ch = text[idx]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1 : idx]
+    return None
+
+
 def audit_i18n_sources(repo_root: pathlib.Path) -> Tuple[bool, int]:
+    android_i18n = repo_root / "app" / "src" / "main" / "java" / "org" / "telegram" / "wgplus" / "module" / "i18n"
+    win_dist = repo_root / "desktop-win" / "frontend" / "dist"
+    win_i18n = win_dist / "i18n"
     targets = [
-        repo_root / "app" / "src" / "main" / "java" / "org" / "telegram" / "wgplus" / "module" / "WgStrings.java",
-        repo_root / "desktop-win" / "frontend" / "dist" / "i18n.js",
+        ("ar", repo_root / "app" / "src" / "main" / "java" / "org" / "telegram" / "wgplus" / "module" / "WgStrings.java"),
+        ("en", android_i18n / "WgLocaleEn.java"),
+        ("ar", android_i18n / "WgLocaleAr.java"),
+        ("ru", android_i18n / "WgLocaleRu.java"),
+        ("fa", android_i18n / "WgLocaleFa.java"),
+        ("zh-CN", android_i18n / "WgLocaleZhCn.java"),
+        ("zh-TW", android_i18n / "WgLocaleZhTw.java"),
+        ("common", android_i18n / "WgLocale.java"),
+        ("common", win_dist / "i18n.js"),
+        ("common", win_i18n / "lri.js"),
+        ("en", win_i18n / "en.js"),
+        ("ar", win_i18n / "ar.js"),
+        ("ru", win_i18n / "ru.js"),
+        ("fa", win_i18n / "fa.js"),
+        ("zh-CN", win_i18n / "zh-CN.js"),
+        ("zh-TW", win_i18n / "zh-TW.js"),
+        ("common", win_dist / "index.html"),
+        ("common", win_dist / "styles.css"),
+        ("tray", repo_root / "desktop-win" / "internal" / "syswin" / "tray_i18n.go"),
     ]
     hard_fail = False
     warnings = 0
-    print("\n=== Auditing Arabic Localization Sources ===")
-    for path in targets:
+    print("\n=== Auditing 6-Language Localization Sources ===")
+    for role, path in targets:
         if not path.is_file():
-            print(f"  [WARN] Localization source missing: {path}")
-            warnings += 1
+            print(f"  [FAIL] Localization source missing: {path}")
+            hard_fail = True
             continue
-        text = path.read_text(encoding="utf-8")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"  [FAIL] Unreadable/invalid UTF-8 {path.relative_to(repo_root)}: {exc}")
+            hard_fail = True
+            continue
+
         emdash_cnt = text.count("\u2014")
-        bad_tanween_cnt = text.count("\u0627\u064b")
-        bad_telegram_cnt = text.count("تلغرام") + text.count("تليجرام")
-        if emdash_cnt > 0 or bad_tanween_cnt > 0 or bad_telegram_cnt > 0:
+        low = text.lower()
+        cdn_hits = [tok for tok in EXTERNAL_FONT_CDN_TOKENS if tok in low]
+        bad_tg = 0
+        bad_tanween = 0
+        fa_no_zwnj = 0
+        fa_ar_leak = 0
+        zhtw_leaks: List[str] = []
+
+        if role == "ar":
+            bad_tg = text.count("تلغرام") + text.count("تليجرام") + text.count("تيليغرام")
+            bad_tanween = text.count("\u0627\u064b") + text.count("\u0627\u064B")
+        elif role == "tray":
+            ar_blk = _extract_go_map_block(text, "ar")
+            fa_blk = _extract_go_map_block(text, "fa")
+            zhtw_blk = _extract_go_map_block(text, "zh-TW")
+            if ar_blk is None or fa_blk is None or zhtw_blk is None:
+                print(
+                    f"  [FAIL] {path.relative_to(repo_root)}: missing balanced map block "
+                    f"(ar={ar_blk is not None}, fa={fa_blk is not None}, zh-TW={zhtw_blk is not None})"
+                )
+                hard_fail = True
+                continue
+            bad_tg = ar_blk.count("تلغرام") + ar_blk.count("تليجرام") + ar_blk.count("تيليغرام")
+            bad_tanween = ar_blk.count("\u0627\u064b") + ar_blk.count("\u0627\u064B")
+            fa_has_zwnj = ("\u200c" in fa_blk) or (r"\u200c" in fa_blk.lower())
+            fa_no_zwnj = 0 if fa_has_zwnj else 1
+            fa_ar_leak = (
+                fa_blk.count("تيليجرام")
+                + fa_blk.count("تليجرام")
+                + fa_blk.count("تيليغرام")
+                + fa_blk.count("تلغرام")
+            )
+            zhtw_leaks = [term for term in ZHTW_MAINLAND_TERMS if term in zhtw_blk]
+        if role == "fa":
+            has_zwnj = ("\u200c" in text) or (r"\u200c" in low)
+            fa_no_zwnj = 0 if has_zwnj else 1
+            fa_ar_leak = (
+                text.count("تيليجرام")
+                + text.count("تليجرام")
+                + text.count("تيليغرام")
+                + text.count("تلغرام")
+            )
+        if role == "zh-TW":
+            zhtw_leaks = [term for term in ZHTW_MAINLAND_TERMS if term in text]
+
+        if emdash_cnt > 0 or bad_tanween > 0 or bad_tg > 0 or fa_no_zwnj > 0 or fa_ar_leak > 0 or zhtw_leaks or cdn_hits:
             print(
                 f"  [FAIL] {path.relative_to(repo_root)}: emdash={emdash_cnt}, "
-                f"bad_tanween={bad_tanween_cnt}, bad_telegram={bad_telegram_cnt}"
+                f"bad_tanween={bad_tanween}, bad_tg={bad_tg}, fa_no_zwnj={fa_no_zwnj}, "
+                f"fa_ar_leak={fa_ar_leak}, zhtw_leaks={zhtw_leaks}, cdn_hits={cdn_hits}"
             )
             hard_fail = True
         else:
-            print(f"  [PASS] {path.relative_to(repo_root)}: 0 em-dashes, 0 bad tanween, 0 spelling violations")
+            print(f"  [PASS] {path.relative_to(repo_root)}: clean (role={role})")
     return not hard_fail, warnings
 
 
@@ -288,6 +406,10 @@ def audit_repo_invariants(repo_root: pathlib.Path) -> bool:
     check(module_dir.is_dir(), "module_dir exists")
     check(java_root.is_dir(), "java_root exists")
     over_cap = []
+    i18n_over_cap = []
+    i18n_count = 0
+    wg_strings_seen = False
+    i18n_dir_exists = False
     health_lines = -1
     if module_dir.is_dir():
         for jp in sorted(module_dir.glob("*.java")):
@@ -297,15 +419,35 @@ def audit_repo_invariants(repo_root: pathlib.Path) -> bool:
             cnt = len(txt.splitlines())
             if cnt >= 2000:
                 over_cap.append(f"{jp.name}:{cnt}")
+            if jp.name == "WgStrings.java":
+                wg_strings_seen = True
+                if cnt >= 1500:
+                    i18n_over_cap.append(f"{jp.name}:{cnt}")
             if jp.name == "WgHealthAndContinuity.java":
                 health_lines = cnt
+        i18n_dir = module_dir / "i18n"
+        i18n_dir_exists = i18n_dir.is_dir()
+        if i18n_dir_exists:
+            for jp in sorted(i18n_dir.glob("*.java")):
+                txt = read_text_safe(str(jp.relative_to(repo_root)))
+                if txt is None:
+                    continue
+                i18n_count += 1
+                cnt = len(txt.splitlines())
+                if cnt >= 2000:
+                    over_cap.append(f"i18n/{jp.name}:{cnt}")
+                if cnt >= 1500:
+                    i18n_over_cap.append(f"i18n/{jp.name}:{cnt}")
     xc_repl_hits = []
     if java_root.is_dir():
         for jp in sorted(java_root.rglob("*.java")):
             txt = read_text_safe(str(jp.relative_to(repo_root)))
             if txt is not None and "XC_MethodReplacement" in txt:
                 xc_repl_hits.append(str(jp.relative_to(repo_root)))
-    check(not over_cap, f"All module/*.java < 2000 lines (over={over_cap})")
+    check(not over_cap, f"All module/*.java & i18n/*.java < 2000 lines (over={over_cap})")
+    check(wg_strings_seen, "WgStrings.java exists in module_dir")
+    check(i18n_dir_exists and i18n_count >= 7, f"i18n/ dir exists with >= 7 Java files (count={i18n_count})")
+    check(not i18n_over_cap, f"WgStrings.java & i18n/*.java < 1500 lines (over={i18n_over_cap})")
     check(0 < health_lines <= 1910, f"WgHealthAndContinuity.java <= 1910 lines ({health_lines})")
     check(not xc_repl_hits, f"Zero XC_MethodReplacement in app/src/main/java/ (hits={xc_repl_hits})")
 
@@ -409,7 +551,7 @@ def main() -> int:
     parser.add_argument(
         "--skip-i18n",
         action="store_true",
-        help="Skip repository Arabic string lint check",
+        help="Skip repository 6-language i18n lint check",
     )
     parser.add_argument(
         "--repo-only",

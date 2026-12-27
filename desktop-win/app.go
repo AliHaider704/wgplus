@@ -1046,47 +1046,23 @@ func (a *App) traySnapshot() (string, syswin.TrayVisualState, string, bool, []sy
 	}
 	a.mu.Unlock()
 
+	lang = config.NormalizeLanguage(lang)
 	vis := syswin.TrayDisconnected
-	tip := "WireGuard Plus - Disconnected"
-	if lang == "ar" {
-		tip = "نفق وايرجارد بلس - متوقف"
-	}
+	tip := syswin.FormatTrayTooltip(lang, vis, activeName)
 	if ph == "connecting" || ph == "provisioning" || ph == "cancelling" {
 		vis = syswin.TrayConnecting
-		if lang == "ar" {
-			tip = "نفق وايرجارد بلس - جارٍ الاتصال..."
-		} else {
-			tip = "WireGuard Plus - Connecting..."
-		}
+		tip = syswin.FormatTrayTooltip(lang, vis, activeName)
 	} else if conn {
 		if wgbridge.IsHandshakeHealthy() {
 			vis = syswin.TrayConnected
-			if activeName != "" {
-				if lang == "ar" {
-					tip = "نفق وايرجارد بلس - " + activeName
-				} else {
-					tip = "WireGuard Plus - " + activeName
-				}
-			} else if lang == "ar" {
-				tip = "نفق وايرجارد بلس - متصل"
-			} else {
-				tip = "WireGuard Plus - Connected"
-			}
+			tip = syswin.FormatTrayTooltip(lang, vis, activeName)
 		} else {
 			vis = syswin.TrayKillSwitch
-			if lang == "ar" {
-				tip = "نفق وايرجارد بلس - جارٍ إتمام المصافحة..."
-			} else {
-				tip = "WireGuard Plus - Establishing handshake..."
-			}
+			tip = syswin.FormatTrayHandshakeTooltip(lang)
 		}
 	} else if ks {
 		vis = syswin.TrayKillSwitch
-		if lang == "ar" {
-			tip = "نفق وايرجارد بلس - مانع التسريب نشط"
-		} else {
-			tip = "WireGuard Plus - Kill Switch Guard"
-		}
+		tip = syswin.FormatTrayTooltip(lang, vis, activeName)
 	}
 	return lang, vis, tip, conn, profiles, clis
 }
@@ -2111,9 +2087,7 @@ func (a *App) UpdateSettings(s config.AppSettings) (config.AppSettings, error) {
 	if s.HttpProxyPort <= 0 || s.HttpProxyPort > 65535 {
 		s.HttpProxyPort = 48739
 	}
-	if s.Language != "ar" {
-		s.Language = "en"
-	}
+	s.Language = config.NormalizeLanguage(s.Language)
 	if s.Theme != "light" {
 		s.Theme = "dark"
 	}

@@ -244,9 +244,7 @@ func (s *Store) Load() (config.PersistedState, error) {
 	if st.Settings.HttpProxyPort <= 0 {
 		st.Settings.HttpProxyPort = 48739
 	}
-	if st.Settings.Language != "ar" {
-		st.Settings.Language = "en"
-	}
+	st.Settings.Language = config.NormalizeLanguage(st.Settings.Language)
 	if st.Settings.Theme != "light" {
 		st.Settings.Theme = "dark"
 	}
