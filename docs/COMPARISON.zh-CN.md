@@ -20,7 +20,7 @@
 | **AmneziaWG 1.5（`I1`-`I5` QUIC 伪装）+ 免费 WARP** | **是**（一键生成 + AWG 1.5） | 否（仅标准 WG） | 有限 | 是 | 否 |
 | **`iphlpapi` + Authenticode 回环进程防火墙** | **是**（拦截未授权/伪造的本地探测） | 不适用 | 不适用 | 不适用 | 无 |
 | **隧道内语音与视频通话** | **是**（隔离的 `WireGuardPlusCalls` Wintun L3 + SOCKS5 UDP；在 Telegram 内设为 P2P: Nobody） | 是 | 是 | 是 | 中断/暴露 IP |
-| **双语深浅色界面** | **是**（英语 LTR + 阿拉伯语 RTL） | 系统浅色风格 | 深色/基础 | 配置界面较复杂 | 内置于 Telegram |
+| **6 语言深浅色界面（`v2.2.1`）** | **是**（EN/RU/zh-CN/zh-TW LTR + AR/FA RTL） | 系统浅色风格 | 深色/基础 | 配置界面较复杂 | 内置于 Telegram |
 
 ---
 

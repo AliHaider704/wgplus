@@ -2,7 +2,7 @@
 
 # Security & Privacy Model
 
-This document states the exact cryptographic, network-isolation, and storage boundaries of **WireGuard Plus** (`v2.2.0`) across **Windows Desktop** and **Android** based on verifiable implementation behavior.
+This document states the exact cryptographic, network-isolation, and storage boundaries of **WireGuard Plus** (`v2.2.1`) across **Windows Desktop** and **Android** based on verifiable implementation behavior.
 
 ---
 
@@ -30,7 +30,7 @@ WireGuard Plus includes **no third-party analytics SDKs, ad networks, or backgro
 | **2. Encrypted DoH Endpoint Resolution** | `1.1.1.1`, `1.0.0.1`, `8.8.8.8`, `9.9.9.9` (`RFC 8484` HTTPS) or user-configured Custom DoH | Tunnel Connect when `Endpoint` is a hostname and DoH is enabled |
 | **3. Route & VoIP Verification** | `one.one.one.one/cdn-cgi/trace`, `1.1.1.1:53` (UDP), and Telegram DCs `1/2/4/5` routed **inside** the active tunnel (plus `1.0.0.1:443` / `8.8.8.8:53` reachability checks) | User clicking **Verify route & calls** |
 | **4. Optional Free WARP Registration** | `https://api.cloudflareclient.com/v0a4471/reg` (anonymous WireGuard / MASQUE registration) | User clicking **+ Smart Cloudflare** |
-| **5. App Update & Release Notes Check** | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` (plus `update-manifest.json` + offline dual-key Ed25519 `.sig`) | App launch / manual update check; enforces monotonic `minSupportedVersion` floor (`v2.2.0` / `versionCode 30`) |
+| **5. App Update & Release Notes Check** | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` (plus `update-manifest.json` + offline dual-key Ed25519 `.sig`) | App launch / manual update check; enforces monotonic `minSupportedVersion` floor (`v2.2.1` / `versionCode 31`) |
 | **6. Optional Sanitized Error Reports** | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (write-only Cloud Firestore; see [PRIVACY.md](PRIVACY.md)) | Manual **Send report to developer now** button, or automatic on crash/anomaly only after explicit opt-in (rate-limited) |
 | **7. Minimal Anonymous Usage Counter (1-Tap Opt-Out)** | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (self-hosted Cloudflare Workers + D1; see [PRIVACY.md](PRIVACY.md)) | Single adaptive ping (`>= 4h`, default `6h`) unless opted out in **Diagnostics**: strictly 7 fields / `<= 512 B`, version-rotating `installHash`, zero IP storage, 100% fail-open |
 

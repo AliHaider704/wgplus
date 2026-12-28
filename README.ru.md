@@ -29,9 +29,9 @@
 
 ---
 
-[![Test Lab](https://img.shields.io/badge/Firebase%20Test%20Lab-8%2F8%20Passed%20(v2.2.0)-1F6F54?style=flat-square)](https://github.com/AliHaider704/wgplus/actions/runs/51809713253) [QA Pipeline](docs/QA_PIPELINE.md) | [Конфиденциальность](docs/PRIVACY.ru.md) | [FAQ](docs/FAQ.ru.md)
+[![Test Lab](https://img.shields.io/badge/Firebase%20Test%20Lab-8%2F8%20Passed%20(v2.2.1)-1F6F54?style=flat-square)](https://github.com/AliHaider704/wgplus/actions/runs/52182236622) [QA Pipeline](docs/QA_PIPELINE.md) | [Конфиденциальность](docs/PRIVACY.ru.md) | [FAQ](docs/FAQ.ru.md)
 
-> **Проверка релиза (`v2.2.0` / `versionCode 30`):** **Firebase Test Lab пройдена (`8/8` инструментальных тестов)** на физических OEM-смартфонах (`houji` Xiaomi Android 15 / API 35 и `b8q` Samsung Android 17 / API 37) в [запуске #51809713253](https://github.com/AliHaider704/wgplus/actions/runs/51809713253). **CI прошел `8/8` джоб** в [запуске #51812934322](https://github.com/AliHaider704/wgplus/actions/runs/51812934322) (Go `1.27.5` `-race`, runtime-тесты Windows-клиента, `166/166` Android Debug и Release JUnit-тестов, строгий аудит выравнивания ELF `16 KB` `0x4000`, матрица эмуляторов API `28/31/34/35`, Python-аудиты и тесты Worker).
+> **Проверка релиза (`v2.2.1` / `versionCode 31`):** **Firebase Test Lab пройдена (`8/8` инструментальных тестов)** на физических OEM-смартфонах (`houji` Xiaomi Android 15 / API 35 и `b8q` Samsung Android 17 / API 37) в [запуске #52182236622](https://github.com/AliHaider704/wgplus/actions/runs/52182236622). **CI прошел `8/8` джоб** в [запуске #52182236671](https://github.com/AliHaider704/wgplus/actions/runs/52182236671) (Go `1.27.5` `-race`, runtime-тесты Windows-клиента, `173/173` Android Debug и Release JUnit-тестов, строгий аудит выравнивания ELF `16 KB` `0x4000`, матрица эмуляторов API `28/31/34/35`, Python-аудиты и тесты Worker).
 
 > **Официальные источники и проверка:** скачивайте WireGuard Plus только из официальных [GitHub Releases](https://github.com/AliHaider704/wgplus/releases/latest) или по ссылкам из официального канала в Telegram [`@wgplus_official`](https://t.me/wgplus_official). Сверяйте каждый файл с контрольными суммами `SHA-256` и офлайн-подписями `.sig` (два ключа `Ed25519`), которые публикуются с каждым релизом. Не ставьте перепакованные сборки со сторонних сайтов.
 
@@ -44,15 +44,15 @@
 
 ---
 
-## Загрузки (`v2.2.0`)
+## Загрузки (`v2.2.1`)
 
 | Платформа | Файл и размер | Примечания |
 |-----------|---------------|------------|
-| **Windows Desktop** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) (`22.31 MB`) | Windows 10/11 x64. Один исполняемый файл, хранилище DPAPI, системный трей, изолированная маршрутизация звонков Telegram |
-| **Windows Portable** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) (`8.65 MB`) | Windows 10/11 x64, USB/папка. Содержит `portable.flag`, ничего не пишет в AppData |
-| **Android ARM64 (рекомендуется)** | [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) (`7.04 MB`) | Android 5.0+ (arm64-v8a). Без root через LSPatch/Companion или с root через LSPosed / Vector |
-| **Android ARMv7** | [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) (`7.14 MB`) | Android 5.0+ (armeabi-v7a). 32-битные устройства Android |
-| **Android Universal** | [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) (`13.16 MB`) | Android 5.0+ (arm64 + armv7a). Универсальная сборка с поддержкой автообновления |
+| **Windows Desktop** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) (`22.41 MB`) | Windows 10/11 x64. Один исполняемый файл, хранилище DPAPI, системный трей, изолированная маршрутизация звонков Telegram |
+| **Windows Portable** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip) (`8.68 MB`) | Windows 10/11 x64, USB/папка. Содержит `portable.flag`, ничего не пишет в AppData |
+| **Android ARM64 (рекомендуется)** | [`WireGuardPlus-2.2.1-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.1-arm64-v8a.apk) (`7.08 MB`) | Android 5.0+ (arm64-v8a). Без root через LSPatch/Companion или с root через LSPosed / Vector |
+| **Android ARMv7** | [`WireGuardPlus-2.2.1-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.1-armeabi-v7a.apk) (`7.18 MB`) | Android 5.0+ (armeabi-v7a). 32-битные устройства Android |
+| **Android Universal** | [`WireGuardPlus-2.2.1.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.1.apk) (`13.21 MB`) | Android 5.0+ (arm64 + armv7a). Универсальная сборка с поддержкой автообновления |
 
 Проверяйте контрольные суммы по файлам [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig)), [`SHA256SUMS-android.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt.sig)) и [`update-manifest.json`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json) ([`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json.sig)), подписанным офлайн двумя ключами Ed25519. Обновления и объявления публикуются в [официальном канале Telegram](https://t.me/wgplus_official).
 
@@ -158,14 +158,14 @@
 - **Мгновенное переподключение, hub-аренда и экономия батареи (`v2.2.0`):** монотонная аренда хаба по `CLOCK_BOOTTIME` с epoch-фенсингом `WGP1 v2`, восстановление после App Freezer, передача соединения при смене сети с проверкой API 28 и настроенный GC Go (`SetGCPercent(100)`, `SetMemoryLimit(96 MiB)`). Кэши Telegram (`acache`, `stickers`, `emoji`, `tcache`, `video_cache`) сохраняются, а фоновые интервалы увеличены (`>= 180s/300s`).
 - **Ускоритель MTProto для Android, точечная работа в фоне и жизненный цикл на эпохах:** балансировка размера чанков MTProto и параллельный прогрев DC (`WgSpeedBooster` / `WgSpeedHooks`), поиск конфликтующих сторонних модулей ускорения, выдача исключений батареи и демона строго активным подключенным клиентам с выборочным отзывом `DEEP_APPOPS` и монотонные конечные автоматы Connecting/Cancel/Dismiss/Reopen (`WgTunnelStateMachine` на Android и жизненный цикл трея/приложения Wails на Windows) без вызовов моста на Main Looper.
 - **Устойчивость Keystore, защита loopback и приватная диагностика (`v2.2.0`):** на Windows работает связка из фаервола процессов `iphlpapi`, проверки подписи Authenticode через `WinVerifyTrust` (с безопасной нормализацией коротких имен `8.3` через `GetLongPathNameW`), случайных учетных данных RFC 1929 SOCKS5 для каждой установки, `ApplySelfUpdate` с удержанием файлового дескриптора, автозапуска `/RL HIGHEST` только для каталогов под защитой Admin ACL и fail-closed Kill Switch. На Android реализованы авторизация RFC 1929 SOCKS5, проверка сертификата подписи вызывающего в `KeepaliveStatusProvider`, защита `WgKeystoreCrypto` (алиас Keystore не сбрасывается при временных ошибках TEE; предусмотрен резерв AES-256-GCM с правами `0600`), бинарный IPC демона `WRITE_FILE` с правами `0600`, зашифрованные зеркала синхронизации с `enc:m1:` AAD, приватные JSONL-логи крашей размером `2x512KB`, блэкхол-порт `9` в качестве резерва Kill Switch и экспорт `.wgplus` с паролем и флагом `IS_SENSITIVE`.
-- **Обязательное обновление с двойной подписью Ed25519 (минимум `v2.2.0`):** подписанный офлайн `update-manifest.json` задает монотонный нижний порог `minSupportedVersion` (минимум `v2.2.0` / `versionCode 30`), проверяемый с помощью `bcprov-jdk15to18:1.87` и `conscrypt-android:2.10.0`. На Android обновления уровня Tier 3 ставятся через нативный `PackageInstaller.Session.openWrite()` (без `FileProvider`), а на Windows применяется безопасная замена исполняемого файла на месте с удержанием дескриптора.
+- **Обязательное обновление с двойной подписью Ed25519 (минимум `v2.2.1`):** подписанный офлайн `update-manifest.json` задает монотонный нижний порог `minSupportedVersion` (минимум `v2.2.1` / `versionCode 31`), проверяемый с помощью `bcprov-jdk15to18:1.87` и `conscrypt-android:2.10.0`. На Android обновления уровня Tier 3 ставятся через нативный `PackageInstaller.Session.openWrite()` (без `FileProvider`), а на Windows применяется безопасная замена исполняемого файла на месте с удержанием дескриптора.
 - **Минимальный счетчик установок с отказом в один тап (`v2.2.0`):** отправляет один совместимый с Doze адаптивный пинг (`>= 4h`, по умолчанию `6h`, максимум `24h`) строго из 7 полей / `<= 512 B`, с меняющимся при обновлении версии `installHash`, без сохранения IP-адресов и заголовков в коде Worker и D1, отключением в один тап в разделе Diagnostics и 100% fail-open логикой (подробнее в [docs/PRIVACY.ru.md](docs/PRIVACY.ru.md)).
 - **Автономная система датчиков 24/7 и пробуждение за 0 ms (`v2.0.3`):** поддерживает сессии прогретыми через фоновые рекеи каждые 115s, уходя в 0% CPU в офлайне, заранее прогревает `tgnet` при включении/разблокировке экрана на Android и Modern Standby на Windows (`GUID_CONSOLE_DISPLAY_STATE`), отключает троттлинг EcoQoS в Windows 11 для фонового туннеля, убирает мигание "Waiting for network" на проверенных горячих туннелях, автоматически ограничивает MTU до `1200` внутри вложенного VPN и предлагает привязку `tg://socks` в один тап для непатченных/нерутованных standalone-пользователей.
 - **Защита голосовых и видеозвонков (`v2.0.3`):** на Android поднимает отдельные локальные UDP/TCP VoIP-реле на `127.0.0.1` для каждого эндпоинта (`voip_relay.go`) с мостом RFC 5389/5766 STUN/TURN TCP-to-UDP и одновременным клонированием фолбэка прямо внутри зашифрованного туннеля при отключенном P2P. На Windows встроенный L3-адаптер Wintun `WireGuardPlusCalls` (`v0.14.1`) пропускает UDP/NAT-пакеты `tgcalls` строго для 9 официальных IPv4-подсетей звонков Telegram (отфильтровывая шум LAN/NetBIOS); для полной скрытности IP включите `Calls -> Peer-to-Peer: Nobody` в Telegram Desktop.
 - **Автоматический динамический Auto-MTU (`v2.0.3`):** стартует с безопасного значения `1280` (или `1200` внутри другого VPN) и на лету калибрует внутренний MTU (`1280..1420` с выравниванием по 16-байтной границе WireGuard через ICMP-пробы с `DF=1`, учитывая лимит `1280` у Cloudflare WARP и накладные расходы `S4`) без разрыва сокетов; автоматически пересчитывает или снижает значение при переключении Wi-Fi/мобильная сеть, выходе из сна и зависании TX.
 - **Шифрованный DoH, пользовательский DoH и диагностика туннеля:** резолвит эндпоинты через шифрованный DoH (`1.1.1.1`, `1.0.0.1`, `8.8.8.8`, `9.9.9.9` или собственный URL), отбрасывая bogon/sinkhole IP, проверяет реальный Exit IP, страну, задержку до DC Telegram, текущий `activeMtu` и готовность UDP, а также позволяет скопировать структурированные логи прямо в [шаблон бага на GitHub](.github/ISSUE_TEMPLATE/bug_report.yml).
 - **Хранилище DPAPI, портативный режим и перенос настроек:** на Windows секреты шифруются через Windows DPAPI (`CryptProtectData`), ZIP-архив Portable хранит все данные в `./wgplus-data/` рядом с `portable.flag`, а зашифрованные паролем бэкапы `.wgplus` (Argon2id + AES-256-GCM) позволяют безопасно переносить профили между ПК. На Android ключи защищает `AndroidKeyStore` (`AES-256-GCM`), а из открытых зеркал синхронизации приватные ключи вырезаются.
-- **Непрерывность работы, иконка One UI и двуязычный интерфейс:** автоматическое восстановление после сна/пробуждения (`WM_POWERBROADCAST`) и смены IP (`handleNetworkSwitch`) + системный трей на Windows; тихая работа 24/7 на Android; адаптивная и монохромная векторная иконка для Samsung One UI; темная и светлая темы на английском (LTR) и арабском (RTL).
+- **Непрерывность работы, иконка One UI и интерфейс на 6 языках (`v2.2.1`):** автоматическое восстановление после сна/пробуждения (`WM_POWERBROADCAST`) и смены IP (`handleNetworkSwitch`) + системный трей на Windows; тихая работа 24/7 на Android; адаптивная и монохромная векторная иконка для Samsung One UI; темная и светлая темы на 6 языках: английский, русский, упрощенный и традиционный китайский (LTR), арабский и персидский (RTL) со встроенным переключателем языка.
 
 </details>
 
@@ -173,26 +173,24 @@
 
 ## Установка
 
-> **Язык интерфейса:** сейчас WireGuard Plus доступен с английским и арабским интерфейсом, поэтому названия кнопок и разделов ниже приведены по английскому интерфейсу приложения.
-
 ### Быстрый старт на Windows (1 минута)
 
 Требуется **Windows 10/11 (x64)** (среда выполнения WebView2 уже предустановлена в Windows 10/11).
 
 1. Скачайте [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) или распакуйте [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip).
 2. Запустите `WireGuardPlus.exe` (один файл, вручную ставить драйверы не нужно).
-3. Добавьте сервер через **Import file**, **Import QR** (из файла или буфера обмена `Ctrl+V`), **Paste** или нажмите **+ Smart Cloudflare** для мгновенного создания профиля с обфускацией, затем нажмите **Connect**.
-4. В блоке **Windows Telegram clients** выберите свой запущенный клиент (Telegram Desktop, Telegram Desktop Portable, AyuGramDesktop Portable, 64Gram, Unigram или нажмите **+ Add portable app**) и нажмите **Apply proxy**.
-5. Для защиты IP при звонках на ПК один раз откройте **Telegram -> Settings -> Privacy and Security -> Calls -> Peer-to-Peer**, выберите **Nobody**, затем нажмите **Verify route & calls** в WireGuard Plus.
+3. Добавьте сервер через **Импорт файла**, **Импорт QR** (из файла или буфера обмена `Ctrl+V`), **Вставить** или нажмите **+ Smart Cloudflare** для мгновенного создания профиля с обфускацией, затем нажмите **Подключить**.
+4. В блоке **Клиенты Telegram для Windows** выберите свой запущенный клиент (Telegram Desktop, Telegram Desktop Portable, AyuGramDesktop Portable, 64Gram, Unigram или нажмите **+ Добавить портативный**) и нажмите **Применить**.
+5. Для защиты IP при звонках на ПК один раз откройте **Telegram -> Settings -> Privacy and Security -> Calls -> Peer-to-Peer**, выберите **Nobody**, затем нажмите **Проверить маршрут** в WireGuard Plus.
 
 ### Быстрый старт на Android (3 минуты, с root или без)
 
 Требуется **Android 5.0+** (**Android 11+** для однократной активации тихого режима через Wireless Debugging).
 
-1. Скачайте [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk) (`7.04 MB`), [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk) (`7.14 MB`) или [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk) (`13.16 MB`, универсальный).
+1. Скачайте [`WireGuardPlus-2.2.1-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.1-arm64-v8a.apk) (`7.08 MB`), [`WireGuardPlus-2.2.1-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.1-armeabi-v7a.apk) (`7.18 MB`) или [`WireGuardPlus-2.2.1.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.1.apk) (`13.21 MB`, универсальный).
 2. **Без root (LSPatch):** пропатчите нужный клиент (**Telegram**, **Telegram Plus**, **Nagram**, **AyuGram**, **Telegraph**, **Telegram Gold**, **Telegram X**) через [JingMatrix LSPatch](https://github.com/JingMatrix/LSPatch) в режиме **Portable** (вшить WireGuard Plus и другие модули вроде TeleVip) или **Local**, затем установите и откройте **WireGuard Plus** для однократного сопряжения по 6-значному коду Wireless Debugging.
    - **С root (LSPosed / Vector):** включите **WireGuard Plus** в **LSPosed / Vector -> Modules**, отметьте клиенты Telegram в области видимости, перезапустите Telegram и выдайте root-доступ в WireGuard Plus для тихой фоновой работы.
-3. Откройте **Telegram -> Settings -> Data and Storage -> Proxy Settings -> WireGuard**, импортируйте `.conf` / скриншот QR / текст из буфера, нажмите **Connect** и запустите **Verify route & calls**.
+3. Откройте **Telegram -> Settings -> Data and Storage -> Proxy Settings -> WireGuard**, импортируйте `.conf` / скриншот QR / текст из буфера, нажмите **Подключить** и запустите **Проверить маршрут**.
 
 Подробная инструкция и решение проблем: [Руководство пользователя](docs/USER_GUIDE.ru.md).
 
@@ -217,11 +215,11 @@ Get-FileHash .\WireGuardPlus-Windows-x64.exe -Algorithm SHA256
 |------------|-------|---------|
 | Шифрованные пакеты туннеля WireGuard / AWG 1.5 | UDP-эндпоинт пира из вашего `.conf` (или WARP) | Подключение / активная сессия |
 | Шифрованное разрешение доменного имени эндпоинта (DoH) | `1.1.1.1`, `1.0.0.1`, `8.8.8.8`, `9.9.9.9` (или ваш DoH URL) | Подключение (если адрес задан доменом) |
-| Проверка Exit IP, DC Telegram и готовности UDP | `one.one.one.one/cdn-cgi/trace`, `1.1.1.1:53`, DC Telegram `1/2/4/5` внутри туннеля | Нажатие **Verify route & calls** |
+| Проверка Exit IP, DC Telegram и готовности UDP | `one.one.one.one/cdn-cgi/trace`, `1.1.1.1:53`, DC Telegram `1/2/4/5` внутри туннеля | Нажатие **Проверить маршрут** |
 | Анонимная регистрация устройства WARP | `https://api.cloudflareclient.com/v0a4471/reg` | Нажатие **+ Smart Cloudflare** |
 | Проверка обновлений на GitHub | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | Запуск / ручная проверка обновлений |
-| Необязательные обезличенные отчеты об ошибках | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (Cloud Firestore только на запись) | Кнопка **Send report to developer now**, либо автоматически при сбое/аномалии строго после явного согласия (с лимитом частоты) |
-| Минимальный анонимный счетчик установок (отказ в 1 тап) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (свой Cloudflare Workers + D1) | Адаптивный пинг (`>= 4h`, по умолчанию `6h`), если не отключен в **Diagnostics**: 7 полей / `<= 512 B`, меняющийся `installHash`, IP не хранится, 100% fail-open |
+| Необязательные обезличенные отчеты об ошибках | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics` (Cloud Firestore только на запись) | Кнопка **Отправить отчёт разработчику**, либо автоматически при сбое/аномалии строго после явного согласия (с лимитом частоты) |
+| Минимальный анонимный счетчик установок (отказ в 1 тап) | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping` (свой Cloudflare Workers + D1) | Адаптивный пинг (`>= 4h`, по умолчанию `6h`), если не отключен в **Диагностика**: 7 полей / `<= 512 B`, меняющийся `installHash`, IP не хранится, 100% fail-open |
 
 Подробности приведены в [docs/PRIVACY.ru.md](docs/PRIVACY.ru.md).
 

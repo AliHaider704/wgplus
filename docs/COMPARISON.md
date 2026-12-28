@@ -20,7 +20,7 @@ This page explains honestly how **WireGuard Plus** compares to regular **Telegra
 | **AmneziaWG 1.5 (`I1`-`I5` QUIC mimicry) + Free WARP** | **Yes** (1-click generator + AWG 1.5) | No (standard WG only) | Limited | Yes | No |
 | **`iphlpapi` + Authenticode Loopback Process Firewall** | **Yes** (blocks unauthorized/spoofed local probes) | N/A | N/A | N/A | None |
 | **Voice & video calls inside tunnel** | **Yes** (isolated `WireGuardPlusCalls` Wintun L3 + SOCKS5 UDP; set P2P: Nobody in Telegram) | Yes | Yes | Yes | Breaks / IP leak |
-| **Bilingual Dark & Light UI** | **Yes** (English LTR + Arabic RTL) | Light system look | Dark/Basic | Complex setup UI | Built into Telegram |
+| **6-Language Dark & Light UI (`v2.2.1`)** | **Yes** (EN/RU/zh-CN/zh-TW LTR + AR/FA RTL) | Light system look | Dark/Basic | Complex setup UI | Built into Telegram |
 
 ---
 

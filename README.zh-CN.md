@@ -29,9 +29,9 @@
 
 ---
 
-[![Test Lab](https://img.shields.io/badge/Firebase%20Test%20Lab-8%2F8%20Passed%20(v2.2.0)-1F6F54?style=flat-square)](https://github.com/AliHaider704/wgplus/actions/runs/51809713253) [QA Pipeline](docs/QA_PIPELINE.md) | [隐私说明](docs/PRIVACY.zh-CN.md) | [常见问题](docs/FAQ.zh-CN.md)
+[![Test Lab](https://img.shields.io/badge/Firebase%20Test%20Lab-8%2F8%20Passed%20(v2.2.1)-1F6F54?style=flat-square)](https://github.com/AliHaider704/wgplus/actions/runs/52182236622) [QA Pipeline](docs/QA_PIPELINE.md) | [隐私说明](docs/PRIVACY.zh-CN.md) | [常见问题](docs/FAQ.zh-CN.md)
 
-> **版本验证（`v2.2.0` / `versionCode 30`）：** **Firebase Test Lab 已通过（`8/8` 项仪器测试）**，测试设备为真实 OEM 手机（`houji` 小米 Android 15 / API 35 和 `b8q` 三星 Android 17 / API 37），见 [Run #51809713253](https://github.com/AliHaider704/wgplus/actions/runs/51809713253)。**CI 已通过 `8/8` 项任务**，见 [Run #51812934322](https://github.com/AliHaider704/wgplus/actions/runs/51812934322)（Go `1.27.5` `-race`、Windows 桌面运行时测试、`166/166` 项 Android Debug 与 Release JUnit 测试、严格的 `16 KB` `0x4000` ELF 审计、API `28/31/34/35` 模拟器矩阵、Python 审计以及 Worker 测试）。
+> **版本验证（`v2.2.1` / `versionCode 31`）：** **Firebase Test Lab 已通过（`8/8` 项仪器测试）**，测试设备为真实 OEM 手机（`houji` 小米 Android 15 / API 35 和 `b8q` 三星 Android 17 / API 37），见 [Run #52182236622](https://github.com/AliHaider704/wgplus/actions/runs/52182236622)。**CI 已通过 `8/8` 项任务**，见 [Run #52182236671](https://github.com/AliHaider704/wgplus/actions/runs/52182236671)（Go `1.27.5` `-race`、Windows 桌面运行时测试、`173/173` 项 Android Debug 与 Release JUnit 测试、严格的 `16 KB` `0x4000` ELF 审计、API `28/31/34/35` 模拟器矩阵、Python 审计以及 Worker 测试）。
 
 > **官方来源与校验：** 请仅从官方 [GitHub Releases](https://github.com/AliHaider704/wgplus/releases/latest) 或 [Telegram 官方频道](https://t.me/wgplus_official)（`@wgplus_official`）公告获取 WireGuard Plus。每次发布都附带 `SHA-256` 校验清单与离线双密钥 `Ed25519` `.sig` 签名文件，请核对后再运行，避免下载第三方重打包版本。
 
@@ -44,15 +44,15 @@
 
 ---
 
-## 下载（`v2.2.0`）
+## 下载（`v2.2.1`）
 
 | 平台 | 下载与大小 | 说明 |
 |------|------------|------|
-| **Windows 桌面版** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe)（`22.31 MB`） | Windows 10/11 x64。单可执行文件，DPAPI 密钥库，系统托盘，隔离的 Telegram 通话路由 |
-| **Windows 便携版** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip)（`8.65 MB`） | Windows 10/11 x64、U 盘/独立目录。内含 `portable.flag`，零 AppData 写入 |
-| **Android ARM64（推荐）** | [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk)（`7.04 MB`） | Android 5.0+ (arm64-v8a)。免 Root（LSPatch/Companion）或已 Root（LSPosed / Vector） |
-| **Android ARMv7** | [`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk)（`7.14 MB`） | Android 5.0+ (armeabi-v7a)。32 位 Android 设备 |
-| **Android 通用版** | [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk)（`13.16 MB`） | Android 5.0+ (arm64 + armv7a)。通用兼容包，支持自动更新器 |
+| **Windows 桌面版** | [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe)（`22.41 MB`） | Windows 10/11 x64。单可执行文件，DPAPI 密钥库，系统托盘，隔离的 Telegram 通话路由 |
+| **Windows 便携版** | [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip)（`8.68 MB`） | Windows 10/11 x64、U 盘/独立目录。内含 `portable.flag`，零 AppData 写入 |
+| **Android ARM64（推荐）** | [`WireGuardPlus-2.2.1-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.1-arm64-v8a.apk)（`7.08 MB`） | Android 5.0+ (arm64-v8a)。免 Root（LSPatch/Companion）或已 Root（LSPosed / Vector） |
+| **Android ARMv7** | [`WireGuardPlus-2.2.1-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.1-armeabi-v7a.apk)（`7.18 MB`） | Android 5.0+ (armeabi-v7a)。32 位 Android 设备 |
+| **Android 通用版** | [`WireGuardPlus-2.2.1.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.1.apk)（`13.21 MB`） | Android 5.0+ (arm64 + armv7a)。通用兼容包，支持自动更新器 |
 
 请对照 [`SHA256SUMS-windows.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt)（[`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-windows.txt.sig)）、[`SHA256SUMS-android.txt`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt)（[`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/SHA256SUMS-android.txt.sig)）以及 [`update-manifest.json`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json)（[`.sig`](https://github.com/AliHaider704/wgplus/releases/latest/download/update-manifest.json.sig)）校验下载文件，上述清单均使用离线双密钥 Ed25519 签名。更新与公告会发布在 [Telegram 官方频道](https://t.me/wgplus_official)。
 
@@ -158,14 +158,14 @@
 - **瞬时重连、Hub 租约与电池优化（`v2.2.0`）：** 采用基于单调时钟 `CLOCK_BOOTTIME` 的 Hub 租约与 `WGP1 v2` 纪元隔离（epoch fencing），支持 App-Freezer 恢复、带 API 28 保护的网络切换，以及调优后的 Go GC（`SetGCPercent(100)`、`SetMemoryLimit(96 MiB)`）。保留 Telegram 缓存（`acache`、`stickers`、`emoji`、`tcache`、`video_cache`），并放宽后台轮询间隔（`>= 180s/300s`）。
 - **Android MTProto 加速、按作用域保活与纪元状态机：** 动态平衡 MTProto 分块大小与并行 DC 预热（`WgSpeedBooster` / `WgSpeedHooks`），扫描冲突的第三方加速模块，将电池与守护进程豁免严格限定在已激活的 Hook 客户端上，并支持选择性撤销 `DEEP_APPOPS`。运行单调纪元 Connecting/Cancel/Dismiss/Reopen 状态机（Android 端 `WgTunnelStateMachine` 与 Windows 端 Wails 托盘/应用生命周期），主线程（Main Looper）零桥接 I/O。
 - **密钥库连续性、加固回环与私有诊断日志（`v2.2.0`）：** Windows 端结合 `iphlpapi` 进程防火墙、`WinVerifyTrust` Authenticode 签名校验（使用 `GetLongPathNameW` 安全展开 `8.3` 短路径）、按安装实例随机生成的 RFC 1929 SOCKS5 凭据、句柄锁定的 `ApplySelfUpdate`、仅限管理员 ACL 目录的 `/RL HIGHEST` 自启动边界以及故障关闭（fail-closed）的断网保护。Android 端强制 RFC 1929 SOCKS5 认证、在 `KeepaliveStatusProvider` 中校验调用方签名证书、保持 `WgKeystoreCrypto` 连续性（遇到瞬时 TEE 错误绝不清除 Keystore 别名，回退至 `0600` AES-256-GCM 文件密钥）、采用二进制 `0600` 守护进程 `WRITE_FILE` IPC、`enc:m1:` AAD 加密同步镜像、有界 `2x512KB` 私有 JSONL 崩溃日志、端口 `9` 黑洞断网保护回退，以及带 `IS_SENSITIVE` 标记的口令加密 `.wgplus` 导出。
-- **强制双密钥 Ed25519 更新器（最低 `v2.2.0`）：** 离线签名的 `update-manifest.json` 维护单调递增的 `minSupportedVersion` 下限（最低 `v2.2.0` / `versionCode 30`），通过 `bcprov-jdk15to18:1.87` 和 `conscrypt-android:2.10.0` 验证。Android 端 Tier 3 更新通过原生 `PackageInstaller.Session.openWrite()` 安装（零 `FileProvider`），Windows 端使用句柄锁定就地替换。
+- **强制双密钥 Ed25519 更新器（最低 `v2.2.1`）：** 离线签名的 `update-manifest.json` 维护单调递增的 `minSupportedVersion` 下限（最低 `v2.2.1` / `versionCode 31`），通过 `bcprov-jdk15to18:1.87` 和 `conscrypt-android:2.10.0` 验证。Android 端 Tier 3 更新通过原生 `PackageInstaller.Session.openWrite()` 安装（零 `FileProvider`），Windows 端使用句柄锁定就地替换。
 - **极简可退出的匿名使用计数（`v2.2.0`）：** 仅发送单次适应 Doze 的低频心跳（`>= 4h`，默认 `6h`，上限 `24h`），严格限制为 7 个字段 / `<= 512 B`，使用随版本轮换的 `installHash`，Worker 代码和 D1 数据库零 IP/请求头存储，在“诊断”中可一键关闭，且 100% 静默失败开放（详见 [docs/PRIVACY.zh-CN.md](docs/PRIVACY.zh-CN.md)）。
 - **24/7 传感引擎与 0ms 即时唤醒（`v2.0.3`）：** 后台每 115s 主动重新协商密钥以保持会话热态，离线时以 0% CPU 休眠；在 Android 亮屏/解锁与 Windows 现代待机亮屏（`GUID_CONSOLE_DISPLAY_STATE`）时预热 `tgnet`；为后台隧道关闭 Windows 11 EcoQoS 节流；在已验证热隧道上消除“Waiting for network”闪烁；嵌套 VPN 时自动将 MTU 限制为 `1200`；并为未打补丁/免 Root 独立用户提供一键 `tg://socks` 绑定。
 - **语音与视频通话保护（`v2.0.3`）：** Android 端为每个端点创建独立的本地 `127.0.0.1` UDP/TCP VoIP 中继（`voip_relay.go`），支持 RFC 5389/5766 STUN/TURN TCP 转 UDP 桥接与同步回退克隆，在加密隧道内直接传输并禁用 P2P。Windows 端内嵌的 `WireGuardPlusCalls` Wintun L3 网卡（`v0.14.1`）仅承载 Telegram 9 个通话 IPv4 CIDR 的 `tgcalls` UDP/NAT 数据包（过滤局域网/NetBIOS 噪声），配合桌面端 Telegram 开启 **Calls -> Peer-to-Peer: Nobody** 确保 IP 不泄漏。
 - **零配置动态 Auto-MTU（`v2.0.3`）：** 以 `1280`（嵌套在其他 VPN 内时为 `1200`）安全启动，通过 `DF=1` ICMP 探测原地自动校准实时内部 MTU（按 16 字节 WireGuard 边界对齐，范围 `1280..1420`，同时遵守 Cloudflare WARP 的 `1280` 上限与 `S4` 开销），不中断现有套接字；在 Wi-Fi/蜂窝切换、唤醒恢复和 TX 停滞时自动重校准或降档。
 - **加密 DoH、自定义 DoH 与隧道诊断：** 通过加密 DoH（`1.1.1.1`、`1.0.0.1`、`8.8.8.8`、`9.9.9.9` 或自定义 DoH 地址）解析端点域名并拒绝 bogon/黑洞 IP；实测出口 IP、国家/地区、Telegram DC 延迟、实时 `activeMtu` 及 UDP 可用性，并支持直接复制结构化诊断日志提交至 [GitHub Bug 报告](.github/ISSUE_TEMPLATE/bug_report.yml)。
 - **DPAPI 密钥库、便携模式与跨设备备份：** Windows 端使用 DPAPI（`CryptProtectData`）加密敏感数据，便携 ZIP 将所有状态保存在 `portable.flag` 同级的 `./wgplus-data/` 中，并支持使用 Argon2id + AES-256-GCM 加密的 `.wgplus` 口令备份在不同电脑间安全迁移配置。Android 端密钥存入 `AndroidKeyStore`（`AES-256-GCM`），并在可读同步镜像中剔除私钥。
-- **连续性、One UI 图标与双语界面：** Windows 端自动处理休眠/唤醒（`WM_POWERBROADCAST`）与 IP 变动恢复（`handleNetworkSwitch`），支持系统托盘；Android 端 24/7 静默保活；提供适配三星 One UI 的自适应及单色矢量启动图标；界面支持深色/浅色主题，以及英语（LTR）和阿拉伯语（RTL）。
+- **连续性、One UI 图标与 6 语言界面（`v2.2.1`）：** Windows 端自动处理休眠/唤醒（`WM_POWERBROADCAST`）与 IP 变动恢复（`handleNetworkSwitch`），支持系统托盘；Android 端 24/7 静默保活；提供适配三星 One UI 的自适应及单色矢量启动图标；界面支持深色/浅色主题及 6 种语言：英语、俄语、简体中文与繁体中文（LTR），以及阿拉伯语和波斯语（RTL），内置语言切换器。
 
 </details>
 
@@ -173,26 +173,24 @@
 
 ## 安装
 
-> **界面语言说明：** WireGuard Plus 目前仅提供英语和阿拉伯语界面，因此下文中的按钮与菜单名称均按英文界面原文列出。
-
 ### Windows 快速上手（1 分钟）
 
 需要 **Windows 10/11 (x64)**（系统已预装 WebView2 运行时）。
 
 1. 下载 [`WireGuardPlus-Windows-x64.exe`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64.exe) 或解压 [`WireGuardPlus-Windows-x64-Portable.zip`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-Windows-x64-Portable.zip)。
 2. 运行 `WireGuardPlus.exe`（单可执行文件，无需手动安装驱动）。
-3. 通过 **Import file**、**Import QR**（图片或 `Ctrl+V` 剪贴板）、**Paste** 添加服务器，或点击 **+ Smart Cloudflare** 一键生成混淆配置，然后点击 **Connect**。
-4. 在 **Windows Telegram clients** 面板中选择正在运行的客户端（Telegram Desktop、Telegram Desktop Portable、AyuGramDesktop Portable、64Gram、Unigram，或点击 **+ Add portable app**），然后点击 **Apply proxy**。
-5. 为保障桌面端语音与视频通话隐私，请在 **Telegram -> Settings -> Privacy and Security -> Calls -> Peer-to-Peer** 中一次性设为 **Nobody**，然后在 WireGuard Plus 中点击 **Verify route & calls**。
+3. 通过 **导入文件**、**导入二维码**（图片或 `Ctrl+V` 剪贴板）、**粘贴** 添加服务器，或点击 **+ Smart Cloudflare** 一键生成混淆配置，然后点击 **连接**。
+4. 在 **Windows Telegram 客户端** 面板中选择正在运行的客户端（Telegram Desktop、Telegram Desktop Portable、AyuGramDesktop Portable、64Gram、Unigram，或点击 **+ 添加便携版**），然后点击 **应用代理**。
+5. 为保障桌面端语音与视频通话隐私，请在 **Telegram -> Settings -> Privacy and Security -> Calls -> Peer-to-Peer** 中一次性设为 **Nobody**，然后在 WireGuard Plus 中点击 **验证路由与通话**。
 
 ### Android 快速上手（3 分钟，免 Root 或已 Root）
 
 需要 **Android 5.0+**（一次性静默无线调试激活需要 **Android 11+**）。
 
-1. 下载 [`WireGuardPlus-2.2.0-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-arm64-v8a.apk)（`7.04 MB`）、[`WireGuardPlus-2.2.0-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0-armeabi-v7a.apk)（`7.14 MB`）或 [`WireGuardPlus-2.2.0.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.0.apk)（`13.16 MB`，通用版）。
+1. 下载 [`WireGuardPlus-2.2.1-arm64-v8a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.1-arm64-v8a.apk)（`7.08 MB`）、[`WireGuardPlus-2.2.1-armeabi-v7a.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.1-armeabi-v7a.apk)（`7.18 MB`）或 [`WireGuardPlus-2.2.1.apk`](https://github.com/AliHaider704/wgplus/releases/latest/download/WireGuardPlus-2.2.1.apk)（`13.21 MB`，通用版）。
 2. **免 Root（LSPatch）：** 使用 [JingMatrix LSPatch](https://github.com/JingMatrix/LSPatch) 的 **Portable** 模式（嵌入 WireGuard Plus 以及 TeleVip 等其他模块）或 **Local** 模式修补任意支持的客户端（**Telegram**、**Telegram Plus**、**Nagram**、**AyuGram**、**Telegraph**、**Telegram Gold**、**Telegram X**），然后安装并打开 **WireGuard Plus** 完成一次性 6 位无线调试配对。
    - **已 Root（LSPosed / Vector）：** 在 **LSPosed / Vector -> Modules** 中启用 **WireGuard Plus**，勾选 Telegram 客户端作用域，重启 Telegram，并在 WireGuard Plus 中授予 Root 权限以开启静默保活。
-3. 打开 **Telegram -> Settings -> Data and Storage -> Proxy Settings -> WireGuard**，导入 `.conf` / QR 截图 / 剪贴板内容，点击 **Connect**，然后运行 **Verify route & calls**。
+3. 打开 **Telegram -> Settings -> Data and Storage -> Proxy Settings -> WireGuard**，导入 `.conf` / QR 截图 / 剪贴板内容，点击 **连接**，然后运行 **验证路由与通话**。
 
 完整安装与排错步骤见 [最终用户指南](docs/USER_GUIDE.zh-CN.md)。
 
@@ -217,11 +215,11 @@ WireGuard Plus 不含任何第三方统计 SDK、广告网络，也不会在未�
 |------|----------|----------|
 | 加密 WireGuard / AWG 1.5 隧道数据包 | 你配置的 `.conf` 对端 UDP 端点（或 WARP） | 连接隧道/会话活跃时 |
 | 加密端点域名解析（DoH） | `1.1.1.1`、`1.0.0.1`、`8.8.8.8`、`9.9.9.9`（或自定义 DoH URL） | 连接时（端点为域名时） |
-| 出口 IP、Telegram DC 与 UDP 可用性检测 | 经隧道访问 `one.one.one.one/cdn-cgi/trace`、`1.1.1.1:53`、Telegram DC `1/2/4/5` | 点击 **Verify route & calls** |
+| 出口 IP、Telegram DC 与 UDP 可用性检测 | 经隧道访问 `one.one.one.one/cdn-cgi/trace`、`1.1.1.1:53`、Telegram DC `1/2/4/5` | 点击 **验证路由与通话** |
 | 匿名 WARP 设备注册 | `https://api.cloudflareclient.com/v0a4471/reg` | 点击 **+ Smart Cloudflare** |
 | GitHub 发布版本更新检查 | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest` | 启动时/手动检查更新 |
-| 可选脱敏错误报告 | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics`（只写 Cloud Firestore） | 手动点击 **Send report to developer now**，或仅在显式开启后于崩溃/异常时自动上报（限频） |
-| 极简匿名使用计数（一键退出） | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping`（自托管 Cloudflare Workers + D1） | 未在 **Diagnostics** 中退出时按自适应周期（`>= 4h`，默认 `6h`）上报：7 字段 / `<= 512 B`、轮换 `installHash`、零 IP 存储、100% 失败开放 |
+| 可选脱敏错误报告 | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics`（只写 Cloud Firestore） | 手动点击 **立即向开发者发送报告**，或仅在显式开启后于崩溃/异常时自动上报（限频） |
+| 极简匿名使用计数（一键退出） | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping`（自托管 Cloudflare Workers + D1） | 未在 **诊断** 中退出时按自适应周期（`>= 4h`，默认 `6h`）上报：7 字段 / `<= 512 B`、轮换 `installHash`、零 IP 存储、100% 失败开放 |
 
 详见 [docs/PRIVACY.zh-CN.md](docs/PRIVACY.zh-CN.md)。
 

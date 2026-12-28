@@ -2,11 +2,11 @@
 
 # End-User Installation & Troubleshooting Guide
 
-**WireGuard Plus** (`v2.2.0`) runs natively on **Windows 10/11 (x64)** (userspace proxy for Telegram chats/media plus an isolated `WireGuardPlusCalls` Wintun adapter scoped strictly to Telegram VoIP CIDRs) and on **Android 5.0+** (rootless via **LSPatch** or rooted via **LSPosed** / **Vector**).
+**WireGuard Plus** (`v2.2.1`) runs natively on **Windows 10/11 (x64)** (userspace proxy for Telegram chats/media plus an isolated `WireGuardPlusCalls` Wintun adapter scoped strictly to Telegram VoIP CIDRs) and on **Android 5.0+** (rootless via **LSPatch** or rooted via **LSPosed** / **Vector**).
 
 ---
 
-## Part 1: Windows Desktop & Portable (`v2.2.0`)
+## Part 1: Windows Desktop & Portable (`v2.2.1`)
 
 ### 1. Choosing Standard `.exe` vs Portable `.zip`
 
@@ -47,7 +47,7 @@ To bind a client to your encrypted local SOCKS5 listener (`127.0.0.1:48729` with
 - **Sleep/Wake & Network Recovery:** Automatically listens for Windows `WM_POWERBROADCAST` resume events and `NotifyIpInterfaceChange` IP transitions to re-resolve endpoints and restore stale handshakes without tearing down healthy sessions.
 - **Hide to Tray / Start with Windows:** Uses an optional pure-Go `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` registry key (`--minimized`) that needs no Admin elevation.
 - **Diagnostics & GitHub Issues:** Open **Diagnostics** and click **Copy report** (Windows) or **Copy Report** (Android) to generate a sanitized diagnostic report ready to paste into the structured [GitHub Bug Report form](../.github/ISSUE_TEMPLATE/bug_report.yml), or click **Send report to developer now** to submit directly.
-- **In-App Updates & Usage Counter (`v2.2.0`):** Updates are verified against offline dual-key Ed25519 signatures (`SHA256SUMS-windows.txt(.sig)`, `SHA256SUMS-android.txt(.sig)`, and `update-manifest.json(.sig)`). Windows updates safely in place with handle-locked replacement; Android Tier 3 updates use native `PackageInstaller.Session.openWrite()`. You can disable the minimal 7-field anonymous usage counter anytime with one tap in **Diagnostics** (see [PRIVACY.md](PRIVACY.md)).
+- **In-App Updates & Usage Counter (`v2.2.1`):** Updates are verified against offline dual-key Ed25519 signatures (`SHA256SUMS-windows.txt(.sig)`, `SHA256SUMS-android.txt(.sig)`, and `update-manifest.json(.sig)`). Windows updates safely in place with handle-locked replacement; Android Tier 3 updates use native `PackageInstaller.Session.openWrite()`. You can disable the minimal 7-field anonymous usage counter anytime with one tap in **Diagnostics** (see [PRIVACY.md](PRIVACY.md)).
 
 ### 5. Windows Troubleshooting
 
@@ -68,7 +68,7 @@ To bind a client to your encrypted local SOCKS5 listener (`127.0.0.1:48729` with
 ### 1. Installation Methods
 
 #### Option A: Rootless Setup via LSPatch + One-Time Silent Continuity (Recommended)
-1. Install `WireGuardPlus-2.2.0-arm64-v8a.apk` (recommended for modern 64-bit phones), `WireGuardPlus-2.2.0-armeabi-v7a.apk`, or `WireGuardPlus-2.2.0.apk` directly on your phone.
+1. Install `WireGuardPlus-2.2.1-arm64-v8a.apk` (recommended for modern 64-bit phones), `WireGuardPlus-2.2.1-armeabi-v7a.apk`, or `WireGuardPlus-2.2.1.apk` directly on your phone.
 2. Install **LSPatch** ([JingMatrix fork](https://github.com/JingMatrix/LSPatch)), tap **Manage -> +**, and select your **Telegram Plus** (`org.telegram.plus`) or **Telegram** (`org.telegram.messenger`) APK (back up secret chats first if replacing an existing install with a different signature).
 3. Choose **Portable** (tick **Embed modules -> WireGuard Plus**, plus any other modules you use such as **TeleVip**) **or Local** mode (enable **WireGuard Plus** in **LSPatch -> Modules** and select Telegram in its scope).
 4. Tap **Start Patch** and install the patched Telegram APK.
@@ -77,7 +77,7 @@ To bind a client to your encrypted local SOCKS5 listener (`127.0.0.1:48729` with
 7. Done once: silent background protection stays active across **Wi-Fi**, **Mobile Data**, and **reboots** with zero ongoing notifications.
 
 #### Option B: Rooted Installation via LSPosed / Vector
-1. Install `WireGuardPlus-2.2.0-arm64-v8a.apk` or `WireGuardPlus-2.2.0.apk`.
+1. Install `WireGuardPlus-2.2.1-arm64-v8a.apk` or `WireGuardPlus-2.2.1.apk`.
 2. Open **LSPosed Manager** -> **Modules** -> **WireGuard Plus**.
 3. Enable the module and check **Telegram Plus** (`org.telegram.plus`) and/or **Telegram** (`org.telegram.messenger`).
 4. Force-stop and reopen Telegram.
@@ -114,6 +114,6 @@ Tap **Verify route & calls** at any time while connected (on Windows or Android)
 |---------|-------|----------|
 | **Handshake timed out / Route check failed** | Expired VPN peer keys, or ISP blocking UDP port `51820` | Generate fresh WireGuard credentials, enable **Standard DPI bypass** or **Strong DPI bypass (AWG 1.5)** under **DPI obfuscation, MTU & QR export**, or choose a peer endpoint on an alternative UDP port (such as `443` or `53`). |
 | **Voice & video calls shows "TCP fallback"** | Your VPN provider blocks outbound UDP port `53` inside the tunnel or restricts UDP forwarding | Calls still connect over Telegram's TCP reflector fallback through the tunnel; switching to a full-UDP WireGuard peer enables low-latency UDP media. |
-| **WireGuard button does not appear in Proxy Settings** | Module was not embedded or scoped in LSPatch/LSPosed | Re-patch Telegram in LSPatch Portable mode with `WireGuardPlus-2.2.0.apk` (or `-arm64-v8a.apk`) checked under **Embed modules** (or enable Telegram in **Modules** scope). |
+| **WireGuard button does not appear in Proxy Settings** | Module was not embedded or scoped in LSPatch/LSPosed | Re-patch Telegram in LSPatch Portable mode with `WireGuardPlus-2.2.1.apk` (or `-arm64-v8a.apk`) checked under **Embed modules** (or enable Telegram in **Modules** scope). |
 | **Persistent "Continuity Guard Active" notification still appears** | One-time silent continuity is not yet paired/activated, so safe foreground fallback is active | Open **WireGuard Plus**, ensure **Run silently in background without notification** is ON, tap **Activate protection & battery exemptions**, and complete the one-time 6-digit Wireless Debugging pairing (or grant Root). |
 | **Wireless Debugging option missing** | Developer Options are hidden | Open Android **Settings -> About phone -> Software information**, tap **Build number** 7 times, then tap **Activate protection & battery exemptions** inside WireGuard Plus again. |

@@ -11,7 +11,7 @@ All notable changes to **WireGuard Plus** (`Windows Desktop` & `Android org.tele
 - **Automated Parity & Linguistic Audits (`WgI18nSixLanguageParityTest.java`, `desktop-win/frontend/dist/i18n.test.mjs`, `desktop-win/i18n_test.go`, `scripts/audit-android-apk.py`)**: Enforced 1:1 key parity (`366` Android strings + `61` countries; `254` Windows keys), format-specifier safety, runtime `String.format` smoke checks, `WgLocale*` DEX descriptor presence, `<1500` LOC caps on `WgStrings.java` and `i18n/*.java`, zero `U+2014`, Arabic `تيليجرام` + `\u064B\u0627`, Persian ZWNJ + `تلگرام`, and zero Mainland leaks in `zh-TW`.
 
 ### Changed
-- **Synchronized Version Bump (`v2.2.1` / `versionCode 31`)**: Updated Android (`app/build.gradle`, `WgStrings.VERSION_LABEL`, `WgUsageCounter.FALLBACK_VERSION_CODE`) and Windows (`desktop-win/updater.go`, `desktop-win/wails.json`) while keeping `minSupportedVersion` locked at `2.2.0` (`versionCode 30`) for smooth upgrades from `v2.2.0`.
+- **Synchronized Version Bump (`v2.2.1` / `versionCode 31`)**: Updated Android (`app/build.gradle`, `WgStrings.VERSION_LABEL`, `WgUsageCounter.FALLBACK_VERSION_CODE`) and Windows (`desktop-win/updater.go`, `desktop-win/wails.json`) and raised `minSupportedVersion` to `2.2.1` (`versionCode 31`), making `v2.2.1` a mandatory update on Android and Windows.
 
 ## [2.2.0] - 2026-12-25
 

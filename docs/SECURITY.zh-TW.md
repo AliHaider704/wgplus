@@ -2,7 +2,7 @@
 
 # 安全性與隱私模型
 
-本文件依據可驗證的實作行為，明確界定 **WireGuard Plus**（`v2.2.0`）在 **Windows 桌面版** 與 **Android** 上的密碼學、網路隔離與資料儲存邊界。
+本文件依據可驗證的實作行為，明確界定 **WireGuard Plus**（`v2.2.1`）在 **Windows 桌面版** 與 **Android** 上的密碼學、網路隔離與資料儲存邊界。
 
 ---
 
@@ -26,13 +26,13 @@ WireGuard Plus **不含任何第三方分析 SDK、廣告聯播網，也不會�
 
 | 用途 | 目的地 | 觸發時機 |
 |------|--------|----------|
-| **1. 加密通道傳輸** | 你設定的 `.conf` 節點 UDP `Endpoint`（或 Cloudflare WARP 節點） | 通道連線 / 工作階段作用中 / 手動點選 **Ping all** |
+| **1. 加密通道傳輸** | 你設定的 `.conf` 節點 UDP `Endpoint`（或 Cloudflare WARP 節點） | 通道連線 / 工作階段作用中 / 手動點選 **全部測速** |
 | **2. 加密 DoH 端點解析** | `1.1.1.1`、`1.0.0.1`、`8.8.8.8`、`9.9.9.9`（`RFC 8484` HTTPS）或使用者自訂 DoH | 啟用 DoH 且 `Endpoint` 為網域名稱並發起連線時 |
-| **3. 路由與 VoIP 驗證** | **經由**作用中通道存取 `one.one.one.one/cdn-cgi/trace`、`1.1.1.1:53`（UDP）及 Telegram DC `1/2/4/5`（外加 `1.0.0.1:443` / `8.8.8.8:53` 可達性探測） | 使用者點選 **Verify route & calls** |
+| **3. 路由與 VoIP 驗證** | **經由**作用中通道存取 `one.one.one.one/cdn-cgi/trace`、`1.1.1.1:53`（UDP）及 Telegram DC `1/2/4/5`（外加 `1.0.0.1:443` / `8.8.8.8:53` 可達性探測） | 使用者點選 **驗證路由與通話** |
 | **4. 可選免費 WARP 註冊** | `https://api.cloudflareclient.com/v0a4471/reg`（匿名 WireGuard / MASQUE 註冊） | 使用者點選 **+ Smart Cloudflare** |
-| **5. 應用程式更新與版本資訊檢查** | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest`（含 `update-manifest.json` 與離線雙金鑰 Ed25519 `.sig`） | 啟動時 / 手動檢查更新；強制驗證單調遞增的 `minSupportedVersion` 下限（`v2.2.0` / `versionCode 30`） |
-| **6. 可選的去識別化錯誤報告** | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics`（唯寫 Cloud Firestore，詳見 [PRIVACY.zh-TW.md](PRIVACY.zh-TW.md)） | 手動點選 **Send report to developer now**，或僅在明確啟用後於當機/異常時自動回報（有頻率限制） |
-| **7. 極簡匿名使用計數（一鍵停用）** | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping`（自架 Cloudflare Workers + D1，詳見 [PRIVACY.zh-TW.md](PRIVACY.zh-TW.md)） | 未在 **Diagnostics** 停用時傳送單次自適應心跳（`>= 4h`，預設 `6h`）：嚴格 7 個欄位 / `<= 512 B`、隨版本輪換的 `installHash`、零 IP 儲存、100% 失敗開放 |
+| **5. 應用程式更新與版本資訊檢查** | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest`（含 `update-manifest.json` 與離線雙金鑰 Ed25519 `.sig`） | 啟動時 / 手動檢查更新；強制驗證單調遞增的 `minSupportedVersion` 下限（`v2.2.1` / `versionCode 31`） |
+| **6. 可選的去識別化錯誤報告** | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics`（唯寫 Cloud Firestore，詳見 [PRIVACY.zh-TW.md](PRIVACY.zh-TW.md)） | 手動點選 **立即向開發者傳送報告**，或僅在明確啟用後於當機/異常時自動回報（有頻率限制） |
+| **7. 極簡匿名使用計數（一鍵停用）** | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping`（自架 Cloudflare Workers + D1，詳見 [PRIVACY.zh-TW.md](PRIVACY.zh-TW.md)） | 未在 **診斷** 停用時傳送單次自適應心跳（`>= 4h`，預設 `6h`）：嚴格 7 個欄位 / `<= 512 B`、隨版本輪換的 `installHash`、零 IP 儲存、100% 失敗開放 |
 
 > **同意提示行為：** 除非你明確啟用（opt-in），否則自動錯誤上傳嚴格維持停用（拒絕會將設定保存為 `false`，在 Android 清除所有待傳送的自動負載，在 Windows 略過非手動佇列項目）。在 Android 與 Windows 上，同意提示依設計仍會於啟動時再次顯示，直到使用者明確啟用為止，讓使用者隨時能選擇回報封鎖或當機問題。
 

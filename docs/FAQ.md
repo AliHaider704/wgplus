@@ -6,7 +6,7 @@
 
 **Why administrator on Windows?** Calls need the `WireGuardPlusCalls` Wintun adapter (scoped strictly to Telegram's 9 call IPv4 CIDRs). Approve once if you want calls routed; chats and media work without elevation.
 
-**Updating?** Windows updates in place with handle-locked replacement. Android installs over the existing APK (Tier 3 uses native `PackageInstaller.Session.openWrite()`). Versions older than `v2.2.0` (`versionCode 30`) require updating because of the offline-signed `minSupportedVersion` floor.
+**Updating?** Windows updates in place with handle-locked replacement. Android installs over the existing APK (Tier 3 uses native `PackageInstaller.Session.openWrite()`). Versions older than `v2.2.1` (`versionCode 31`) require updating because of the offline-signed `minSupportedVersion` floor.
 
 **SmartScreen warning?** Expected for new builds without a paid commercial Authenticode certificate. Verify downloads against `SHA256SUMS-windows.txt` (`.sig`) and `SHA256SUMS-android.txt` (`.sig`) from the release.
 

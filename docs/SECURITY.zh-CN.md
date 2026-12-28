@@ -2,7 +2,7 @@
 
 # 安全与隐私模型
 
-本文档基于可验证的实现行为，说明 **WireGuard Plus**（`v2.2.0`）在 **Windows 桌面版** 与 **Android** 上的密码学、网络隔离与数据存储边界。
+本文档基于可验证的实现行为，说明 **WireGuard Plus**（`v2.2.1`）在 **Windows 桌面版** 与 **Android** 上的密码学、网络隔离与数据存储边界。
 
 ---
 
@@ -26,13 +26,13 @@ WireGuard Plus **不包含任何第三方统计 SDK、广告网络，也不会�
 
 | 用途 | 目标地址 | 触发时机 |
 |------|----------|----------|
-| **1. 加密隧道传输** | 你配置的 `.conf` 对端 UDP `Endpoint`（或 Cloudflare WARP 节点） | 连接隧道 / 活跃会话 / 显式点击 **Ping all** |
+| **1. 加密隧道传输** | 你配置的 `.conf` 对端 UDP `Endpoint`（或 Cloudflare WARP 节点） | 连接隧道 / 活跃会话 / 显式点击 **全部测速** |
 | **2. 加密 DoH 端点解析** | `1.1.1.1`、`1.0.0.1`、`8.8.8.8`、`9.9.9.9`（`RFC 8484` HTTPS）或用户自定义的 DoH | 启用 DoH 且 `Endpoint` 为域名时发起连接 |
-| **3. 路由与 VoIP 验证** | **经由**活跃隧道访问 `one.one.one.one/cdn-cgi/trace`、`1.1.1.1:53`（UDP）及 Telegram DC `1/2/4/5`（外加 `1.0.0.1:443` / `8.8.8.8:53` 可达性探测） | 用户点击 **Verify route & calls** |
+| **3. 路由与 VoIP 验证** | **经由**活跃隧道访问 `one.one.one.one/cdn-cgi/trace`、`1.1.1.1:53`（UDP）及 Telegram DC `1/2/4/5`（外加 `1.0.0.1:443` / `8.8.8.8:53` 可达性探测） | 用户点击 **验证路由与通话** |
 | **4. 可选免费 WARP 注册** | `https://api.cloudflareclient.com/v0a4471/reg`（匿名 WireGuard / MASQUE 注册） | 用户点击 **+ Smart Cloudflare** |
-| **5. 应用更新与发行说明检查** | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest`（以及 `update-manifest.json` + 离线双密钥 Ed25519 `.sig`） | 应用启动 / 手动检查更新；强制校验单调递增的 `minSupportedVersion` 下限（`v2.2.0` / `versionCode 30`） |
-| **6. 可选脱敏错误报告** | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics`（只写 Cloud Firestore，见 [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md)） | 手动点击 **Send report to developer now**，或仅在显式开启后于崩溃/异常时自动上报（限频） |
-| **7. 极简匿名使用计数（一键退出）** | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping`（自托管 Cloudflare Workers + D1，见 [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md)） | 未在 **Diagnostics** 中退出时发送单次自适应心跳（`>= 4h`，默认 `6h`）：严格 7 字段 / `<= 512 B`、随版本轮换的 `installHash`、零 IP 存储、100% 失败开放 |
+| **5. 应用更新与发行说明检查** | `https://api.github.com/repos/AliHaider704/wgplus/releases/latest`（以及 `update-manifest.json` + 离线双密钥 Ed25519 `.sig`） | 应用启动 / 手动检查更新；强制校验单调递增的 `minSupportedVersion` 下限（`v2.2.1` / `versionCode 31`） |
+| **6. 可选脱敏错误报告** | `https://firestore.googleapis.com/v1/projects/wgplus-qa/databases/(default)/documents/wgplus_diagnostics`（只写 Cloud Firestore，见 [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md)） | 手动点击 **立即向开发者发送报告**，或仅在显式开启后于崩溃/异常时自动上报（限频） |
+| **7. 极简匿名使用计数（一键退出）** | `https://wgplus-usage-counter.samsfuddhcdhfe.workers.dev/v1/ping`（自托管 Cloudflare Workers + D1，见 [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md)） | 未在 **诊断** 中退出时发送单次自适应心跳（`>= 4h`，默认 `6h`）：严格 7 字段 / `<= 512 B`、随版本轮换的 `installHash`、零 IP 存储、100% 失败开放 |
 
 > **同意提示行为：** 除非你显式开启，否则自动错误上传严格保持禁用（拒绝后将持久化保存为 `false`，在 Android 上清除所有待发送的自动载荷，在 Windows 上跳过非手动队列项）。在 Android 与 Windows 上，同意提示仍按设计在启动时再次出现，直到用户显式开启，以确保用户始终可以上报封锁或崩溃问题。
 
