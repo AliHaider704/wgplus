@@ -1,8 +1,8 @@
-/* WireGuard Plus v2.2.0 - Zero-dependency vanilla ES6 site controller */
+/* WireGuard Plus v2.2.1 - Zero-dependency vanilla ES6 site controller */
 (function () {
   'use strict';
 
-  const VERSION = '2.2.0';
+  const VERSION = '2.2.1';
   const REPO_URL = 'https://github.com/AliHaider704/wgplus';
   const RELEASE_BASE = REPO_URL + '/releases/download/v' + VERSION;
   const DOCS_BASE = REPO_URL + '/blob/main/docs/';
@@ -26,13 +26,13 @@
       assets: [
         {
           file: 'WireGuardPlus-Windows-x64.exe',
-          size: '22.31 MB',
-          sha256: 'f4492744964186ab918f3c99155b2e7fd09c838e716138005a32167c3c0b5e92'
+          size: '22.41 MB',
+          sha256: '002e4feb325c97f723b49fead49350ed33d54f2f19a0cdbab8d519f43561ec4e'
         },
         {
           file: 'WireGuardPlus-Windows-x64-Portable.zip',
-          size: '8.65 MB',
-          sha256: 'b68b0bcd9d4906c81f68b95bcd8a1314bd319936c246d6096f6e199b00b797ed'
+          size: '8.68 MB',
+          sha256: '7bc251f500374730e201b8529d9c2f5cebd1b6f843978361bdc08e397e66900f'
         }
       ]
     },
@@ -40,19 +40,19 @@
       sumsFile: 'SHA256SUMS-android.txt',
       assets: [
         {
-          file: 'WireGuardPlus-2.2.0-arm64-v8a.apk',
-          size: '7.04 MB',
-          sha256: '6704d472b567550e32e14087708f99629dc97add0158d70638769acf4616515c'
+          file: 'WireGuardPlus-2.2.1-arm64-v8a.apk',
+          size: '7.08 MB',
+          sha256: '337da23a998a456d1d389677caa9ccc5044eda4a21889f2e5a43168353b862fa'
         },
         {
-          file: 'WireGuardPlus-2.2.0-armeabi-v7a.apk',
-          size: '7.14 MB',
-          sha256: '1319132fd34f6ad7f0a872452671a991139d9a4e1c3612c3e37b08046b0dbf10'
+          file: 'WireGuardPlus-2.2.1-armeabi-v7a.apk',
+          size: '7.18 MB',
+          sha256: 'eac387cea4478ba82354d1fa5930f1be2dd238b20cc6fad562fc810f9bd9d4ac'
         },
         {
-          file: 'WireGuardPlus-2.2.0.apk',
-          size: '13.16 MB',
-          sha256: 'dab2e2ce18a5f47ca1915e743ddde5a99075b9597d4313464719846afcb8b4a4'
+          file: 'WireGuardPlus-2.2.1.apk',
+          size: '13.21 MB',
+          sha256: 'f21fc59282d56d385e6cee4d92be5148b2d8e8f369d4e44677306d360be819b3'
         }
       ]
     }
@@ -325,9 +325,9 @@
         en: 'Android Companion app in dark theme with 1-Tap Smart Cloudflare, readiness checklist, and 24/7 battery prompt. Captured on real Xiaomi 14 (houji, Android 15 / API 35).',
         ar: 'التطبيق المرافق على أندرويد بالوضع الداكن مع زر الاتصال الذكي الفوري وقائمة الجاهزية وإلغاء تقييد البطارية. ملتقط من جهاز Xiaomi 14 حقيقي (houji، أندرويد 15 / API 35).',
         ru: 'Приложение-компаньон на Android в тёмной теме: кнопка 1-Tap Smart Cloudflare, проверка готовности и настройка батареи. Снято на реальном Xiaomi 14 (houji, Android 15 / API 35).',
-        fa: 'برنامه همراه اندروید در حالت تیره شامل دکمه 1-Tap Smart Cloudflare، فهرست آمادگی و Allow Unrestricted 24/7 Battery. ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35).',
-        'zh-CN': 'Android 配套应用深色界面，含 1-Tap Smart Cloudflare、就绪检查清单与 Allow Unrestricted 24/7 Battery 引导。实机采集自 Xiaomi 14 (houji, Android 15 / API 35)。',
-        'zh-TW': 'Android 隨附應用程式深色介面，提供 1-Tap Smart Cloudflare、就緒檢查清單與 Allow Unrestricted 24/7 Battery 引導。實機擷取自 Xiaomi 14 (houji, Android 15 / API 35)。'
+        fa: 'برنامه همراه اندروید در حالت تیره شامل دکمه 1-Tap Smart Cloudflare، فهرست آمادگی و لغو محدودیت باتری برای فعالیت دائمی. ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35).',
+        'zh-CN': 'Android 配套应用深色界面，含 1-Tap Smart Cloudflare、就绪检查清单与允许后台无限制耗电（24/7）引导。实机采集自 Xiaomi 14 (houji, Android 15 / API 35)。',
+        'zh-TW': 'Android 隨附應用程式深色介面，提供 1-Tap Smart Cloudflare、就緒檢查清單與允許背景無限制電池用量（24/7）引導。實機擷取自 Xiaomi 14 (houji, Android 15 / API 35)。'
       }
     },
     {
@@ -354,10 +354,10 @@
       caption: {
         en: 'Light theme Companion screen showing profile management, LSPosed or LSPatch scope status, and the 4-step setup guide. Captured on real Xiaomi 14 (houji, Android 15 / API 35).',
         ar: 'الوضع الفاتح للتطبيق المرافق يعرض إدارة الخوادم وحالة التفعيل عبر LSPosed أو LSPatch ودليل الإعداد المكوّن من 4 خطوات. ملتقط من جهاز Xiaomi 14 حقيقي (houji، أندرويد 15 / API 35).',
-        ru: 'Светлая тема компаньона: Manage profiles or import file, статус LSPosed/LSPatch и пошаговое руководство из 4 шагов. Снято на реальном Xiaomi 14 (houji, Android 15 / API 35).',
-        fa: 'حالت روشن برنامه همراه شامل Manage profiles or import file، وضعیت فعال‌سازی LSPosed/LSPatch و راهنمای 4 مرحله‌ای راه‌اندازی. ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35).',
-        'zh-CN': '浅色配套应用界面，展示 Manage profiles or import file、LSPosed/LSPatch 作用域状态与 4 步配置指南。实机采集自 Xiaomi 14 (houji, Android 15 / API 35)。',
-        'zh-TW': '淺色隨附應用程式介面，顯示 Manage profiles or import file、LSPosed/LSPatch 範圍狀態與 4 步驟設定指引。實機擷取自 Xiaomi 14 (houji, Android 15 / API 35)。'
+        ru: 'Светлая тема компаньона: Управление профилями и импорт, статус LSPosed/LSPatch и пошаговое руководство из 4 шагов. Снято на реальном Xiaomi 14 (houji, Android 15 / API 35).',
+        fa: 'حالت روشن برنامه همراه شامل مدیریت سرورها یا واردکردن فایل، وضعیت فعال‌سازی LSPosed/LSPatch و راهنمای 4 مرحله‌ای راه‌اندازی. ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35).',
+        'zh-CN': '浅色配套应用界面，展示管理配置或导入文件、LSPosed/LSPatch 作用域状态与 4 步配置指南。实机采集自 Xiaomi 14 (houji, Android 15 / API 35)。',
+        'zh-TW': '淺色隨附應用程式介面，顯示管理設定檔或匯入檔案、LSPosed/LSPatch 範圍狀態與 4 步驟設定指引。實機擷取自 Xiaomi 14 (houji, Android 15 / API 35)。'
       }
     },
     {
@@ -553,7 +553,7 @@
 
   const I18N = {
     en: {
-      pageTitle: 'WireGuard Plus v2.2.0 - WireGuard, AmneziaWG & MASQUE for Telegram',
+      pageTitle: 'WireGuard Plus v2.2.1 - WireGuard, AmneziaWG & MASQUE for Telegram',
       skipToMain: 'Skip to main content',
       languageLabel: 'Language',
       themeDark: 'Dark',
@@ -570,7 +570,7 @@
       metricVoipValue: '9 VoIP CIDRs',
       metricElfLabel: 'Android ELF',
       metricElfValue: '16 KB ELF',
-      downloadTitle: 'Download v2.2.0',
+      downloadTitle: 'Download v2.2.1',
       detectedNote: 'Verified release assets',
       detectedWindows: 'Detected Windows',
       detectedAndroid: 'Detected Android',
@@ -608,7 +608,7 @@
       feat3Title: 'Verified loopback security and backups',
       feat3Body: 'Windows checks local callers via iphlpapi and Authenticode WinVerifyTrust with per-install RFC 1929 auth. Android enforces caller signing-cert approval, Keystore AES-GCM encryption, and password-protected .wgplus backups.',
       feat4Title: 'Offline Ed25519 updates and opt-out counter',
-      feat4Body: 'Release manifests and SHA-256 lists carry offline dual-key Ed25519 signatures. The optional install counter sends a minimal 7-field payload with a version-rotating hash and one-tap opt-out, with zero advertising or user tracking.',
+      feat4Body: 'Full 6-language UI (English, Arabic, Russian, Persian, Simplified & Traditional Chinese; RTL for Arabic & Persian). Release manifests and SHA-256 lists carry offline dual-key Ed25519 signatures (mandatory v2.2.1 minimum). The optional install counter sends a minimal 7-field payload with a version-rotating hash and one-tap opt-out, with zero advertising or user tracking.',
       officialTitle: 'Official sources only',
       officialBody: 'Download WireGuard Plus only from GitHub Releases or the official Telegram channel @wgplus_official, and verify checksums against the offline Ed25519 .sig files before installing.',
       docsTitle: 'Documentation',
@@ -621,7 +621,7 @@
       docCoc: 'Code of Conduct'
     },
     ar: {
-      pageTitle: 'WireGuard Plus v2.2.0 - نفق WireGuard و AmneziaWG و MASQUE لتيليجرام',
+      pageTitle: 'WireGuard Plus v2.2.1 - نفق WireGuard و AmneziaWG و MASQUE لتيليجرام',
       skipToMain: 'تجاوز إلى المحتوى الرئيسي',
       languageLabel: 'اللغة',
       themeDark: 'داكن',
@@ -638,7 +638,7 @@
       metricVoipValue: '9 VoIP CIDRs',
       metricElfLabel: 'محاذاة أندرويد',
       metricElfValue: '16 KB ELF',
-      downloadTitle: 'تنزيل v2.2.0',
+      downloadTitle: 'تنزيل v2.2.1',
       detectedNote: 'ملفات إصدار موثّقة',
       detectedWindows: 'تم التعرّف على ويندوز',
       detectedAndroid: 'تم التعرّف على أندرويد',
@@ -676,7 +676,7 @@
       feat3Title: 'أمان الحلقة المحلية والنسخ الاحتياطي',
       feat3Body: 'يتحقق ويندوز من البرامج المحلية عبر iphlpapi وتوقيع WinVerifyTrust مع مصادقة RFC 1929 لكل تثبيت. يفرض أندرويد الموافقة الصريحة على شهادة توقيع المتصل وتشفير Keystore AES-GCM ونسخ .wgplus محمية بكلمة مرور.',
       feat4Title: 'تحديثات Ed25519 غير متصلة وعدّاد اختياري',
-      feat4Body: 'تحمل قوائم التحديث وملفات SHA-256 تواقيع Ed25519 مزدوجة غير متصلة. يرسل عدّاد التثبيت الاختياري حمولة صغيرة من 7 حقول فقط بتجزئة متغيّرة مع كل إصدار وخيار إيقاف بنقرة واحدة، ودون أي إعلانات أو تتبّع.',
+      feat4Body: 'واجهة كاملة بست لغات (الإنجليزية، العربية، الروسية، الفارسية، الصينية المبسطة والتقليدية، مع دعم RTL للعربية والفارسية). تحمل قوائم التحديث وملفات SHA-256 تواقيع Ed25519 مزدوجة غير متصلة (حد أدنى إلزامي v2.2.1). يرسل عدّاد التثبيت الاختياري حمولة صغيرة من 7 حقول فقط بتجزئة متغيّرة مع كل إصدار وخيار إيقاف بنقرة واحدة، ودون أي إعلانات أو تتبّع.',
       officialTitle: 'المصادر الرسمية فقط',
       officialBody: 'نزّل WireGuard Plus حصرًا من إصدارات GitHub أو قناة تيليجرام الرسمية @wgplus_official، وتحقق من التجزئات مقابل ملفات التوقيع .sig بتقنية Ed25519 قبل التثبيت.',
       docsTitle: 'الوثائق',
@@ -689,7 +689,7 @@
       docCoc: 'مدونة السلوك'
     },
     ru: {
-      pageTitle: 'WireGuard Plus v2.2.0 - WireGuard, AmneziaWG и MASQUE для Telegram',
+      pageTitle: 'WireGuard Plus v2.2.1 - WireGuard, AmneziaWG и MASQUE для Telegram',
       skipToMain: 'Перейти к основному содержимому',
       languageLabel: 'Язык',
       themeDark: 'Тёмная',
@@ -706,7 +706,7 @@
       metricVoipValue: '9 VoIP CIDRs',
       metricElfLabel: 'Выравнивание Android',
       metricElfValue: '16 KB ELF',
-      downloadTitle: 'Скачать v2.2.0',
+      downloadTitle: 'Скачать v2.2.1',
       detectedNote: 'Проверенные файлы релиза',
       detectedWindows: 'Определена Windows',
       detectedAndroid: 'Определён Android',
@@ -744,7 +744,7 @@
       feat3Title: 'Проверка локальных клиентов и резервные копии',
       feat3Body: 'Windows проверяет вызывающие процессы через iphlpapi и подпись WinVerifyTrust с аутентификацией RFC 1929. Android требует одобрения сертификата клиента, шифрует ключи через Keystore AES-GCM и защищает копии .wgplus паролем.',
       feat4Title: 'Офлайн-обновления Ed25519 и отключаемый счётчик',
-      feat4Body: 'Манифесты обновлений и списки SHA-256 подписаны двумя офлайн-ключами Ed25519. Необязательный счётчик установок отправляет 7 полей с ротируемым по версии хэшем и отключается одним нажатием.',
+      feat4Body: 'Полный интерфейс на 6 языках (английский, арабский, русский, персидский, упрощённый и традиционный китайский; RTL для арабского и персидского). Манифесты обновлений и списки SHA-256 подписаны двумя офлайн-ключами Ed25519 (обязательный минимум v2.2.1). Необязательный счётчик установок отправляет 7 полей с ротируемым по версии хэшем и отключается одним нажатием.',
       officialTitle: 'Только официальные источники',
       officialBody: 'Скачивайте WireGuard Plus только из GitHub Releases или официального канала Telegram @wgplus_official и сверяйте контрольные суммы по офлайн-подписям Ed25519 (.sig).',
       docsTitle: 'Документация',
@@ -757,7 +757,7 @@
       docCoc: 'Кодекс поведения'
     },
     fa: {
-      pageTitle: 'WireGuard Plus v2.2.0 - تونل WireGuard، AmneziaWG و MASQUE برای تلگرام',
+      pageTitle: 'WireGuard Plus v2.2.1 - تونل WireGuard، AmneziaWG و MASQUE برای تلگرام',
       skipToMain: 'پرش به محتوای اصلی',
       languageLabel: 'زبان',
       themeDark: 'تیره',
@@ -774,7 +774,7 @@
       metricVoipValue: '9 VoIP CIDRs',
       metricElfLabel: 'هم‌ترازی ELF اندروید',
       metricElfValue: '16 KB ELF',
-      downloadTitle: 'دانلود v2.2.0',
+      downloadTitle: 'دانلود v2.2.1',
       detectedNote: 'فایل‌های تأییدشده نسخه',
       detectedWindows: 'ویندوز شناسایی شد',
       detectedAndroid: 'اندروید شناسایی شد',
@@ -812,7 +812,7 @@
       feat3Title: 'امنیت محلی تأییدشده و پشتیبان‌گیری',
       feat3Body: 'ویندوز برنامه‌های محلی را با iphlpapi و امضای Authenticode WinVerifyTrust به همراه احراز هویت RFC 1929 بررسی می‌کند. اندروید تأیید گواهی امضای درخواست‌کننده، رمزنگاری Keystore AES-GCM و فایل‌های پشتیبان رمزدار .wgplus را اعمال می‌کند.',
       feat4Title: 'به‌روزرسانی برون‌خط Ed25519 و شمارنده اختیاری',
-      feat4Body: 'مانیفست انتشار و فهرست‌های SHA-256 دارای امضای دوکلیدی برون‌خط Ed25519 هستند. شمارنده اختیاری نصب تنها 7 فیلد حداقلی با هش چرخان بر اساس نسخه ارسال می‌کند و با یک ضربه غیرفعال می‌شود.',
+      feat4Body: 'رابط کاربری کامل ۶ زبانه (انگلیسی، عربی، روسی، فارسی، چینی ساده‌شده و سنتی؛ راست‌به‌چپ برای عربی و فارسی). مانیفست انتشار و فهرست‌های SHA-256 دارای امضای دوکلیدی برون‌خط Ed25519 هستند (حداقل نسخه اجباری v2.2.1). شمارنده اختیاری نصب تنها 7 فیلد حداقلی با هش چرخان بر اساس نسخه ارسال می‌کند و با یک ضربه غیرفعال می‌شود.',
       officialTitle: 'فقط منابع رسمی',
       officialBody: 'WireGuard Plus را فقط از GitHub Releases یا کانال رسمی تلگرام @wgplus_official دریافت کنید و پیش از نصب هش‌ها را با فایل‌های امضای برون‌خط Ed25519 (.sig) تطبیق دهید.',
       docsTitle: 'مستندات',
@@ -825,7 +825,7 @@
       docCoc: 'منشور رفتاری'
     },
     'zh-CN': {
-      pageTitle: 'WireGuard Plus v2.2.0 - 专为 Telegram 设计的 WireGuard、AmneziaWG 与 MASQUE',
+      pageTitle: 'WireGuard Plus v2.2.1 - 专为 Telegram 设计的 WireGuard、AmneziaWG 与 MASQUE',
       skipToMain: '跳转到主要内容',
       languageLabel: '语言',
       themeDark: '深色',
@@ -842,7 +842,7 @@
       metricVoipValue: '9 VoIP CIDRs',
       metricElfLabel: 'Android ELF 对齐',
       metricElfValue: '16 KB ELF',
-      downloadTitle: '下载 v2.2.0',
+      downloadTitle: '下载 v2.2.1',
       detectedNote: '已校验发行文件',
       detectedWindows: '已识别 Windows',
       detectedAndroid: '已识别 Android',
@@ -880,7 +880,7 @@
       feat3Title: '本地回环安全与加密备份',
       feat3Body: 'Windows 通过 iphlpapi 与 Authenticode WinVerifyTrust 校验调用进程，并启用每安装随机 RFC 1929 认证。Android 强制校验调用方签名证书、Keystore AES-GCM 加密与带密码的 .wgplus 备份。',
       feat4Title: '离线 Ed25519 更新与可选计数',
-      feat4Body: '更新清单与 SHA-256 列表采用离线双密钥 Ed25519 签名。可选的安装计数仅发送 7 个最小字段和随版本轮换的哈希，支持一键关闭，无广告也无用户追踪。',
+      feat4Body: '完整 6 语言界面（英语、阿拉伯语、俄语、波斯语、简体中文与繁体中文；阿拉伯语与波斯语支持 RTL）。更新清单与 SHA-256 列表采用离线双密钥 Ed25519 签名（强制最低版本 v2.2.1）。可选的安装计数仅发送 7 个最小字段和随版本轮换的哈希，支持一键关闭，无广告也无用户追踪。',
       officialTitle: '仅限官方来源',
       officialBody: '请仅从 GitHub Releases 或官方 Telegram 频道 @wgplus_official 下载 WireGuard Plus，并在安装前使用离线 Ed25519 .sig 文件核对校验和。',
       docsTitle: '文档',
@@ -893,7 +893,7 @@
       docCoc: '行为准则'
     },
     'zh-TW': {
-      pageTitle: 'WireGuard Plus v2.2.0 - 專為 Telegram 設計的 WireGuard、AmneziaWG 與 MASQUE',
+      pageTitle: 'WireGuard Plus v2.2.1 - 專為 Telegram 設計的 WireGuard、AmneziaWG 與 MASQUE',
       skipToMain: '跳至主要內容',
       languageLabel: '語言',
       themeDark: '深色',
@@ -910,7 +910,7 @@
       metricVoipValue: '9 VoIP CIDRs',
       metricElfLabel: 'Android ELF 對齊',
       metricElfValue: '16 KB ELF',
-      downloadTitle: '下載 v2.2.0',
+      downloadTitle: '下載 v2.2.1',
       detectedNote: '已驗證版本檔案',
       detectedWindows: '已偵測 Windows',
       detectedAndroid: '已偵測 Android',
@@ -948,7 +948,7 @@
       feat3Title: '本機迴路安全與加密備份',
       feat3Body: 'Windows 透過 iphlpapi 與 Authenticode WinVerifyTrust 驗證呼叫程式，並啟用每次安裝獨立產生的 RFC 1929 驗證。Android 強制檢查呼叫端簽章憑證、Keystore AES-GCM 加密與具密碼保護的 .wgplus 備份。',
       feat4Title: '離線 Ed25519 更新與可關閉計數',
-      feat4Body: '更新資訊清單與 SHA-256 列表採用離線雙金鑰 Ed25519 簽章。選用的安裝計數僅傳送 7 個最小欄位與隨版本輪替的雜湊，支援一鍵關閉，無廣告也不追蹤使用者。',
+      feat4Body: '完整 6 語言介面（英文、阿拉伯文、俄文、波斯文、簡體中文與繁體中文；阿拉伯文與波斯文支援 RTL）。更新資訊清單與 SHA-256 列表採用離線雙金鑰 Ed25519 簽章（強制最低版本 v2.2.1）。選用的安裝計數僅傳送 7 個最小欄位與隨版本輪替的雜湊，支援一鍵關閉，無廣告也不追蹤使用者。',
       officialTitle: '僅限官方來源',
       officialBody: '請僅從 GitHub Releases 或官方 Telegram 頻道 @wgplus_official 下載 WireGuard Plus，並在安裝前透過離線 Ed25519 .sig 檔案核對雜湊值。',
       docsTitle: '說明文件',
