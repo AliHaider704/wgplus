@@ -286,10 +286,10 @@ def build_banner_webp(tokens: dict, qa_dir: Path | None = None) -> Path:
     odraw.text((text_start_x - px_x0, draw_y - px_y0), text_str, font=best_font, fill=(*text_color, 238))
     img.paste(overlay.convert("RGB"), (px_x0, px_y0), overlay.split()[3])
 
-    # Replace old Windows & Android mockup screens with crisp v2.2.0 UIs while preserving
+    # Replace old Windows & Android mockup screens with crisp v2.2.1 UIs while preserving
     # the exact original window titlebar, outer borders, and phone bezel overlap.
-    win_demo_path = ASSETS_DIR / "windows-demo-v220.webp"
-    android_dlg_path = ASSETS_DIR / "screens" / "android-dialog-v220.webp"
+    win_demo_path = ASSETS_DIR / "windows-demo-en-v221.webp"
+    android_dlg_path = ASSETS_DIR / "screens" / "android-dialog-en-v221.webp"
     if win_demo_path.exists() and android_dlg_path.exists():
         # Exact bezel bounds measured on 7680x3840 banner.png master:
         #   Windows inner content area: (3666, 742, 6882, 2927) = 3216x2185, bottom corner r=46
@@ -310,7 +310,7 @@ def build_banner_webp(tokens: dict, qa_dir: Path | None = None) -> Path:
         )
         ph_outer_mask = ph_outer_mask.resize((ph_ow, ph_oh), Image.Resampling.LANCZOS)
 
-        # 2. Paste crisp v2.2.0 Windows Desktop UI (Frame 0 of lossless 4K windows-demo-v220.webp)
+        # 2. Paste crisp v2.2.1 Windows Desktop UI (Frame 0 of lossless 4K windows-demo-en-v221.webp)
         with Image.open(win_demo_path) as wsrc:
             wsrc.seek(0)
             win_ui = wsrc.convert("RGB")
@@ -325,7 +325,7 @@ def build_banner_webp(tokens: dict, qa_dir: Path | None = None) -> Path:
         # 3. Restore original phone bezel cleanly on top of Windows bottom-right corner
         img.paste(phone_bezel, (ph_outer[0], ph_outer[1]), ph_outer_mask)
 
-        # 4. Paste crisp v2.2.0 Android in-Telegram dialog inside phone glass (caption bar cropped off)
+        # 4. Paste crisp v2.2.1 Android in-Telegram dialog inside phone glass (caption bar cropped off)
         with Image.open(android_dlg_path) as asrc:
             ad = asrc.convert("RGB")
         # Crop off bottom caption footer (starts around y=2314 hairline) and outer 1px edge border

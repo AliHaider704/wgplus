@@ -58,131 +58,90 @@
     }
   };
 
-  /* Fresh v2.2.0 UI screenshots. Append new entries here as screenshots land. */
+  const LANG_SLUG = {
+    en: 'en',
+    ar: 'ar',
+    ru: 'ru',
+    fa: 'fa',
+    'zh-CN': 'zh-cn',
+    'zh-TW': 'zh-tw'
+  };
+
+  function resolveScreenSrc(screen, lang) {
+    const slug = LANG_SLUG[lang] || 'en';
+    if (screen.id === 'android-device-ftl') {
+      return lang === 'ar'
+        ? 'assets/screens/android-companion-ar-v220.webp'
+        : 'assets/screens/android-companion-dark-v220.webp';
+    }
+    return screen.srcTemplate.replace('${slug}', slug);
+  }
+
+  /* Dynamic 9-tab v2.2.1 gallery switching automatically with active language. */
   const SCREENS = [
     {
       id: 'win-dark',
-      src: 'assets/screens/win-dark-v220.webp',
+      srcTemplate: 'assets/screens/win-${slug}-v221.webp',
       width: 2800,
       height: 1880,
       label: {
         en: 'Windows Dark',
         ar: 'ويندوز (الوضع الداكن)',
-        ru: 'Windows (тёмная тема)',
-        fa: 'ویندوز (حالت تیره)',
+        ru: 'Windows (тёмная)',
+        fa: 'ویندوز (تیره)',
         'zh-CN': 'Windows 深色',
         'zh-TW': 'Windows 深色'
       },
       alt: {
-        en: 'WireGuard Plus v2.2.0 Windows desktop interface in dark theme',
-        ar: 'واجهة WireGuard Plus v2.2.0 لسطح المكتب على ويندوز بالوضع الداكن',
-        ru: 'Интерфейс WireGuard Plus v2.2.0 для Windows в тёмной теме',
-        fa: 'رابط کاربری دسکتاپ WireGuard Plus v2.2.0 در ویندوز با حالت تیره',
-        'zh-CN': 'WireGuard Plus v2.2.0 Windows 桌面端深色界面',
-        'zh-TW': 'WireGuard Plus v2.2.0 Windows 桌面版深色介面'
+        en: 'WireGuard Plus v2.2.1 Windows desktop interface in dark theme',
+        ar: 'واجهة WireGuard Plus v2.2.1 لسطح المكتب على ويندوز بالوضع الداكن',
+        ru: 'Интерфейс WireGuard Plus v2.2.1 для Windows в тёмной теме',
+        fa: 'رابط کاربری دسکتاپ WireGuard Plus v2.2.1 در ویندوز با حالت تیره',
+        'zh-CN': 'WireGuard Plus v2.2.1 Windows 桌面端深色界面',
+        'zh-TW': 'WireGuard Plus v2.2.1 Windows 桌面版深色介面'
       },
       caption: {
-        en: 'Windows desktop client in dark theme showing active tunnel status, transport controls, and Telegram client routing.',
-        ar: 'تطبيق ويندوز بالوضع الداكن يعرض حالة النفق النشط وعناصر التحكم بالنقل وتوجيه عملاء تيليجرام.',
-        ru: 'Клиент для Windows в тёмной теме: статус активного туннеля, выбор транспорта и маршрутизация клиентов Telegram.',
-        fa: 'کلاینت دسکتاپ ویندوز در حالت تیره شامل وضعیت تونل فعال، کنترل‌های انتقال و مسیریابی کلاینت‌های تلگرام.',
-        'zh-CN': 'Windows 桌面端深色界面，展示活动隧道状态、传输控制和 Telegram 客户端路由。',
-        'zh-TW': 'Windows 桌面版深色介面，顯示使用中的通道狀態、傳輸設定與 Telegram 用戶端路由。'
+        en: 'Windows desktop v2.2.1 in dark theme showing active tunnel status, transport controls, and Telegram client routing.',
+        ar: 'تطبيق ويندوز لإصدار v2.2.1 بالوضع الداكن يعرض حالة النفق النشط وعناصر التحكم بالنقل وتوجيه عملاء تيليجرام.',
+        ru: 'Клиент Windows v2.2.1 в тёмной теме: статус активного туннеля, выбор транспорта и маршрутизация клиентов Telegram.',
+        fa: 'کلاینت دسکتاپ ویندوز v2.2.1 در حالت تیره شامل وضعیت تونل فعال، کنترل‌های انتقال و مسیریابی کلاینت‌های تلگرام.',
+        'zh-CN': 'Windows 桌面端 v2.2.1 深色界面，展示活动隧道状态、传输控制和 Telegram 客户端路由。',
+        'zh-TW': 'Windows 桌面版 v2.2.1 深色介面，顯示使用中的通道狀態、傳輸控制與 Telegram 用戶端路由。'
       }
     },
     {
       id: 'win-light',
-      src: 'assets/screens/win-light-v220.webp',
+      srcTemplate: 'assets/screens/win-${slug}-light-v221.webp',
       width: 2800,
       height: 1880,
       label: {
         en: 'Windows Light',
         ar: 'ويندوز (الوضع الفاتح)',
-        ru: 'Windows (светлая тема)',
-        fa: 'ویندوز (حالت روشن)',
+        ru: 'Windows (светлая)',
+        fa: 'ویندوز (روشن)',
         'zh-CN': 'Windows 浅色',
         'zh-TW': 'Windows 淺色'
       },
       alt: {
-        en: 'WireGuard Plus v2.2.0 Windows desktop interface in light theme',
-        ar: 'واجهة WireGuard Plus v2.2.0 لسطح المكتب على ويندوز بالوضع الفاتح',
-        ru: 'Интерфейс WireGuard Plus v2.2.0 для Windows в светлой теме',
-        fa: 'رابط کاربری دسکتاپ WireGuard Plus v2.2.0 در ویندوز با حالت روشن',
-        'zh-CN': 'WireGuard Plus v2.2.0 Windows 桌面端浅色界面',
-        'zh-TW': 'WireGuard Plus v2.2.0 Windows 桌面版淺色介面'
+        en: 'WireGuard Plus v2.2.1 Windows desktop interface in light theme',
+        ar: 'واجهة WireGuard Plus v2.2.1 لسطح المكتب على ويندوز بالوضع الفاتح',
+        ru: 'Интерфейс WireGuard Plus v2.2.1 для Windows в светлой теме',
+        fa: 'رابط کاربری دسکتاپ WireGuard Plus v2.2.1 در ویندوز با حالت روشن',
+        'zh-CN': 'WireGuard Plus v2.2.1 Windows 桌面端浅色界面',
+        'zh-TW': 'WireGuard Plus v2.2.1 Windows 桌面版淺色介面'
       },
       caption: {
-        en: 'Windows desktop client in light theme with Process Guard protection, profile selector, and isolated call status.',
-        ar: 'تطبيق ويندوز بالوضع الفاتح مع حماية العمليات واختيار الملف التعريفي وحالة توجيه المكالمات المعزول.',
-        ru: 'Клиент для Windows в светлой теме с защитой Process Guard, выбором профиля и статусом изоляции звонков.',
-        fa: 'کلاینت دسکتاپ ویندوز در حالت روشن همراه با Process Guard، انتخابگر پروفایل و وضعیت ایزوله‌سازی تماس‌ها.',
-        'zh-CN': 'Windows 桌面端浅色界面，展示 Process Guard 保护、配置切换和独立通话路由状态。',
-        'zh-TW': 'Windows 桌面版淺色介面，顯示 Process Guard 保護、設定檔切換與獨立通話路由狀態。'
-      }
-    },
-    {
-      id: 'win-ar',
-      src: 'assets/screens/win-ar-v220.webp',
-      width: 2800,
-      height: 1880,
-      label: {
-        en: 'Windows Arabic RTL',
-        ar: 'ويندوز (العربية RTL)',
-        ru: 'Windows (арабский RTL)',
-        fa: 'ویندوز (عربی RTL)',
-        'zh-CN': 'Windows 阿拉伯语 RTL',
-        'zh-TW': 'Windows 阿拉伯文 RTL'
-      },
-      alt: {
-        en: 'WireGuard Plus v2.2.0 Windows desktop interface in Arabic right-to-left layout',
-        ar: 'واجهة WireGuard Plus v2.2.0 لسطح المكتب على ويندوز باللغة العربية واتجاه من اليمين لليسار',
-        ru: 'Интерфейс WireGuard Plus v2.2.0 для Windows на арабском языке (RTL)',
-        fa: 'رابط کاربری WireGuard Plus v2.2.0 در ویندوز به زبان عربی با چیدمان راست‌به‌چپ',
-        'zh-CN': 'WireGuard Plus v2.2.0 Windows 桌面端阿拉伯语从右到左界面',
-        'zh-TW': 'WireGuard Plus v2.2.0 Windows 桌面版阿拉伯文由右至左介面'
-      },
-      caption: {
-        en: 'Native right-to-left Arabic desktop layout keeping technical identifiers, hashes, and addresses aligned left-to-right.',
-        ar: 'واجهة عربية كاملة من اليمين إلى اليسار مع إبقاء المعرّفات التقنية والتجزئات والعناوين باتجاه LTR واضح.',
-        ru: 'Полная поддержка арабского макета RTL с сохранением направления LTR для технических идентификаторов и адресов.',
-        fa: 'چیدمان راست‌به‌چپ بومی عربی که شناسه‌های فنی، هش‌ها و نشانی‌ها را به‌صورت چپ‌به‌راست نمایش می‌دهد.',
-        'zh-CN': '原生阿拉伯语 RTL 桌面布局，技术标识符、哈希和地址保持 LTR 显示。',
-        'zh-TW': '原生阿拉伯文 RTL 桌面版配置，技術識別碼、雜湊與位址維持 LTR 顯示。'
-      }
-    },
-    {
-      id: 'win-ar-light',
-      src: 'assets/screens/win-ar-light-v220.webp',
-      width: 2800,
-      height: 1880,
-      label: {
-        en: 'Windows Arabic Light RTL',
-        ar: 'ويندوز (العربية الفاتح RTL)',
-        ru: 'Windows (арабский RTL, светлая)',
-        fa: 'ویندوز (عربی روشن RTL)',
-        'zh-CN': 'Windows 阿拉伯语浅色 RTL',
-        'zh-TW': 'Windows 阿拉伯文淺色 RTL'
-      },
-      alt: {
-        en: 'WireGuard Plus v2.2.0 Windows desktop interface in Arabic light right-to-left layout',
-        ar: 'واجهة WireGuard Plus v2.2.0 لسطح المكتب على ويندوز باللغة العربية والوضع الفاتح واتجاه من اليمين إلى اليسار',
-        ru: 'Интерфейс WireGuard Plus v2.2.0 для Windows на арабском языке (RTL) в светлой теме',
-        fa: 'رابط کاربری دسکتاپ WireGuard Plus v2.2.0 در ویندوز به زبان عربی با حالت روشن و چیدمان راست‌به‌چپ',
-        'zh-CN': 'WireGuard Plus v2.2.0 Windows 桌面端阿拉伯语浅色从右到左界面',
-        'zh-TW': 'WireGuard Plus v2.2.0 Windows 桌面版阿拉伯文淺色由右至左介面'
-      },
-      caption: {
-        en: 'Light theme native right-to-left Arabic desktop view displaying active Smart Cloudflare status, Wintun call channels, live throughput graph, and detected Telegram clients.',
-        ar: 'واجهة ويندوز العربية بالوضع الفاتح واتجاه من اليمين إلى اليسار، تعرض حالة اتصال Smart Cloudflare النشط، وقنوات المكالمات عبر Wintun، ومخطط التدفق المباشر، وتطبيقات تيليجرام المكتشفة.',
-        ru: 'Арабский RTL-интерфейс для Windows в светлой теме: статус активного туннеля Smart Cloudflare, каналы звонков Wintun, график скорости и найденные клиенты Telegram.',
-        fa: 'نمای دسکتاپ عربی راست‌به‌چپ در حالت روشن همراه با وضعیت اتصال فعال Smart Cloudflare، کانال‌های تماس Wintun، نمودار لحظه‌ای ترافیک و کلاینت‌های شناسایی‌شده تلگرام.',
-        'zh-CN': '原生阿拉伯语浅色 RTL 桌面界面，展示 Smart Cloudflare 活动状态、Wintun 通话通道、实时吞吐图表与已检测到的 Telegram 客户端。',
-        'zh-TW': '原生阿拉伯文淺色 RTL 桌面版介面，顯示 Smart Cloudflare 使用中狀態、Wintun 通話通道、即時流量圖表與偵測到的 Telegram 用戶端。'
+        en: 'Windows desktop v2.2.1 in light theme with Process Guard protection, profile selector, and isolated call status.',
+        ar: 'تطبيق ويندوز لإصدار v2.2.1 بالوضع الفاتح مع حماية العمليات واختيار الملف التعريفي وحالة توجيه المكالمات المعزول.',
+        ru: 'Клиент Windows v2.2.1 в светлой теме с защитой Process Guard, выбором профиля и статусом изоляции звонков.',
+        fa: 'کلاینت دسکتاپ ویندوز v2.2.1 در حالت روشن همراه با Process Guard، انتخابگر پروفایل و وضعیت ایزوله‌سازی تماس‌ها.',
+        'zh-CN': 'Windows 桌面端 v2.2.1 浅色界面，展示 Process Guard 保护、配置切换和独立通话路由状态。',
+        'zh-TW': 'Windows 桌面版 v2.2.1 淺色介面，顯示 Process Guard 保護、設定檔切換與獨立通話路由狀態。'
       }
     },
     {
       id: 'win-diag',
-      src: 'assets/screens/win-diag-v220.webp',
+      srcTemplate: 'assets/screens/win-${slug}-diag-v221.webp',
       width: 2800,
       height: 1880,
       label: {
@@ -194,12 +153,12 @@
         'zh-TW': 'Windows 診斷'
       },
       alt: {
-        en: 'WireGuard Plus v2.2.0 Windows diagnostics panel',
-        ar: 'لوحة التشخيص في تطبيق WireGuard Plus v2.2.0 لويندوز',
-        ru: 'Панель диагностики WireGuard Plus v2.2.0 для Windows',
-        fa: 'پنل عیب‌یابی WireGuard Plus v2.2.0 در ویندوز',
-        'zh-CN': 'WireGuard Plus v2.2.0 Windows 诊断面板',
-        'zh-TW': 'WireGuard Plus v2.2.0 Windows 診斷面板'
+        en: 'WireGuard Plus v2.2.1 Windows diagnostics panel',
+        ar: 'لوحة التشخيص في تطبيق WireGuard Plus v2.2.1 لويندوز',
+        ru: 'Панель диагностики WireGuard Plus v2.2.1 для Windows',
+        fa: 'پنل عیب‌یابی WireGuard Plus v2.2.1 در ویندوز',
+        'zh-CN': 'WireGuard Plus v2.2.1 Windows 诊断面板',
+        'zh-TW': 'WireGuard Plus v2.2.1 Windows 診斷面板'
       },
       caption: {
         en: 'Structured route checks, handshake latency probing, and redacted log export built for bug reports.',
@@ -212,182 +171,182 @@
     },
     {
       id: 'win-anim',
-      src: 'assets/windows-demo-v220.webp',
+      srcTemplate: 'assets/windows-demo-${slug}-v221.webp',
       width: 3840,
       height: 2580,
       label: {
-        en: 'Windows 4K Animated WebP Walkthrough',
+        en: 'Windows 4K Animated WebP',
         ar: 'جولة 4K متحركة لويندوز (WebP)',
-        ru: '4K анимированный WebP обзор Windows',
+        ru: 'Windows 4K WebP обзор',
         fa: 'مرور متحرک 4K ویندوز (WebP)',
-        'zh-CN': 'Windows 4K 动态 WebP 演示',
-        'zh-TW': 'Windows 4K 動態 WebP 導覽'
+        'zh-CN': 'Windows 4K 动态 WebP',
+        'zh-TW': 'Windows 4K 動態 WebP'
       },
       alt: {
-        en: '4K (3840x2580) lossless animated WebP walkthrough of WireGuard Plus v2.2.0 on Windows covering dark and light themes, English and Arabic RTL layouts, and diagnostics',
-        ar: 'جولة متحركة بدقة 4K (3840x2580) بصيغة WebP دون فقدان للجودة لتطبيق WireGuard Plus v2.2.0 على ويندوز تستعرض الوضعين الداكن والفاتح، والواجهتين الإنجليزية والعربية RTL، ولوحة التشخيص',
-        ru: 'Анимированный 4K (3840x2580) WebP обзор без потерь WireGuard Plus v2.2.0 для Windows: тёмная и светлая темы, английский и арабский RTL-интерфейсы и диагностика',
-        fa: 'مرور متحرک WebP بدون افت کیفیت با وضوح 4K (3840x2580) از WireGuard Plus v2.2.0 در ویندوز شامل حالت‌های تیره و روشن، رابط انگلیسی و عربی راست‌به‌چپ و بخش عیب‌یابی',
-        'zh-CN': 'WireGuard Plus v2.2.0 Windows 端 4K (3840x2580) 无损动态 WebP 演示，涵盖深浅色主题、英语与阿拉伯语 RTL 界面及诊断面板',
-        'zh-TW': 'WireGuard Plus v2.2.0 Windows 版 4K (3840x2580) 無損動態 WebP 導覽，涵蓋深淺色主題、英文與阿拉伯文 RTL 介面及診斷面板'
+        en: '4K (3840x2580) lossless animated WebP walkthrough of WireGuard Plus v2.2.1 on Windows cycling through dark theme, light theme, and diagnostics',
+        ar: 'جولة متحركة بدقة 4K (3840x2580) بصيغة WebP دون فقدان للجودة لتطبيق WireGuard Plus v2.2.1 على ويندوز تستعرض الوضع الداكن والوضع الفاتح ولوحة التشخيص',
+        ru: 'Анимированный 4K (3840x2580) WebP обзор без потерь WireGuard Plus v2.2.1 для Windows: тёмная тема, светлая тема и диагностика',
+        fa: 'مرور متحرک WebP بدون افت کیفیت با وضوح 4K (3840x2580) از WireGuard Plus v2.2.1 در ویندوز شامل حالت تیره، حالت روشن و بخش عیب‌یابی',
+        'zh-CN': 'WireGuard Plus v2.2.1 Windows 端 4K (3840x2580) 无损动态 WebP 演示，依次展示深色主题、浅色主题与诊断面板',
+        'zh-TW': 'WireGuard Plus v2.2.1 Windows 版 4K (3840x2580) 無損動態 WebP 導覽，依序呈現深色主題、淺色主題與診斷面板'
       },
       caption: {
-        en: 'Lossless 4K (3840x2580) animated WebP walkthrough of v2.2.0 on Windows cycling through dark and light themes, English and Arabic RTL layouts, and the Diagnostics panel.',
-        ar: 'عرض متحرك بدقة 4K (3840x2580) بصيغة WebP دون فقدان للجودة لإصدار v2.2.0 على ويندوز يتنقل تلقائيًا بين الوضعين الداكن والفاتح، واللغتين الإنجليزية والعربية باتجاه RTL، ولوحة التشخيص والأخطاء.',
-        ru: 'Анимированный 4K (3840x2580) WebP обзор без потерь настольного клиента v2.2.0: переход между тёмной и светлой темами, английским и арабским RTL-макетами и панелью диагностики.',
-        fa: 'نمایش متحرک WebP بدون افت کیفیت با وضوح 4K (3840x2580) نسخه v2.2.0 دسکتاپ شامل جابه‌جایی میان حالت‌های تیره و روشن، چیدمان انگلیسی و عربی راست‌به‌چپ و پنل عیب‌یابی.',
-        'zh-CN': 'v2.2.0 桌面端 4K (3840x2580) 无损动态 WebP 演示，依次展示深色与浅色主题、英语与阿拉伯语 RTL 布局以及诊断面板。',
-        'zh-TW': 'v2.2.0 桌面版 4K (3840x2580) 無損動態 WebP 導覽，依序展示深色與淺色主題、英文與阿拉伯文 RTL 版面以及診斷面板。'
+        en: 'Lossless 4K (3840x2580) animated WebP walkthrough of v2.2.1 on Windows in the active language cycling through Dark, Light, and Diagnostics.',
+        ar: 'عرض متحرك بدقة 4K (3840x2580) بصيغة WebP دون فقدان للجودة لإصدار v2.2.1 على ويندوز باللغة المختارة يتنقل بين الوضع الداكن والفاتح ولوحة التشخيص والأخطاء.',
+        ru: 'Анимированный 4K (3840x2580) WebP обзор без потерь клиента Windows v2.2.1 на выбранном языке: тёмная тема, светлая тема и диагностика.',
+        fa: 'نمایش متحرک WebP بدون افت کیفیت با وضوح 4K (3840x2580) نسخه v2.2.1 دسکتاپ به زبان انتخاب‌شده شامل حالت تیره، روشن و پنل عیب‌یابی.',
+        'zh-CN': 'v2.2.1 桌面端 4K (3840x2580) 无损动态 WebP 演示，以当前语言依次展示深色、浅色与诊断面板。',
+        'zh-TW': 'v2.2.1 桌面版 4K (3840x2580) 無損動態 WebP 導覽，以目前語言依序呈現深色、淺色與診斷面板。'
       }
     },
     {
       id: 'android-dark',
-      src: 'assets/screens/android-dialog-v220.webp',
+      srcTemplate: 'assets/screens/android-dialog-${slug}-v221.webp',
       width: 1260,
       height: 2460,
       label: {
         en: 'Android In-App Dark',
-        ar: 'أندرويد داخل التطبيق (داكن)',
+        ar: 'أندرويد داخل تيليجرام (داكن)',
         ru: 'Android в приложении (тёмная)',
         fa: 'اندروید درون‌برنامه‌ای (تیره)',
         'zh-CN': 'Android 应用内深色',
         'zh-TW': 'Android 應用程式內深色'
       },
       alt: {
-        en: 'WireGuard Plus v2.2.0 Android in-app dialog inside Telegram in dark theme',
-        ar: 'نافذة WireGuard Plus v2.2.0 داخل تطبيق تيليجرام على أندرويد بالوضع الداكن',
-        ru: 'Диалог WireGuard Plus v2.2.0 внутри Telegram на Android в тёмной теме',
-        fa: 'پنجره درون‌برنامه‌ای WireGuard Plus v2.2.0 داخل تلگرام اندروید با حالت تیره',
-        'zh-CN': 'WireGuard Plus v2.2.0 Android Telegram 应用内深色对话框',
-        'zh-TW': 'WireGuard Plus v2.2.0 Android Telegram 應用程式內深色對話框'
+        en: 'WireGuard Plus v2.2.1 Android in-app dialog in dark theme (1:1 UI render)',
+        ar: 'تصيير 1:1 لنافذة WireGuard Plus v2.2.1 داخل تيليجرام على أندرويد بالوضع الداكن',
+        ru: 'Рендер 1:1 диалога WireGuard Plus v2.2.1 внутри Telegram на Android в тёмной теме',
+        fa: 'رندر 1:1 پنجره درون‌برنامه‌ای WireGuard Plus v2.2.1 داخل تلگرام اندروید با حالت تیره',
+        'zh-CN': 'WireGuard Plus v2.2.1 Android 应用内深色对话框（1:1 界面渲染）',
+        'zh-TW': 'WireGuard Plus v2.2.1 Android 應用程式內深色對話框（1:1 介面繪製）'
       },
       caption: {
-        en: 'In-app Android control dialog running inside Telegram with zero root and zero OS VPN slot usage.',
-        ar: 'نافذة التحكم داخل تطبيق تيليجرام على أندرويد دون روت ودون استهلاك خانة VPN في النظام.',
-        ru: 'Встроенное окно управления внутри Telegram на Android без root-доступа и без занятия слота VPN системы.',
-        fa: 'پنجره کنترل درون‌برنامه‌ای داخل تلگرام اندروید بدون نیاز به روت و بدون اشغال جایگاه VPN سیستم‌عامل.',
-        'zh-CN': '运行在 Telegram 内的 Android 控制对话框，无需 Root 且不占用系统 VPN 槽位。',
-        'zh-TW': '執行於 Telegram 內的 Android 控制對話框，無需 Root 且不佔用系統 VPN 插槽。'
+        en: '1:1 UI render of the v2.2.1 in-app Android control dialog (dark theme), running inside Telegram with zero root and zero OS VPN slot usage.',
+        ar: 'تصيير 1:1 لواجهة نافذة التحكم داخل تيليجرام لإصدار v2.2.1 على أندرويد (الوضع الداكن) دون روت ودون استهلاك خانة VPN في النظام.',
+        ru: 'Точный UI-рендер 1:1 встроенного окна управления Android v2.2.1 (тёмная тема) внутри Telegram без root и без занятия слота VPN.',
+        fa: 'رندر 1:1 پنجره کنترل درون‌برنامه‌ای اندروید v2.2.1 (حالت تیره) داخل تلگرام بدون نیاز به روت و بدون اشغال جایگاه VPN سیستم.',
+        'zh-CN': 'Android v2.2.1 Telegram 应用内深色控制对话框 1:1 界面渲染图，无需 Root 且不占用系统 VPN 槽位。',
+        'zh-TW': 'Android v2.2.1 Telegram 應用程式內深色控制對話框 1:1 介面繪製圖，無需 Root 且不佔用系統 VPN 插槽。'
       }
     },
     {
       id: 'android-light',
-      src: 'assets/screens/android-dialog-light-v220.webp',
+      srcTemplate: 'assets/screens/android-dialog-${slug}-light-v221.webp',
       width: 1260,
       height: 2460,
       label: {
         en: 'Android In-App Light',
-        ar: 'أندرويد داخل التطبيق (فاتح)',
+        ar: 'أندرويد داخل تيليجرام (فاتح)',
         ru: 'Android в приложении (светлая)',
         fa: 'اندروید درون‌برنامه‌ای (روشن)',
         'zh-CN': 'Android 应用内浅色',
         'zh-TW': 'Android 應用程式內淺色'
       },
       alt: {
-        en: 'WireGuard Plus v2.2.0 Android in-app dialog inside Telegram in light theme',
-        ar: 'نافذة WireGuard Plus v2.2.0 داخل تطبيق تيليجرام على أندرويد بالوضع الفاتح',
-        ru: 'Диалог WireGuard Plus v2.2.0 внутри Telegram на Android в светлой теме',
-        fa: 'پنجره درون‌برنامه‌ای WireGuard Plus v2.2.0 داخل تلگرام اندروید با حالت روشن',
-        'zh-CN': 'WireGuard Plus v2.2.0 Android Telegram 应用内浅色对话框',
-        'zh-TW': 'WireGuard Plus v2.2.0 Android Telegram 應用程式內淺色對話框'
+        en: 'WireGuard Plus v2.2.1 Android in-app dialog in light theme (1:1 UI render)',
+        ar: 'تصيير 1:1 لنافذة WireGuard Plus v2.2.1 داخل تيليجرام على أندرويد بالوضع الفاتح',
+        ru: 'Рендер 1:1 диалога WireGuard Plus v2.2.1 внутри Telegram на Android в светлой теме',
+        fa: 'رندر 1:1 پنجره درون‌برنامه‌ای WireGuard Plus v2.2.1 داخل تلگرام اندروید با حالت روشن',
+        'zh-CN': 'WireGuard Plus v2.2.1 Android 应用内浅色对话框（1:1 界面渲染）',
+        'zh-TW': 'WireGuard Plus v2.2.1 Android 應用程式內淺色對話框（1:1 介面繪製）'
       },
       caption: {
-        en: 'Light theme in-app Android dialog showing profile settings, obfuscation options, and silent continuity controls.',
-        ar: 'الوضع الفاتح لنافذة أندرويد داخل التطبيق مع إعدادات الملف التعريفي وخيارات التمويه والاستمرارية الصامتة.',
-        ru: 'Светлая тема диалога на Android: настройки профиля, параметры обфускации и управление фоновой работой.',
-        fa: 'حالت روشن پنجره اندروید درون تلگرام شامل تنظیمات پروفایل، گزینه‌های مبهم‌سازی و کنترل‌های تداوم بی‌صدا.',
-        'zh-CN': 'Android 应用内浅色对话框，展示配置设置、混淆选项与静默保活控制。',
-        'zh-TW': 'Android 應用程式內淺色對話框，顯示設定檔選項、混淆設定與背景持續運作控制。'
+        en: '1:1 UI render of the v2.2.1 in-app Android dialog (light theme) showing profile settings, obfuscation options, and silent continuity controls.',
+        ar: 'تصيير 1:1 للوضع الفاتح لنافذة أندرويد داخل تيليجرام لإصدار v2.2.1 مع إعدادات الملف التعريفي وخيارات التمويه والاستمرارية الصامتة.',
+        ru: 'Точный UI-рендер 1:1 светлой темы диалога Android v2.2.1: настройки профиля, параметры обфускации и управление фоновой работой.',
+        fa: 'رندر 1:1 حالت روشن پنجره اندروید v2.2.1 درون تلگرام شامل تنظیمات پروفایل، گزینه‌های مبهم‌سازی و کنترل‌های تداوم بی‌صدا.',
+        'zh-CN': 'Android v2.2.1 应用内浅色对话框 1:1 界面渲染图，展示配置设置、混淆选项与静默保活控制。',
+        'zh-TW': 'Android v2.2.1 應用程式內淺色對話框 1:1 介面繪製圖，顯示設定檔選項、混淆設定與背景持續運作控制。'
       }
     },
     {
       id: 'android-companion-dark',
-      src: 'assets/screens/android-companion-dark-v220.webp',
+      srcTemplate: 'assets/screens/android-companion-${slug}-v221.webp',
       width: 1200,
       height: 2670,
       label: {
         en: 'Android Companion Dark',
-        ar: 'التطبيق المرافق لأندرويد (داكن)',
+        ar: 'التطبيق المرافق (داكن)',
         ru: 'Компаньон Android (тёмная)',
-        fa: 'برنامه همراه اندروید (تیره)',
+        fa: 'برنامه همراه (تیره)',
         'zh-CN': 'Android 配套应用深色',
         'zh-TW': 'Android 隨附應用程式深色'
       },
       alt: {
-        en: 'WireGuard Plus v2.2.0 Android Companion app in dark theme captured on Xiaomi 14 (houji, Android 15)',
-        ar: 'التطبيق المرافق WireGuard Plus v2.2.0 على أندرويد بالوضع الداكن ملتقط من جهاز Xiaomi 14 (houji، أندرويد 15)',
-        ru: 'Приложение-компаньон WireGuard Plus v2.2.0 на Android в тёмной теме, снимок с Xiaomi 14 (houji, Android 15)',
-        fa: 'برنامه همراه WireGuard Plus v2.2.0 در اندروید با حالت تیره، ثبت‌شده روی گوشی Xiaomi 14 (houji، اندروید 15)',
-        'zh-CN': 'WireGuard Plus v2.2.0 Android 配套应用深色界面，实拍自 Xiaomi 14 (houji, Android 15)',
-        'zh-TW': 'WireGuard Plus v2.2.0 Android 隨附應用程式深色介面，擷取自 Xiaomi 14 (houji, Android 15)'
+        en: 'WireGuard Plus v2.2.1 Android Companion app in dark theme (1:1 UI render)',
+        ar: 'تصيير 1:1 للتطبيق المرافق WireGuard Plus v2.2.1 على أندرويد بالوضع الداكن',
+        ru: 'Рендер 1:1 приложения-компаньона WireGuard Plus v2.2.1 на Android в тёмной теме',
+        fa: 'رندر 1:1 برنامه همراه WireGuard Plus v2.2.1 در اندروید با حالت تیره',
+        'zh-CN': 'WireGuard Plus v2.2.1 Android 配套应用深色界面（1:1 界面渲染）',
+        'zh-TW': 'WireGuard Plus v2.2.1 Android 隨附應用程式深色介面（1:1 介面繪製）'
       },
       caption: {
-        en: 'Android Companion app in dark theme with 1-Tap Smart Cloudflare, readiness checklist, and 24/7 battery prompt. Captured on real Xiaomi 14 (houji, Android 15 / API 35).',
-        ar: 'التطبيق المرافق على أندرويد بالوضع الداكن مع زر الاتصال الذكي الفوري وقائمة الجاهزية وإلغاء تقييد البطارية. ملتقط من جهاز Xiaomi 14 حقيقي (houji، أندرويد 15 / API 35).',
-        ru: 'Приложение-компаньон на Android в тёмной теме: кнопка 1-Tap Smart Cloudflare, проверка готовности и настройка батареи. Снято на реальном Xiaomi 14 (houji, Android 15 / API 35).',
-        fa: 'برنامه همراه اندروید در حالت تیره شامل دکمه 1-Tap Smart Cloudflare، فهرست آمادگی و لغو محدودیت باتری برای فعالیت دائمی. ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35).',
-        'zh-CN': 'Android 配套应用深色界面，含 1-Tap Smart Cloudflare、就绪检查清单与允许后台无限制耗电（24/7）引导。实机采集自 Xiaomi 14 (houji, Android 15 / API 35)。',
-        'zh-TW': 'Android 隨附應用程式深色介面，提供 1-Tap Smart Cloudflare、就緒檢查清單與允許背景無限制電池用量（24/7）引導。實機擷取自 Xiaomi 14 (houji, Android 15 / API 35)。'
+        en: '1:1 UI render of the v2.2.1 Android Companion app (dark theme) with 1-Tap Smart Cloudflare, readiness checklist, and 24/7 battery prompt. Not a device capture.',
+        ar: 'تصيير 1:1 لواجهة التطبيق المرافق لإصدار v2.2.1 (الوضع الداكن) مع زر الاتصال الذكي الفوري وقائمة الجاهزية وإلغاء تقييد البطارية، وليس لقطة من جهاز فعلي.',
+        ru: 'Точный UI-рендер 1:1 приложения-компаньона Android v2.2.1 (тёмная тема): кнопка Smart Cloudflare, проверка готовности и настройка батареи. Не снимок с устройства.',
+        fa: 'رندر 1:1 برنامه همراه اندروید v2.2.1 (حالت تیره) شامل دکمه Smart Cloudflare، فهرست آمادگی و تنظیم باتری 24/7 و نه تصویر ثبت‌شده از دستگاه واقعی.',
+        'zh-CN': 'Android v2.2.1 配套应用深色 1:1 界面渲染图，含一键 Smart Cloudflare、就绪检查清单与后台电池引导（非实机抓拍）。',
+        'zh-TW': 'Android v2.2.1 隨附應用程式深色 1:1 介面繪製圖，提供一鍵 Smart Cloudflare、就緒檢查清單與背景電池引導（非實機擷取）。'
       }
     },
     {
       id: 'android-companion-light',
-      src: 'assets/screens/android-companion-light-v220.webp',
+      srcTemplate: 'assets/screens/android-companion-${slug}-light-v221.webp',
       width: 1200,
       height: 2670,
       label: {
         en: 'Android Companion Light',
-        ar: 'التطبيق المرافق لأندرويد (فاتح)',
+        ar: 'التطبيق المرافق (فاتح)',
         ru: 'Компаньон Android (светлая)',
-        fa: 'برنامه همراه اندروید (روشن)',
+        fa: 'برنامه همراه (روشن)',
         'zh-CN': 'Android 配套应用浅色',
         'zh-TW': 'Android 隨附應用程式淺色'
       },
       alt: {
-        en: 'WireGuard Plus v2.2.0 Android Companion app in light theme captured on Xiaomi 14 (houji, Android 15)',
-        ar: 'التطبيق المرافق WireGuard Plus v2.2.0 على أندرويد بالوضع الفاتح ملتقط من جهاز Xiaomi 14 (houji، أندرويد 15)',
-        ru: 'Приложение-компаньон WireGuard Plus v2.2.0 на Android в светлой теме, снимок с Xiaomi 14 (houji, Android 15)',
-        fa: 'برنامه همراه WireGuard Plus v2.2.0 در اندروید با حالت روشن، ثبت‌شده روی گوشی Xiaomi 14 (houji، اندروید 15)',
-        'zh-CN': 'WireGuard Plus v2.2.0 Android 配套应用浅色界面，实拍自 Xiaomi 14 (houji, Android 15)',
-        'zh-TW': 'WireGuard Plus v2.2.0 Android 隨附應用程式淺色介面，擷取自 Xiaomi 14 (houji, Android 15)'
+        en: 'WireGuard Plus v2.2.1 Android Companion app in light theme (1:1 UI render)',
+        ar: 'تصيير 1:1 للتطبيق المرافق WireGuard Plus v2.2.1 على أندرويد بالوضع الفاتح',
+        ru: 'Рендер 1:1 приложения-компаньона WireGuard Plus v2.2.1 на Android в светлой теме',
+        fa: 'رندر 1:1 برنامه همراه WireGuard Plus v2.2.1 در اندروید با حالت روشن',
+        'zh-CN': 'WireGuard Plus v2.2.1 Android 配套应用浅色界面（1:1 界面渲染）',
+        'zh-TW': 'WireGuard Plus v2.2.1 Android 隨附應用程式淺色介面（1:1 介面繪製）'
       },
       caption: {
-        en: 'Light theme Companion screen showing profile management, LSPosed or LSPatch scope status, and the 4-step setup guide. Captured on real Xiaomi 14 (houji, Android 15 / API 35).',
-        ar: 'الوضع الفاتح للتطبيق المرافق يعرض إدارة الخوادم وحالة التفعيل عبر LSPosed أو LSPatch ودليل الإعداد المكوّن من 4 خطوات. ملتقط من جهاز Xiaomi 14 حقيقي (houji، أندرويد 15 / API 35).',
-        ru: 'Светлая тема компаньона: Управление профилями и импорт, статус LSPosed/LSPatch и пошаговое руководство из 4 шагов. Снято на реальном Xiaomi 14 (houji, Android 15 / API 35).',
-        fa: 'حالت روشن برنامه همراه شامل مدیریت سرورها یا واردکردن فایل، وضعیت فعال‌سازی LSPosed/LSPatch و راهنمای 4 مرحله‌ای راه‌اندازی. ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35).',
-        'zh-CN': '浅色配套应用界面，展示管理配置或导入文件、LSPosed/LSPatch 作用域状态与 4 步配置指南。实机采集自 Xiaomi 14 (houji, Android 15 / API 35)。',
-        'zh-TW': '淺色隨附應用程式介面，顯示管理設定檔或匯入檔案、LSPosed/LSPatch 範圍狀態與 4 步驟設定指引。實機擷取自 Xiaomi 14 (houji, Android 15 / API 35)。'
+        en: '1:1 UI render of the v2.2.1 Android Companion app (light theme) showing profile management, LSPosed or LSPatch scope status, and the 4-step setup guide. Not a device capture.',
+        ar: 'تصيير 1:1 للوضع الفاتح للتطبيق المرافق لإصدار v2.2.1 يعرض إدارة الخوادم وحالة التفعيل عبر LSPosed أو LSPatch ودليل الإعداد من 4 خطوات، وليس لقطة من جهاز فعلي.',
+        ru: 'Точный UI-рендер 1:1 светлой темы компаньона Android v2.2.1: профили, статус LSPosed/LSPatch и пошаговое руководство. Не снимок с устройства.',
+        fa: 'رندر 1:1 حالت روشن برنامه همراه اندروید v2.2.1 شامل مدیریت پروفایل، وضعیت LSPosed/LSPatch و راهنمای 4 مرحله‌ای و نه تصویر ثبت‌شده از دستگاه واقعی.',
+        'zh-CN': 'Android v2.2.1 配套应用浅色 1:1 界面渲染图，展示配置管理、LSPosed/LSPatch 作用域状态与 4 步指南（非实机抓拍）。',
+        'zh-TW': 'Android v2.2.1 隨附應用程式淺色 1:1 介面繪製圖，顯示設定檔管理、LSPosed/LSPatch 範圍狀態與 4 步驟指引（非實機擷取）。'
       }
     },
     {
-      id: 'android-companion-ar',
-      src: 'assets/screens/android-companion-ar-v220.webp',
+      id: 'android-device-ftl',
+      srcTemplate: '',
       width: 1200,
       height: 2670,
       label: {
-        en: 'Android Companion Arabic RTL',
-        ar: 'التطبيق المرافق (العربية RTL)',
-        ru: 'Компаньон Android (арабский RTL)',
-        fa: 'برنامه همراه اندروید (عربی RTL)',
-        'zh-CN': 'Android 配套应用阿拉伯语 RTL',
-        'zh-TW': 'Android 隨附應用程式阿拉伯文 RTL'
+        en: 'Android Xiaomi 14 (v2.2.0 FTL)',
+        ar: 'أندرويد Xiaomi 14 (v2.2.0 FTL)',
+        ru: 'Android Xiaomi 14 (v2.2.0 FTL)',
+        fa: 'اندروید Xiaomi 14 (v2.2.0 FTL)',
+        'zh-CN': 'Android 小米 14 (v2.2.0 FTL)',
+        'zh-TW': 'Android 小米 14 (v2.2.0 FTL)'
       },
       alt: {
-        en: 'WireGuard Plus v2.2.0 Android Companion app in Arabic RTL layout captured on Xiaomi 14 (houji, Android 15)',
-        ar: 'التطبيق المرافق WireGuard Plus v2.2.0 على أندرويد باللغة العربية واتجاه RTL ملتقط من جهاز Xiaomi 14 (houji، أندرويد 15)',
-        ru: 'Приложение-компаньон WireGuard Plus v2.2.0 на Android с арабским RTL-интерфейсом, снимок с Xiaomi 14 (houji, Android 15)',
-        fa: 'برنامه همراه WireGuard Plus v2.2.0 در اندروید با چیدمان راست‌به‌چپ عربی، ثبت‌شده روی گوشی Xiaomi 14 (houji، اندروید 15)',
-        'zh-CN': 'WireGuard Plus v2.2.0 Android 配套应用阿拉伯语 RTL 界面，实拍自 Xiaomi 14 (houji, Android 15)',
-        'zh-TW': 'WireGuard Plus v2.2.0 Android 隨附應用程式阿拉伯文 RTL 介面，擷取自 Xiaomi 14 (houji, Android 15)'
+        en: 'Real Xiaomi 14 (houji, Android 15 / API 35) Firebase Test Lab capture of WireGuard Plus v2.2.0 Companion app',
+        ar: 'لقطة حقيقية من هاتف Xiaomi 14 (houji، أندرويد 15 / API 35) عبر Firebase Test Lab للتطبيق المرافق WireGuard Plus v2.2.0 باللغة العربية RTL',
+        ru: 'Реальный снимок с Xiaomi 14 (houji, Android 15 / API 35) в Firebase Test Lab: приложение-компаньон WireGuard Plus v2.2.0',
+        fa: 'تصویر واقعی ثبت‌شده روی گوشی Xiaomi 14 (houji، اندروید 15 / API 35) در Firebase Test Lab از برنامه همراه WireGuard Plus v2.2.0',
+        'zh-CN': '真实小米 14（houji，Android 15 / API 35）Firebase Test Lab 抓取的 WireGuard Plus v2.2.0 配套应用截图',
+        'zh-TW': '實體小米 14（houji，Android 15 / API 35）Firebase Test Lab 擷取的 WireGuard Plus v2.2.0 隨附應用程式截圖'
       },
       caption: {
-        en: 'Native Arabic RTL Companion view with instant Cloudflare setup, readiness steps, 24/7 battery opt-out, and cache cleanup. Captured on real Xiaomi 14 (houji, Android 15 / API 35).',
-        ar: 'واجهة التطبيق المرافق العربية الكاملة (نفق وايرجارد بلس) مع اتصال ذكي فوري: Cloudflare، وحالة الجاهزية والتشغيل، وتنظيف كاش جميع نسخ تيليجرام. ملتقط من جهاز Xiaomi 14 حقيقي (houji، أندرويد 15 / API 35).',
-        ru: 'Нативный арабский RTL-интерфейс компаньона: быстрая настройка Cloudflare, шаги готовности, настройка батареи и очистка кэша. Снято на реальном Xiaomi 14 (houji, Android 15 / API 35).',
-        fa: 'نمای راست‌به‌چپ عربی برنامه همراه با راه‌اندازی فوری Cloudflare، مراحل آمادگی، تنظیم باتری 24/7 و پاک‌سازی کش تلگرام. ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35).',
-        'zh-CN': '原生阿拉伯语 RTL 配套应用界面，包含 Cloudflare 一键连接、就绪步骤、24/7 电池豁免与缓存清理。实机采集自 Xiaomi 14 (houji, Android 15 / API 35)。',
-        'zh-TW': '原生阿拉伯文 RTL 隨附應用程式介面，包含 Cloudflare 一鍵連線、就緒步驟、24/7 電池豁免與快取清理。實機擷取自 Xiaomi 14 (houji, Android 15 / API 35)。'
+        en: 'Physical device proof: real Xiaomi 14 (houji, Android 15 / API 35) capture of the v2.2.0 Companion app via Firebase Test Lab.',
+        ar: 'إثبات من جهاز حقيقي: لقطة من هاتف Xiaomi 14 (houji، أندرويد 15 / API 35) عبر Firebase Test Lab للواجهة العربية RTL لإصدار v2.2.0.',
+        ru: 'Подтверждение на физическом устройстве: реальный снимок Xiaomi 14 (houji, Android 15 / API 35) через Firebase Test Lab (v2.2.0).',
+        fa: 'تصویر واقعی روی سخت‌افزار فیزیکی: Xiaomi 14 (houji، اندروید 15 / API 35) از طریق Firebase Test Lab (نسخه v2.2.0).',
+        'zh-CN': '实体设备验证：真实小米 14（houji，Android 15 / API 35）Firebase Test Lab 实机抓拍（v2.2.0）。',
+        'zh-TW': '實體裝置驗證：真實小米 14（houji，Android 15 / API 35）Firebase Test Lab 實機擷取（v2.2.0）。'
       }
     }
   ];
@@ -593,8 +552,8 @@
       specMtu: 'MTU ceiling',
       specFallback: 'Fallback path',
       specBestFor: 'Best for',
-      galleryTitle: 'v2.2.0 interface screenshots',
-      galleryLead: 'Captured directly from the Windows desktop client, the Android Companion app (Xiaomi 14, Android 15), and the Android in-app module dialog.',
+      galleryTitle: 'v2.2.1 interface screenshots',
+      galleryLead: 'All 9 views switch automatically to your selected language (6 UI languages): live Windows v2.2.1 captures and 4K animated walkthrough, 1:1 Android v2.2.1 UI renders, plus a real Xiaomi 14 (Android 15) v2.2.0 Firebase Test Lab capture.',
       galleryZoomBtn: 'Full size',
       galleryZoomAria: 'Open full-resolution screenshot',
       lightboxAria: 'Full-resolution screenshot viewer',
@@ -661,8 +620,8 @@
       specMtu: 'الحد الأعلى لـ MTU',
       specFallback: 'مسار التراجع',
       specBestFor: 'الأنسب لـ',
-      galleryTitle: 'لقطات واجهة v2.2.0',
-      galleryLead: 'مأخوذة مباشرةً من تطبيق ويندوز لسطح المكتب والتطبيق المصاحب على أندرويد (Xiaomi 14، أندرويد 15) ونافذة الوحدة داخل تيليجرام.',
+      galleryTitle: 'لقطات واجهة v2.2.1',
+      galleryLead: 'تتبدّل جميع العروض التسعة تلقائيًا إلى لغتك المختارة (6 لغات): لقطات ويندوز v2.2.1 الفعلية وجولة 4K المتحركة، وتصييرات 1:1 لواجهة أندرويد v2.2.1، إضافةً إلى لقطة حقيقية من هاتف Xiaomi 14 (أندرويد 15) لإصدار v2.2.0 عبر Firebase Test Lab.',
       galleryZoomBtn: 'الحجم الكامل',
       galleryZoomAria: 'فتح اللقطة بالدقة الكاملة',
       lightboxAria: 'عارض اللقطات بالدقة الكاملة',
@@ -729,8 +688,8 @@
       specMtu: 'Потолок MTU',
       specFallback: 'Резервный путь',
       specBestFor: 'Лучше всего для',
-      galleryTitle: 'Скриншоты интерфейса v2.2.0',
-      galleryLead: 'Сняты непосредственно с настольного клиента Windows, приложения Companion на Android (Xiaomi 14, Android 15) и встроенного окна модуля в Telegram.',
+      galleryTitle: 'Скриншоты интерфейса v2.2.1',
+      galleryLead: 'Все 9 вкладок автоматически переключаются на выбранный язык (6 языков интерфейса): живые снимки Windows v2.2.1 и 4K-обзор, точные UI-рендеры 1:1 для Android v2.2.1, а также реальный снимок с Xiaomi 14 (Android 15) v2.2.0 из Firebase Test Lab.',
       galleryZoomBtn: 'Полный размер',
       galleryZoomAria: 'Открыть снимок в полном разрешении',
       lightboxAria: 'Просмотр снимка в полном разрешении',
@@ -797,8 +756,8 @@
       specMtu: 'سقف MTU',
       specFallback: 'مسیر جایگزین',
       specBestFor: 'مناسب برای',
-      galleryTitle: 'تصاویر رابط کاربری v2.2.0',
-      galleryLead: 'ثبت‌شده به‌طور مستقیم از کلاینت دسکتاپ ویندوز، برنامه Companion در اندروید (Xiaomi 14، اندروید 15) و پنجره ماژول درون تلگرام.',
+      galleryTitle: 'تصاویر رابط کاربری v2.2.1',
+      galleryLead: 'هر ۹ نما به‌طور خودکار با زبان انتخاب‌شده شما هماهنگ می‌شوند (۶ زبان): تصاویر زنده ویندوز v2.2.1 و مرور متحرک 4K، رندرهای 1:1 اندروید v2.2.1 و تصویر واقعی Xiaomi 14 (اندروید 15) نسخه v2.2.0 از Firebase Test Lab.',
       galleryZoomBtn: 'اندازه کامل',
       galleryZoomAria: 'باز کردن تصویر با وضوح کامل',
       lightboxAria: 'نمایشگر تصویر با وضوح کامل',
@@ -865,8 +824,8 @@
       specMtu: 'MTU 上限',
       specFallback: '回退路径',
       specBestFor: '适用场景',
-      galleryTitle: 'v2.2.0 界面截图',
-      galleryLead: '直接截取自 Windows 桌面端、Android Companion 应用（Xiaomi 14，Android 15）与 Telegram 应用内模块对话框。',
+      galleryTitle: 'v2.2.1 界面截图',
+      galleryLead: '全部 9 个视图随所选语言自动切换（支持 6 种界面语言）：包含 Windows v2.2.1 实拍与 4K 动态演示、Android v2.2.1 的 1:1 界面渲染图，以及小米 14（Android 15）v2.2.0 的 Firebase Test Lab 实机抓拍。',
       galleryZoomBtn: '查看原图',
       galleryZoomAria: '打开全分辨率截图',
       lightboxAria: '全分辨率截图查看器',
@@ -933,8 +892,8 @@
       specMtu: 'MTU 上限',
       specFallback: '回退路徑',
       specBestFor: '適用情境',
-      galleryTitle: 'v2.2.0 介面截圖',
-      galleryLead: '直接擷取自 Windows 桌面版、Android Companion 應用程式（Xiaomi 14，Android 15）與 Telegram 應用程式內模組對話框。',
+      galleryTitle: 'v2.2.1 介面截圖',
+      galleryLead: '全部 9 個檢視畫面皆會隨您選擇的語言自動切換（支援 6 種介面語言）：包含 Windows v2.2.1 實拍與 4K 動態導覽、Android v2.2.1 的 1:1 介面繪製圖，以及小米 14（Android 15）v2.2.0 的 Firebase Test Lab 實機擷取。',
       galleryZoomBtn: '檢視原圖',
       galleryZoomAria: '開啟全解析度截圖',
       lightboxAria: '全解析度截圖檢視器',
@@ -1134,7 +1093,7 @@
 
     const img = document.getElementById('gallery-img');
     if (img) {
-      img.src = screen.src;
+      img.src = resolveScreenSrc(screen, state.lang);
       img.width = screen.width;
       img.height = screen.height;
       img.alt = screen.alt[state.lang] || screen.alt.en;
@@ -1157,7 +1116,7 @@
     const lbImg = document.getElementById('lightbox-img');
     const lbCaption = document.getElementById('lightbox-caption');
     if (lbImg) {
-      lbImg.src = screen.src;
+      lbImg.src = resolveScreenSrc(screen, state.lang);
       lbImg.width = screen.width;
       lbImg.height = screen.height;
       lbImg.alt = screen.alt[state.lang] || screen.alt.en;
@@ -1175,7 +1134,7 @@
     const lbImg = document.getElementById('lightbox-img');
     const lbCaption = document.getElementById('lightbox-caption');
     if (lbImg) {
-      lbImg.src = screen.src;
+      lbImg.src = resolveScreenSrc(screen, state.lang);
       lbImg.width = screen.width;
       lbImg.height = screen.height;
       lbImg.alt = screen.alt[state.lang] || screen.alt.en;

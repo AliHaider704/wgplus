@@ -83,52 +83,84 @@ See the full breakdown in [WireGuard Plus vs Proxies & System VPNs](docs/COMPARI
 
 ## Screenshots
 
-### Windows Desktop (`v2.2.0`)
+### Windows Desktop (`v2.2.1`)
 
 <div align="center">
-  <img src="docs/assets/screens/win-dark-v220.webp" alt="WireGuard Plus v2.2.0 Windows desktop dark theme showing connected Smart Cloudflare tunnel, server list, Telegram client selector, and essential settings" width="100%" />
+  <img src="docs/assets/screens/win-en-v221.webp" alt="WireGuard Plus v2.2.1 Windows desktop dark theme showing connected Smart Cloudflare tunnel, server list, Telegram client selector, and essential settings" width="100%" />
 </div>
 
 <details>
-<summary><strong>More Windows views: Light, Arabic RTL Dark &amp; Light, Diagnostics</strong></summary>
+<summary><strong>More Windows views: Light &amp; Diagnostics</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/screens/win-light-v220.webp" alt="WireGuard Plus v2.2.0 Windows desktop light theme" width="100%" />
+  <img src="docs/assets/screens/win-en-light-v221.webp" alt="WireGuard Plus v2.2.1 Windows desktop light theme" width="100%" />
 </p>
 <p align="center">
-  <img src="docs/assets/screens/win-diag-v220.webp" alt="WireGuard Plus v2.2.0 Windows diagnostics and synthetic report modal" width="100%" />
-</p>
-<p align="center">
-  <img src="docs/assets/screens/win-ar-v220.webp" alt="WireGuard Plus v2.2.0 Windows desktop Arabic RTL dark theme" width="100%" />
-</p>
-<p align="center">
-  <img src="docs/assets/screens/win-ar-light-v220.webp" alt="WireGuard Plus v2.2.0 Windows desktop Arabic RTL light theme" width="100%" />
+  <img src="docs/assets/screens/win-en-diag-v221.webp" alt="WireGuard Plus v2.2.1 Windows diagnostics and synthetic report modal" width="100%" />
 </p>
 
 </details>
 
 <details>
-<summary><strong>Animated walkthrough (4K lossless WebP, 1.07 MB, 3840x2580): Dark &amp; Light, English &amp; Arabic RTL, Diagnostics</strong></summary>
+<summary><strong>Animated walkthrough (4K lossless WebP, 618 KB / 0.60 MB, 3840x2580): Dark, Light &amp; Diagnostics</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/windows-demo-v220.webp" alt="4K lossless animated WebP walkthrough of WireGuard Plus v2.2.0 for Windows (3840x2580) showing Dark and Light themes, English and Arabic RTL interfaces, and the Diagnostics modal" width="100%" />
+  <img src="docs/assets/windows-demo-en-v221.webp" alt="4K lossless animated WebP walkthrough of WireGuard Plus v2.2.1 for Windows in English (3840x2580) showing Dark theme, Light theme, and the Diagnostics modal" width="100%" />
 </p>
 
 </details>
 
-### Android (In-App Dialog, `v2.2.0`)
+### Android (In-App Dialog &amp; Companion, `v2.2.1`)
 
 <p align="center">
-  <img src="docs/assets/screens/android-dialog-v220.webp" alt="WireGuard Plus v2.2.0 Android in-Telegram dialog in dark theme" width="42%" />
-  <img src="docs/assets/screens/android-dialog-light-v220.webp" alt="WireGuard Plus v2.2.0 Android in-Telegram dialog in light theme" width="42%" />
+  <img src="docs/assets/screens/android-dialog-en-v221.webp" alt="WireGuard Plus v2.2.1 Android in-Telegram dialog in dark theme (1:1 UI render)" width="42%" />
+  <img src="docs/assets/screens/android-dialog-en-light-v221.webp" alt="WireGuard Plus v2.2.1 Android in-Telegram dialog in light theme (1:1 UI render)" width="42%" />
 </p>
+
+<p align="center">
+  <img src="docs/assets/screens/android-companion-en-v221.webp" alt="WireGuard Plus v2.2.1 Android Companion app dark theme (1:1 UI render)" width="42%" />
+  <img src="docs/assets/screens/android-companion-en-light-v221.webp" alt="WireGuard Plus v2.2.1 Android Companion app light theme (1:1 UI render)" width="42%" />
+</p>
+<p align="center"><sub>The <code>v2.2.1</code> Android images above are 1:1 UI renders in English (Dark and Light), not Xiaomi 14 / Firebase Test Lab captures.</sub></p>
+
+<details>
+<summary><strong>Physical device captures (<code>v2.2.0</code>): Xiaomi 14 (<code>houji</code>, Android 15 / API 35) via Firebase Test Lab</strong></summary>
 
 <p align="center">
   <img src="docs/assets/screens/android-companion-dark-v220.webp" alt="WireGuard Plus v2.2.0 Android Companion app dark theme captured on Xiaomi 14 (houji, Android 15 / API 35)" width="31%" />
   <img src="docs/assets/screens/android-companion-light-v220.webp" alt="WireGuard Plus v2.2.0 Android Companion app light theme captured on Xiaomi 14 (houji, Android 15 / API 35)" width="31%" />
   <img src="docs/assets/screens/android-companion-ar-v220.webp" alt="WireGuard Plus v2.2.0 Android Companion app Arabic RTL interface captured on Xiaomi 14 (houji, Android 15 / API 35)" width="31%" />
 </p>
-<p align="center"><sub>Companion app screenshots captured on a real Xiaomi 14 (<code>houji</code>, Android 15 / API 35) via Firebase Test Lab (Dark, Light, and Arabic RTL).</sub></p>
+<p align="center"><sub>Real hardware screenshots from <code>v2.2.0</code> captured on a Xiaomi 14 (<code>houji</code>, Android 15 / API 35) via Firebase Test Lab (Dark, Light, and Arabic RTL).</sub></p>
+
+</details>
+
+<details>
+<summary><strong>Additional UI languages (<code>v2.2.1</code>): Russian, Persian (RTL), Simplified Chinese, Traditional Chinese</strong></summary>
+
+<p align="center">
+  <img src="docs/assets/screens/win-ru-v221.webp" alt="WireGuard Plus v2.2.1 Windows desktop Russian dark theme" width="48%" />
+  <img src="docs/assets/screens/win-fa-v221.webp" alt="WireGuard Plus v2.2.1 Windows desktop Persian RTL dark theme" width="48%" />
+</p>
+<p align="center">
+  <img src="docs/assets/screens/win-zh-cn-v221.webp" alt="WireGuard Plus v2.2.1 Windows desktop Simplified Chinese dark theme" width="48%" />
+  <img src="docs/assets/screens/win-zh-tw-v221.webp" alt="WireGuard Plus v2.2.1 Windows desktop Traditional Chinese dark theme" width="48%" />
+</p>
+<p align="center">
+  <img src="docs/assets/screens/android-dialog-ru-v221.webp" alt="WireGuard Plus v2.2.1 Android in-app dialog Russian dark theme (1:1 UI render)" width="23%" />
+  <img src="docs/assets/screens/android-dialog-fa-v221.webp" alt="WireGuard Plus v2.2.1 Android in-app dialog Persian RTL dark theme (1:1 UI render)" width="23%" />
+  <img src="docs/assets/screens/android-dialog-zh-cn-v221.webp" alt="WireGuard Plus v2.2.1 Android in-app dialog Simplified Chinese dark theme (1:1 UI render)" width="23%" />
+  <img src="docs/assets/screens/android-dialog-zh-tw-v221.webp" alt="WireGuard Plus v2.2.1 Android in-app dialog Traditional Chinese dark theme (1:1 UI render)" width="23%" />
+</p>
+<p align="center">
+  <img src="docs/assets/screens/android-companion-ru-v221.webp" alt="WireGuard Plus v2.2.1 Android Companion Russian dark theme (1:1 UI render)" width="23%" />
+  <img src="docs/assets/screens/android-companion-fa-v221.webp" alt="WireGuard Plus v2.2.1 Android Companion Persian RTL dark theme (1:1 UI render)" width="23%" />
+  <img src="docs/assets/screens/android-companion-zh-cn-v221.webp" alt="WireGuard Plus v2.2.1 Android Companion Simplified Chinese dark theme (1:1 UI render)" width="23%" />
+  <img src="docs/assets/screens/android-companion-zh-tw-v221.webp" alt="WireGuard Plus v2.2.1 Android Companion Traditional Chinese dark theme (1:1 UI render)" width="23%" />
+</p>
+<p align="center"><sub>Windows previews are captured directly from the live v2.2.1 desktop client. The <code>v2.2.1</code> Russian, Persian, Simplified Chinese, and Traditional Chinese Android images above are 1:1 UI renders (not Xiaomi 14 / Firebase Test Lab captures).</sub></p>
+
+</details>
 
 ---
 

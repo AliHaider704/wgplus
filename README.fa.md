@@ -85,52 +85,57 @@
 
 ## تصاویر برنامه
 
-### دسکتاپ ویندوز (`v2.2.0`)
+### دسکتاپ ویندوز (`v2.2.1`)
 
 <div align="center">
-  <img src="docs/assets/screens/win-dark-v220.webp" alt="نمای تم تیره WireGuard Plus v2.2.0 در دسکتاپ ویندوز شامل تونل متصل Smart Cloudflare، فهرست سرورها، کلاینت‌های تلگرام و تنظیمات اصلی" width="100%" />
+  <img src="docs/assets/screens/win-fa-v221.webp" alt="رابط کاربری فارسی راست‌به‌چپ WireGuard Plus v2.2.1 در دسکتاپ ویندوز با تم تیره" width="100%" />
 </div>
 
 <details>
-<summary><strong>نماهای بیشتر ویندوز: تم روشن، رابط عربی RTL (تیره و روشن)، پنجره Diagnostics</strong></summary>
+<summary><strong>نماهای بیشتر ویندوز: تم روشن و عیب‌یابی</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/screens/win-light-v220.webp" alt="نمای تم روشن WireGuard Plus v2.2.0 در ویندوز" width="100%" />
+  <img src="docs/assets/screens/win-fa-light-v221.webp" alt="رابط کاربری فارسی راست‌به‌چپ WireGuard Plus v2.2.1 در دسکتاپ ویندوز با تم روشن" width="100%" />
 </p>
 <p align="center">
-  <img src="docs/assets/screens/win-diag-v220.webp" alt="پنجره Diagnostics و گزارش نمایشی WireGuard Plus v2.2.0 در ویندوز" width="100%" />
-</p>
-<p align="center">
-  <img src="docs/assets/screens/win-ar-v220.webp" alt="رابط عربی راست‌به‌چپ WireGuard Plus v2.2.0 در ویندوز با تم تیره" width="100%" />
-</p>
-<p align="center">
-  <img src="docs/assets/screens/win-ar-light-v220.webp" alt="رابط عربی راست‌به‌چپ WireGuard Plus v2.2.0 در ویندوز با تم روشن" width="100%" />
+  <img src="docs/assets/screens/win-fa-diag-v221.webp" alt="پنجره عیب‌یابی و گزارش نمایشی WireGuard Plus v2.2.1 در ویندوز به زبان فارسی راست‌به‌چپ" width="100%" />
 </p>
 
 </details>
 
 <details>
-<summary><strong>نمای متحرک برنامه (WebP متحرک 4K بدون افت کیفیت، 1.07 MB، 3840x2580): تم‌های تیره و روشن، رابط انگلیسی و عربی RTL و Diagnostics</strong></summary>
+<summary><strong>نمای متحرک برنامه (WebP متحرک 4K بدون افت کیفیت، 599 KB / 0.59 MB، 3840x2580): تم تیره، تم روشن و عیب‌یابی</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/windows-demo-v220.webp" alt="نمای متحرک WebP با دقت 4K بدون افت کیفیت (3840x2580) از WireGuard Plus v2.2.0 در دسکتاپ ویندوز شامل تم‌های تیره و روشن، رابط‌های انگلیسی و عربی راست‌به‌چپ RTL و پنجره Diagnostics" width="100%" />
+  <img src="docs/assets/windows-demo-fa-v221.webp" alt="نمای متحرک WebP با دقت 4K بدون افت کیفیت (3840x2580) از WireGuard Plus v2.2.1 در دسکتاپ ویندوز به زبان فارسی راست‌به‌چپ شامل تم تیره، تم روشن و پنجره عیب‌یابی" width="100%" />
 </p>
 
 </details>
 
-### اندروید (دیالوگ درون‌برنامه‌ای، `v2.2.0`)
+### اندروید (دیالوگ درون‌برنامه‌ای و اپ همراه، `v2.2.1`)
 
 <p align="center">
-  <img src="docs/assets/screens/android-dialog-v220.webp" alt="دیالوگ درون‌تلگرام WireGuard Plus v2.2.0 در اندروید با تم تیره" width="42%" />
-  <img src="docs/assets/screens/android-dialog-light-v220.webp" alt="دیالوگ درون‌تلگرام WireGuard Plus v2.2.0 در اندروید با تم روشن" width="42%" />
+  <img src="docs/assets/screens/android-dialog-fa-v221.webp" alt="رندر 1:1 دیالوگ درون‌تلگرام WireGuard Plus v2.2.1 در اندروید با رابط فارسی راست‌به‌چپ و تم تیره" width="42%" />
+  <img src="docs/assets/screens/android-dialog-fa-light-v221.webp" alt="رندر 1:1 دیالوگ درون‌تلگرام WireGuard Plus v2.2.1 در اندروید با رابط فارسی راست‌به‌چپ و تم روشن" width="42%" />
 </p>
+
+<p align="center">
+  <img src="docs/assets/screens/android-companion-fa-v221.webp" alt="رندر 1:1 اپ همراه WireGuard Plus v2.2.1 در اندروید با رابط فارسی راست‌به‌چپ و تم تیره" width="42%" />
+  <img src="docs/assets/screens/android-companion-fa-light-v221.webp" alt="رندر 1:1 اپ همراه WireGuard Plus v2.2.1 در اندروید با رابط فارسی راست‌به‌چپ و تم روشن" width="42%" />
+</p>
+<p align="center"><sub>تصاویر اندروید بالا (<code>v2.2.1</code>) رندرهای 1:1 رابط کاربری به زبان فارسی (حالت‌های تیره و روشن) هستند و روی گوشی واقعی Xiaomi 14 یا Firebase Test Lab ثبت نشده‌اند.</sub></p>
+
+<details>
+<summary><strong>تصاویر واقعی اپ همراه v2.2.0 روی Xiaomi 14 (انگلیسی / عربی)</strong></summary>
 
 <p align="center">
   <img src="docs/assets/screens/android-companion-dark-v220.webp" alt="اپ همراه WireGuard Plus v2.2.0 در اندروید با تم تیره، ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35)" width="31%" />
   <img src="docs/assets/screens/android-companion-light-v220.webp" alt="اپ همراه WireGuard Plus v2.2.0 در اندروید با تم روشن، ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35)" width="31%" />
   <img src="docs/assets/screens/android-companion-ar-v220.webp" alt="اپ همراه WireGuard Plus v2.2.0 در اندروید با رابط عربی RTL، ثبت‌شده روی گوشی واقعی Xiaomi 14 (houji، اندروید 15 / API 35)" width="31%" />
 </p>
-<p align="center"><sub>تصاویر اپ همراه، ثبت‌شده روی گوشی واقعی Xiaomi 14 (<code>houji</code>، اندروید 15 / API 35) از طریق Firebase Test Lab (تم تیره، روشن و رابط عربی RTL).</sub></p>
+<p align="center"><sub>تصاویر <code>v2.2.0</code>، ثبت‌شده روی گوشی واقعی Xiaomi 14 (<code>houji</code>، اندروید 15 / API 35) از طریق Firebase Test Lab (تم تیره، روشن و رابط عربی RTL).</sub></p>
+
+</details>
 
 ---
 

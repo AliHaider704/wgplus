@@ -83,52 +83,57 @@
 
 ## Скриншоты
 
-### Windows Desktop (`v2.2.0`)
+### Windows Desktop (`v2.2.1`)
 
 <div align="center">
-  <img src="docs/assets/screens/win-dark-v220.webp" alt="WireGuard Plus v2.2.0 для Windows в темной теме: активный туннель Smart Cloudflare, список серверов, выбор клиентов Telegram и основные настройки" width="100%" />
+  <img src="docs/assets/screens/win-ru-v221.webp" alt="WireGuard Plus v2.2.1 для Windows с русским интерфейсом в тёмной теме" width="100%" />
 </div>
 
 <details>
-<summary><strong>Другие экраны Windows: светлая тема, арабский RTL (темная и светлая), диагностика</strong></summary>
+<summary><strong>Другие экраны Windows: светлая тема и диагностика</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/screens/win-light-v220.webp" alt="WireGuard Plus v2.2.0 для Windows в светлой теме" width="100%" />
+  <img src="docs/assets/screens/win-ru-light-v221.webp" alt="WireGuard Plus v2.2.1 для Windows с русским интерфейсом в светлой теме" width="100%" />
 </p>
 <p align="center">
-  <img src="docs/assets/screens/win-diag-v220.webp" alt="Окно диагностики и отчетов WireGuard Plus v2.2.0 для Windows" width="100%" />
-</p>
-<p align="center">
-  <img src="docs/assets/screens/win-ar-v220.webp" alt="Интерфейс WireGuard Plus v2.2.0 для Windows на арабском языке (RTL) в темной теме" width="100%" />
-</p>
-<p align="center">
-  <img src="docs/assets/screens/win-ar-light-v220.webp" alt="Интерфейс WireGuard Plus v2.2.0 для Windows на арабском языке (RTL) в светлой теме" width="100%" />
+  <img src="docs/assets/screens/win-ru-diag-v221.webp" alt="Окно диагностики и отчётов WireGuard Plus v2.2.1 для Windows с русским интерфейсом" width="100%" />
 </p>
 
 </details>
 
 <details>
-<summary><strong>Анимированный обзор (4K WebP без потерь, 1.07 МБ, 3840x2580): темная и светлая темы, английский и арабский RTL, диагностика</strong></summary>
+<summary><strong>Анимированный обзор (4K WebP без потерь, 601 KB / 0.59 MB, 3840x2580): тёмная, светлая темы и диагностика</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/windows-demo-v220.webp" alt="Анимированный обзор WireGuard Plus v2.2.0 для Windows в формате 4K WebP без потерь (3840x2580): темная и светлая темы, английский и арабский RTL-интерфейсы, окно диагностики" width="100%" />
+  <img src="docs/assets/windows-demo-ru-v221.webp" alt="Анимированный обзор WireGuard Plus v2.2.1 для Windows на русском языке в формате 4K WebP без потерь (3840x2580): тёмная тема, светлая тема и окно диагностики" width="100%" />
 </p>
 
 </details>
 
-### Android (диалог внутри приложения, `v2.2.0`)
+### Android (диалог внутри приложения и компаньон, `v2.2.1`)
 
 <p align="center">
-  <img src="docs/assets/screens/android-dialog-v220.webp" alt="Диалог WireGuard Plus v2.2.0 внутри Telegram на Android в темной теме" width="42%" />
-  <img src="docs/assets/screens/android-dialog-light-v220.webp" alt="Диалог WireGuard Plus v2.2.0 внутри Telegram на Android в светлой теме" width="42%" />
+  <img src="docs/assets/screens/android-dialog-ru-v221.webp" alt="Диалог WireGuard Plus v2.2.1 внутри Telegram на Android с русским интерфейсом в тёмной теме" width="42%" />
+  <img src="docs/assets/screens/android-dialog-ru-light-v221.webp" alt="Диалог WireGuard Plus v2.2.1 внутри Telegram на Android с русским интерфейсом в светлой теме" width="42%" />
 </p>
+
+<p align="center">
+  <img src="docs/assets/screens/android-companion-ru-v221.webp" alt="Рендер 1:1 приложения-компаньона WireGuard Plus v2.2.1 на Android с русским интерфейсом в тёмной теме" width="42%" />
+  <img src="docs/assets/screens/android-companion-ru-light-v221.webp" alt="Рендер 1:1 приложения-компаньона WireGuard Plus v2.2.1 на Android с русским интерфейсом в светлой теме" width="42%" />
+</p>
+<p align="center"><sub>Изображения выше для Android (<code>v2.2.1</code>) являются точными UI-рендерами 1:1 на русском языке (тёмная и светлая темы), а не снимками с Xiaomi 14 / Firebase Test Lab.</sub></p>
+
+<details>
+<summary><strong>Снимки Android Companion v2.2.0 с физического Xiaomi 14 (EN / AR)</strong></summary>
 
 <p align="center">
   <img src="docs/assets/screens/android-companion-dark-v220.webp" alt="Приложение-компаньон WireGuard Plus v2.2.0 на Android в темной теме, снимок с Xiaomi 14 (houji, Android 15 / API 35)" width="31%" />
   <img src="docs/assets/screens/android-companion-light-v220.webp" alt="Приложение-компаньон WireGuard Plus v2.2.0 на Android в светлой теме, снимок с Xiaomi 14 (houji, Android 15 / API 35)" width="31%" />
   <img src="docs/assets/screens/android-companion-ar-v220.webp" alt="Приложение-компаньон WireGuard Plus v2.2.0 на Android с арабским RTL-интерфейсом, снимок с Xiaomi 14 (houji, Android 15 / API 35)" width="31%" />
 </p>
-<p align="center"><sub>Снимки приложения-компаньона, сделанные на физическом Xiaomi 14 (<code>houji</code>, Android 15 / API 35) через Firebase Test Lab (темная, светлая темы и арабский RTL).</sub></p>
+<p align="center"><sub>Снимки <code>v2.2.0</code>, сделанные на физическом Xiaomi 14 (<code>houji</code>, Android 15 / API 35) через Firebase Test Lab (тёмная, светлая темы и арабский RTL).</sub></p>
+
+</details>
 
 ---
 

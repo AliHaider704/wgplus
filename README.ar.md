@@ -85,52 +85,84 @@
 
 ## لقطات الشاشة
 
-### ويندوز المكتبي (`v2.2.0`)
+### ويندوز المكتبي (`v2.2.1`)
 
 <p align="center">
-  <img src="docs/assets/screens/win-ar-v220.webp" alt="واجهة WireGuard Plus v2.2.0 لسطح مكتب ويندوز باللغة العربية من اليمين إلى اليسار" width="100%" />
+  <img src="docs/assets/screens/win-ar-v221.webp" alt="واجهة WireGuard Plus v2.2.1 لسطح مكتب ويندوز باللغة العربية من اليمين إلى اليسار والوضع الداكن" width="100%" />
 </p>
 
 <details>
-<summary><strong>لقطات إضافية لويندوز: الوضع الفاتح العربي، الوضع الداكن والفاتح بالإنجليزية، والتشخيص</strong></summary>
+<summary><strong>لقطات إضافية لويندوز: الوضع الفاتح والتشخيص</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/screens/win-ar-light-v220.webp" alt="واجهة WireGuard Plus v2.2.0 لسطح مكتب ويندوز باللغة العربية RTL والوضع الفاتح" width="100%" />
+  <img src="docs/assets/screens/win-ar-light-v221.webp" alt="واجهة WireGuard Plus v2.2.1 لسطح مكتب ويندوز باللغة العربية RTL والوضع الفاتح" width="100%" />
 </p>
 <p align="center">
-  <img src="docs/assets/screens/win-dark-v220.webp" alt="واجهة WireGuard Plus v2.2.0 لسطح مكتب ويندوز بالوضع الداكن مع نفق Smart Cloudflare متصل وقائمة الخوادم وعملاء تيليجرام" width="100%" />
-</p>
-<p align="center">
-  <img src="docs/assets/screens/win-light-v220.webp" alt="واجهة WireGuard Plus v2.2.0 لويندوز بالوضع الفاتح" width="100%" />
-</p>
-<p align="center">
-  <img src="docs/assets/screens/win-diag-v220.webp" alt="نافذة التشخيص والأخطاء في WireGuard Plus v2.2.0 لويندوز" width="100%" />
+  <img src="docs/assets/screens/win-ar-diag-v221.webp" alt="نافذة التشخيص والأخطاء في WireGuard Plus v2.2.1 لويندوز باللغة العربية RTL" width="100%" />
 </p>
 
 </details>
 
 <details>
-<summary><strong>جولة مرئية متحركة (WebP بدقة 4K دون فقدان، 1.07 MB، 3840x2580): الوضعان الداكن والفاتح، الواجهتان الإنجليزية والعربية RTL، والتشخيص</strong></summary>
+<summary><strong>جولة مرئية متحركة (WebP بدقة 4K دون فقدان، 598 KB / 0.58 MB، 3840x2580): الوضع الداكن، الوضع الفاتح، والتشخيص</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/windows-demo-v220.webp" alt="جولة مرئية متحركة بصيغة WebP بدقة 4K دون فقدان (3840x2580) لواجهة WireGuard Plus v2.2.0 لسطح مكتب ويندوز تستعرض الوضعين الداكن والفاتح، والواجهتين الإنجليزية والعربية من اليمين إلى اليسار RTL، ونافذة التشخيص والأخطاء" width="100%" />
+  <img src="docs/assets/windows-demo-ar-v221.webp" alt="جولة مرئية متحركة بصيغة WebP بدقة 4K دون فقدان (3840x2580) لواجهة WireGuard Plus v2.2.1 لسطح مكتب ويندوز باللغة العربية RTL تستعرض الوضع الداكن والوضع الفاتح ونافذة التشخيص والأخطاء" width="100%" />
 </p>
 
 </details>
 
-### أندرويد (داخل تيليجرام، `v2.2.0`)
+### أندرويد (داخل تيليجرام والتطبيق المصاحب، `v2.2.1`)
 
 <p align="center">
-  <img src="docs/assets/screens/android-dialog-v220.webp" alt="نافذة WireGuard Plus v2.2.0 داخل تيليجرام على أندرويد بالوضع الداكن" width="42%" />
-  <img src="docs/assets/screens/android-dialog-light-v220.webp" alt="نافذة WireGuard Plus v2.2.0 داخل تيليجرام على أندرويد بالوضع الفاتح" width="42%" />
+  <img src="docs/assets/screens/android-dialog-ar-v221.webp" alt="تصيير 1:1 لنافذة WireGuard Plus v2.2.1 داخل تيليجرام على أندرويد باللغة العربية RTL والوضع الداكن" width="42%" />
+  <img src="docs/assets/screens/android-dialog-ar-light-v221.webp" alt="تصيير 1:1 لنافذة WireGuard Plus v2.2.1 داخل تيليجرام على أندرويد باللغة العربية RTL والوضع الفاتح" width="42%" />
 </p>
+
+<p align="center">
+  <img src="docs/assets/screens/android-companion-ar-v221.webp" alt="تصيير 1:1 للتطبيق المصاحب WireGuard Plus v2.2.1 باللغة العربية RTL والوضع الداكن" width="42%" />
+  <img src="docs/assets/screens/android-companion-ar-light-v221.webp" alt="تصيير 1:1 للتطبيق المصاحب WireGuard Plus v2.2.1 باللغة العربية RTL والوضع الفاتح" width="42%" />
+</p>
+<p align="center"><sub>صور أندرويد لإصدار <code>v2.2.1</code> أعلاه هي تصييرات 1:1 للواجهة العربية (الوضعان الداكن والفاتح)، وليست لقطات من هاتف Xiaomi 14 أو Firebase Test Lab.</sub></p>
+
+<details>
+<summary><strong>لقطات من جهاز حقيقي (<code>v2.2.0</code>): Xiaomi 14 (<code>houji</code>، أندرويد 15 / API 35) عبر Firebase Test Lab</strong></summary>
 
 <p align="center">
   <img src="docs/assets/screens/android-companion-ar-v220.webp" alt="التطبيق المصاحب WireGuard Plus v2.2.0 بالواجهة العربية RTL على هاتف Xiaomi 14 (houji، أندرويد 15 / API 35)" width="31%" />
   <img src="docs/assets/screens/android-companion-dark-v220.webp" alt="التطبيق المصاحب WireGuard Plus v2.2.0 بالوضع الداكن على هاتف Xiaomi 14 (houji، أندرويد 15 / API 35)" width="31%" />
   <img src="docs/assets/screens/android-companion-light-v220.webp" alt="التطبيق المصاحب WireGuard Plus v2.2.0 بالوضع الفاتح على هاتف Xiaomi 14 (houji، أندرويد 15 / API 35)" width="31%" />
 </p>
-<p align="center"><sub>لقطات التطبيق المصاحب الملتقطة من هاتف حقيقي Xiaomi 14 (<code>houji</code>، أندرويد 15 / API 35) عبر Firebase Test Lab (الواجهة العربية RTL والوضعان الداكن والفاتح).</sub></p>
+<p align="center"><sub>لقطات حقيقية لإصدار <code>v2.2.0</code> ملتقطة من هاتف Xiaomi 14 (<code>houji</code>، أندرويد 15 / API 35) عبر Firebase Test Lab (الواجهة العربية RTL والوضعان الداكن والفاتح).</sub></p>
+
+</details>
+
+<details>
+<summary><strong>لغات الواجهة الإضافية (<code>v2.2.1</code>): الروسية، والفارسية (RTL)، والصينية المبسطة، والصينية التقليدية</strong></summary>
+
+<p align="center">
+  <img src="docs/assets/screens/win-ru-v221.webp" alt="واجهة WireGuard Plus v2.2.1 لويندوز باللغة الروسية والوضع الداكن" width="48%" />
+  <img src="docs/assets/screens/win-fa-v221.webp" alt="واجهة WireGuard Plus v2.2.1 لويندوز باللغة الفارسية RTL والوضع الداكن" width="48%" />
+</p>
+<p align="center">
+  <img src="docs/assets/screens/win-zh-cn-v221.webp" alt="واجهة WireGuard Plus v2.2.1 لويندوز بالصينية المبسطة والوضع الداكن" width="48%" />
+  <img src="docs/assets/screens/win-zh-tw-v221.webp" alt="واجهة WireGuard Plus v2.2.1 لويندوز بالصينية التقليدية والوضع الداكن" width="48%" />
+</p>
+<p align="center">
+  <img src="docs/assets/screens/android-dialog-ru-v221.webp" alt="تصيير 1:1 لنافذة WireGuard Plus v2.2.1 داخل تيليجرام على أندرويد بالروسية والوضع الداكن" width="23%" />
+  <img src="docs/assets/screens/android-dialog-fa-v221.webp" alt="تصيير 1:1 لنافذة WireGuard Plus v2.2.1 داخل تيليجرام على أندرويد بالفارسية RTL والوضع الداكن" width="23%" />
+  <img src="docs/assets/screens/android-dialog-zh-cn-v221.webp" alt="تصيير 1:1 لنافذة WireGuard Plus v2.2.1 داخل تيليجرام على أندرويد بالصينية المبسطة والوضع الداكن" width="23%" />
+  <img src="docs/assets/screens/android-dialog-zh-tw-v221.webp" alt="تصيير 1:1 لنافذة WireGuard Plus v2.2.1 داخل تيليجرام على أندرويد بالصينية التقليدية والوضع الداكن" width="23%" />
+</p>
+<p align="center">
+  <img src="docs/assets/screens/android-companion-ru-v221.webp" alt="تصيير 1:1 للتطبيق المصاحب WireGuard Plus v2.2.1 على أندرويد بالروسية والوضع الداكن" width="23%" />
+  <img src="docs/assets/screens/android-companion-fa-v221.webp" alt="تصيير 1:1 للتطبيق المصاحب WireGuard Plus v2.2.1 على أندرويد بالفارسية RTL والوضع الداكن" width="23%" />
+  <img src="docs/assets/screens/android-companion-zh-cn-v221.webp" alt="تصيير 1:1 للتطبيق المصاحب WireGuard Plus v2.2.1 على أندرويد بالصينية المبسطة والوضع الداكن" width="23%" />
+  <img src="docs/assets/screens/android-companion-zh-tw-v221.webp" alt="تصيير 1:1 للتطبيق المصاحب WireGuard Plus v2.2.1 على أندرويد بالصينية التقليدية والوضع الداكن" width="23%" />
+</p>
+<p align="center"><sub>لقطات ويندوز ملتقطة مباشرةً من عميل سطح المكتب لإصدار <code>v2.2.1</code>، أما صور أندرويد الإضافية أعلاه (الروسية والفارسية والصينية المبسطة والتقليدية) فهي تصييرات 1:1 للواجهة وليست لقطات من هاتف Xiaomi 14 أو Firebase Test Lab.</sub></p>
+
+</details>
 
 ---
 

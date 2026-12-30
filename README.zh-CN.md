@@ -83,52 +83,57 @@
 
 ## 界面截图
 
-### Windows 桌面版（`v2.2.0`）
+### Windows 桌面版（`v2.2.1`）
 
 <div align="center">
-  <img src="docs/assets/screens/win-dark-v220.webp" alt="WireGuard Plus v2.2.0 Windows 桌面版深色主题：已连接的 Smart Cloudflare 隧道、服务器列表、Telegram 客户端选择与基础设置" width="100%" />
+  <img src="docs/assets/screens/win-zh-cn-v221.webp" alt="WireGuard Plus v2.2.1 Windows 桌面版简体中文深色主题界面" width="100%" />
 </div>
 
 <details>
-<summary><strong>更多 Windows 界面：浅色主题、阿拉伯语 RTL（深色与浅色）、诊断窗口</strong></summary>
+<summary><strong>更多 Windows 界面：浅色主题与诊断窗口</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/screens/win-light-v220.webp" alt="WireGuard Plus v2.2.0 Windows 桌面版浅色主题" width="100%" />
+  <img src="docs/assets/screens/win-zh-cn-light-v221.webp" alt="WireGuard Plus v2.2.1 Windows 桌面版简体中文浅色主题界面" width="100%" />
 </p>
 <p align="center">
-  <img src="docs/assets/screens/win-diag-v220.webp" alt="WireGuard Plus v2.2.0 Windows 诊断与示例报告窗口" width="100%" />
-</p>
-<p align="center">
-  <img src="docs/assets/screens/win-ar-v220.webp" alt="WireGuard Plus v2.2.0 Windows 桌面版阿拉伯语 RTL 深色主题界面" width="100%" />
-</p>
-<p align="center">
-  <img src="docs/assets/screens/win-ar-light-v220.webp" alt="WireGuard Plus v2.2.0 Windows 桌面版阿拉伯语 RTL 浅色主题界面" width="100%" />
+  <img src="docs/assets/screens/win-zh-cn-diag-v221.webp" alt="WireGuard Plus v2.2.1 Windows 简体中文诊断与示例报告窗口" width="100%" />
 </p>
 
 </details>
 
 <details>
-<summary><strong>动态演示（4K 无损 WebP，1.07 MB，3840x2580）：深色与浅色主题、英文与阿拉伯语 RTL、诊断窗口</strong></summary>
+<summary><strong>动态演示（4K 无损 WebP，714 KB / 0.70 MB，3840x2580）：深色、浅色与诊断窗口</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/windows-demo-v220.webp" alt="WireGuard Plus v2.2.0 Windows 桌面版 4K 无损动态 WebP 演示（3840x2580）：展示深色与浅色主题、英文与阿拉伯语 RTL 界面以及诊断窗口" width="100%" />
+  <img src="docs/assets/windows-demo-zh-cn-v221.webp" alt="WireGuard Plus v2.2.1 Windows 桌面版简体中文 4K 无损动态 WebP 演示（3840x2580）：展示深色主题、浅色主题以及诊断窗口" width="100%" />
 </p>
 
 </details>
 
-### Android（应用内对话框，`v2.2.0`）
+### Android（应用内对话框与 Companion，`v2.2.1`）
 
 <p align="center">
-  <img src="docs/assets/screens/android-dialog-v220.webp" alt="WireGuard Plus v2.2.0 Android 应用内深色主题对话框" width="42%" />
-  <img src="docs/assets/screens/android-dialog-light-v220.webp" alt="WireGuard Plus v2.2.0 Android 应用内浅色主题对话框" width="42%" />
+  <img src="docs/assets/screens/android-dialog-zh-cn-v221.webp" alt="WireGuard Plus v2.2.1 Android 应用内简体中文深色主题对话框（1:1 界面渲染）" width="42%" />
+  <img src="docs/assets/screens/android-dialog-zh-cn-light-v221.webp" alt="WireGuard Plus v2.2.1 Android 应用内简体中文浅色主题对话框（1:1 界面渲染）" width="42%" />
 </p>
+
+<p align="center">
+  <img src="docs/assets/screens/android-companion-zh-cn-v221.webp" alt="WireGuard Plus v2.2.1 Android Companion 应用简体中文深色主题 1:1 界面渲染" width="42%" />
+  <img src="docs/assets/screens/android-companion-zh-cn-light-v221.webp" alt="WireGuard Plus v2.2.1 Android Companion 应用简体中文浅色主题 1:1 界面渲染" width="42%" />
+</p>
+<p align="center"><sub>上方 Android <code>v2.2.1</code> 图片均为简体中文 1:1 界面渲染图（深色与浅色主题），并非来自小米 14 / Firebase Test Lab 实机抓拍。</sub></p>
+
+<details>
+<summary><strong>Android Companion v2.2.0 小米 14 实机抓拍（英文 / 阿拉伯语）</strong></summary>
 
 <p align="center">
   <img src="docs/assets/screens/android-companion-dark-v220.webp" alt="WireGuard Plus v2.2.0 Android Companion 应用深色主题，实机抓取自小米 14（houji，Android 15 / API 35）" width="31%" />
   <img src="docs/assets/screens/android-companion-light-v220.webp" alt="WireGuard Plus v2.2.0 Android Companion 应用浅色主题，实机抓取自小米 14（houji，Android 15 / API 35）" width="31%" />
   <img src="docs/assets/screens/android-companion-ar-v220.webp" alt="WireGuard Plus v2.2.0 Android Companion 应用阿拉伯语 RTL 界面，实机抓取自小米 14（houji，Android 15 / API 35）" width="31%" />
 </p>
-<p align="center"><sub>Companion 应用截图抓取自真实小米 14（<code>houji</code>，Android 15 / API 35）的 Firebase Test Lab 测试（深色、浅色与阿拉伯语 RTL）。</sub></p>
+<p align="center"><sub><code>v2.2.0</code> Companion 截图抓取自真实小米 14（<code>houji</code>，Android 15 / API 35）的 Firebase Test Lab 测试（深色、浅色与阿拉伯语 RTL）。</sub></p>
+
+</details>
 
 ---
 
